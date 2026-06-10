@@ -52,6 +52,10 @@ final class FoodIdentificationService {
             ]
         ]
 
+        if APIConfig.geminiAPIKey == "YOUR_GEMINI_KEY_HERE" {
+            return mockFoodIdentifications()
+        }
+
         let url = URL(string: "\(APIConfig.geminiBaseURL)?key=\(APIConfig.geminiAPIKey)")!
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
@@ -59,14 +63,12 @@ final class FoodIdentificationService {
         request.httpBody = try JSONSerialization.data(withJSONObject: requestBody)
 
         let (data, response) = try await session.data(for: request)
+        let code = (response as? HTTPURLResponse)?.statusCode ?? 0
 
-        guard let httpResponse = response as? HTTPURLResponse,
-              httpResponse.statusCode == 200 else {
-            let code = (response as? HTTPURLResponse)?.statusCode ?? 0
-            if code == 200 { } else if APIConfig.geminiAPIKey == "YOUR_GEMINI_KEY_HERE" {
-                return mockFoodIdentifications()
-            }
-            throw FoodIDError.apiError(statusCode: code)
+        guard code == 200 else {
+            let body = String(data: data, encoding: .utf8) ?? "(no body)"
+            print("[FoodID] Gemini \(code): \(body)")
+            throw FoodIDError.apiError(statusCode: code, body: body)
         }
 
         return try parseGeminiResponse(data)
@@ -132,13 +134,15 @@ final class FoodIdentificationService {
 
 enum FoodIDError: Error, LocalizedError {
     case imageConversionFailed
-    case apiError(statusCode: Int)
+    case apiError(statusCode: Int, body: String = "")
     case parseError
 
     var errorDescription: String? {
         switch self {
         case .imageConversionFailed: return "Failed to convert image for upload"
-        case .apiError(let code): return "Food ID API returned error \(code)"
+        case .apiError(let code, let body):
+            let snippet = body.prefix(200)
+            return "Food ID API \(code)\(snippet.isEmpty ? "" : ": \(snippet)")"
         case .parseError: return "Failed to parse food identification response"
         }
     }
