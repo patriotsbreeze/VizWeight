@@ -20,7 +20,9 @@ final class LiDARCaptureService: NSObject {
         ARWorldTrackingConfiguration.supportsSceneReconstruction(.mesh)
     }
 
-    func startSession() {
+    /// Pass an existing session (e.g. from ARSCNView) so the same session drives
+    /// both the camera display and LiDAR depth processing. If nil, creates a new session.
+    func startSession(using externalSession: ARSession? = nil) {
         guard isLiDARSupported else { return }
 
         let config = ARWorldTrackingConfiguration()
@@ -28,10 +30,10 @@ final class LiDARCaptureService: NSObject {
         config.frameSemantics = [.sceneDepth, .smoothedSceneDepth]
         config.planeDetection = [.horizontal]
 
-        let arSession = ARSession()
-        arSession.delegate = self
-        arSession.run(config)
-        self.session = arSession
+        let targetSession = externalSession ?? ARSession()
+        targetSession.delegate = self
+        targetSession.run(config, options: [.resetTracking, .removeExistingAnchors])
+        self.session = targetSession
         isCapturing = true
     }
 

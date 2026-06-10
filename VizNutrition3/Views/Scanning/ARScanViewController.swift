@@ -25,7 +25,7 @@ final class ARScanViewController: UIViewController {
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        lidarService.startSession()
+        lidarService.startSession(using: arView.session)
     }
 
     override func viewWillDisappear(_ animated: Bool) {
