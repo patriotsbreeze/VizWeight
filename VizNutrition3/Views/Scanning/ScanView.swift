@@ -16,10 +16,11 @@ struct ScanView: View {
                 ARViewContainer(
                     onCapture: { frame in
                         onFrameCaptured?(frame)
-                        showWeightInput = true
+                        viewModel.scanState = .captured
                     },
                     onCloudUpdate: { cloud in
                         viewModel.currentCloud = cloud
+                        viewModel.depthQuality = min(Float(cloud.count) / 5000.0, 1.0)
                     },
                     onTableDetected: { y in
                         viewModel.tableY = y
@@ -32,7 +33,7 @@ struct ScanView: View {
                     onMockCapture: {
                         let mockFrame = createMockFrame()
                         onFrameCaptured?(mockFrame)
-                        showWeightInput = true
+                        viewModel.scanState = .captured
                     }
                 )
             }
@@ -44,6 +45,7 @@ struct ScanView: View {
                     depthQuality: viewModel.depthQuality,
                     tableDetected: viewModel.tableY != nil,
                     onCapture: {
+                        viewModel.scanState = .processing
                         arViewController?.captureNow()
                     }
                 )
@@ -53,6 +55,12 @@ struct ScanView: View {
         .navigationTitle("Scan Meal")
         .navigationBarTitleDisplayMode(.inline)
         .toolbarColorScheme(.dark, for: .navigationBar)
+        .onAppear {
+            viewModel.scanState = .scanning
+        }
+        .onDisappear {
+            viewModel.scanState = .idle
+        }
     }
 
     private func createMockFrame() -> CapturedFrame {
