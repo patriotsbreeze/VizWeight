@@ -7,15 +7,41 @@ struct USDASearchResponse: Decodable {
 struct USDAFood: Decodable {
     let fdcId: Int
     let description: String
+    let dataType: String?
     let foodNutrients: [USDANutrient]
 }
 
+// Handles both FNDDS flat format and Foundation nested format
 struct USDANutrient: Decodable {
-    let nutrientId: Int?
-    let nutrientName: String?
-    let nutrientNumber: String?
-    let value: Double?
-    let unitName: String?
+    let resolvedNumber: String?
+    let resolvedName: String?
+    let resolvedValue: Double?
+
+    private enum CodingKeys: String, CodingKey {
+        case nutrientId, nutrientName, nutrientNumber, value
+        case nutrient, amount
+    }
+
+    private struct NestedNutrient: Decodable {
+        let number: String?
+        let name: String?
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        // Foundation format: { "nutrient": { "number": "208", "name": "Energy" }, "amount": 61.0 }
+        if let nested = try? c.decode(NestedNutrient.self, forKey: .nutrient) {
+            resolvedNumber = nested.number
+            resolvedName = nested.name
+            resolvedValue = try? c.decode(Double.self, forKey: .amount)
+        } else {
+            // FNDDS format: { "nutrientNumber": "208", "nutrientName": "Energy", "value": 61.0 }
+            resolvedNumber = try? c.decode(String.self, forKey: .nutrientNumber)
+            resolvedName = try? c.decode(String.self, forKey: .nutrientName)
+            resolvedValue = (try? c.decode(Double.self, forKey: .value))
+                ?? (try? c.decode(Double.self, forKey: .amount))
+        }
+    }
 }
 
 final class NutritionService {
@@ -27,8 +53,13 @@ final class NutritionService {
             return cached
         }
 
-        let encoded = foodName.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? foodName
-        let urlString = "\(APIConfig.usdaBaseURL)/foods/search?query=\(encoded)&api_key=\(APIConfig.usdaAPIKey)&dataType=Survey%20(FNDDS)&pageSize=5"
+        var components = URLComponents(string: "\(APIConfig.usdaBaseURL)/foods/search")!
+        components.queryItems = [
+            URLQueryItem(name: "query", value: foodName),
+            URLQueryItem(name: "api_key", value: APIConfig.usdaAPIKey),
+            URLQueryItem(name: "pageSize", value: "10")
+        ]
+        let urlString = components.url?.absoluteString ?? ""
 
         guard let url = URL(string: urlString) else {
             throw NutritionError.invalidURL
@@ -44,10 +75,28 @@ final class NutritionService {
 
         guard let decoded = try? JSONDecoder().decode(USDASearchResponse.self, from: data),
               !decoded.foods.isEmpty else {
+            print("[Nutrition] USDA returned no foods for '\(foodName)', using fallback")
             return fallbackNutrition(for: foodName)
         }
 
-        let nutrition = extractNutrition(from: decoded.foods[0], name: foodName)
+        // Prefer Foundation > SR Legacy > Survey (FNDDS) > Branded — most accurate first
+        let priority = ["Foundation", "SR Legacy", "Survey (FNDDS)", "Branded Food"]
+        let best = decoded.foods.sorted { a, b in
+            let ai = priority.firstIndex(of: a.dataType ?? "") ?? 99
+            let bi = priority.firstIndex(of: b.dataType ?? "") ?? 99
+            return ai < bi
+        }.first!
+
+        print("[Nutrition] Using '\(best.description)' (\(best.dataType ?? "?")) for '\(foodName)'")
+        let nutrition = extractNutrition(from: best, name: foodName)
+
+        if nutrition.calories == 0 {
+            print("[Nutrition] 0 kcal after parsing '\(best.description)' — using fallback")
+            let fallback = fallbackNutrition(for: foodName)
+            cache[foodName.lowercased()] = fallback
+            return fallback
+        }
+
         cache[foodName.lowercased()] = nutrition
         return nutrition
     }
@@ -60,20 +109,21 @@ final class NutritionService {
         var fiber = 0.0
 
         for nutrient in food.foodNutrients {
-            let val = nutrient.value ?? 0.0
-            let numStr = nutrient.nutrientNumber ?? ""
-            let nameStr = nutrient.nutrientName?.lowercased() ?? ""
+            let val = nutrient.resolvedValue ?? 0.0
+            guard val > 0 else { continue }
+            let numStr = nutrient.resolvedNumber ?? ""
+            let nameStr = nutrient.resolvedName?.lowercased() ?? ""
 
             if numStr == "208" || nameStr.contains("energy") {
-                calories = val
+                if calories == 0 { calories = val }
             } else if numStr == "203" || nameStr.contains("protein") {
-                protein = val
+                if protein == 0 { protein = val }
             } else if numStr == "205" || nameStr.contains("carbohydrate") {
-                carbs = val
-            } else if numStr == "204" || nameStr.contains("total lipid") || nameStr.contains("fat") {
-                fat = val
+                if carbs == 0 { carbs = val }
+            } else if numStr == "204" || nameStr.contains("total lipid") || (nameStr.contains("fat") && !nameStr.contains("fatty")) {
+                if fat == 0 { fat = val }
             } else if numStr == "291" || nameStr.contains("fiber") {
-                fiber = val
+                if fiber == 0 { fiber = val }
             }
         }
 
