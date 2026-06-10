@@ -1,0 +1,287 @@
+import SwiftUI
+import SwiftData
+
+struct ResultsView: View {
+    @ObservedObject var viewModel: ResultsViewModel
+    @Environment(\.modelContext) private var modelContext
+    @Environment(\.dismiss) private var dismiss
+    var capturedFrame: CapturedFrame?
+
+    var body: some View {
+        NavigationView {
+            ZStack {
+                Color.vizBackground.ignoresSafeArea()
+
+                switch viewModel.state {
+                case .complete:
+                    completeView
+                case .identifyingFoods:
+                    LoadingView(message: "Identifying foods with AI…", icon: "brain.head.profile")
+                case .computingVolumes:
+                    LoadingView(message: "Computing 3D volumes…", icon: "cube.transparent")
+                case .awaitingWeight, .optimizing, .fetchingNutrition:
+                    EmptyView()
+                case .error(let msg):
+                    ErrorView(message: msg, onRetry: { viewModel.reset() })
+                case .idle:
+                    EmptyView()
+                }
+            }
+            .navigationTitle("Results")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbarColorScheme(.dark, for: .navigationBar)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Close") { dismiss() }
+                        .foregroundColor(.vizGreen)
+                }
+            }
+        }
+    }
+
+    private var completeView: some View {
+        ScrollView {
+            VStack(spacing: 24) {
+                macroSummaryCard
+                ingredientsList
+                saveMealButton
+            }
+            .padding(20)
+        }
+    }
+
+    private var macroSummaryCard: some View {
+        VStack(spacing: 20) {
+            MacroRingView(macros: viewModel.totalMacros, diameter: 200)
+
+            MacroBarView(macros: viewModel.totalMacros)
+                .padding(.horizontal)
+
+            HStack(spacing: 0) {
+                MacroTile(label: "Protein", value: viewModel.totalMacros.protein, unit: "g", color: .vizGreen)
+                Divider().frame(height: 40)
+                MacroTile(label: "Carbs", value: viewModel.totalMacros.carbohydrates, unit: "g", color: .vizAmber)
+                Divider().frame(height: 40)
+                MacroTile(label: "Fat", value: viewModel.totalMacros.fat, unit: "g", color: Color(red: 0.3, green: 0.7, blue: 1.0))
+                Divider().frame(height: 40)
+                MacroTile(label: "Fiber", value: viewModel.totalMacros.fiber, unit: "g", color: .secondary)
+            }
+
+            if viewModel.scaleWeightGrams > 0 {
+                HStack {
+                    Image(systemName: "scalemass")
+                        .foregroundColor(.secondary)
+                    Text("Scale weight: \(String(format: "%.0f", viewModel.scaleWeightGrams))g")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+            }
+        }
+        .padding(20)
+        .background(Color.vizCard)
+        .cornerRadius(20)
+        .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.vizBorder, lineWidth: 1))
+    }
+
+    private var ingredientsList: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label("Ingredient Breakdown", systemImage: "list.bullet.rectangle")
+                .font(.headline)
+                .foregroundColor(.white)
+
+            ForEach(viewModel.components) { comp in
+                IngredientRow(component: comp)
+            }
+        }
+        .padding(20)
+        .background(Color.vizCard)
+        .cornerRadius(20)
+        .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.vizBorder, lineWidth: 1))
+    }
+
+    private var saveMealButton: some View {
+        Button(action: saveMeal) {
+            HStack(spacing: 10) {
+                Image(systemName: "square.and.arrow.down")
+                    .font(.system(size: 18, weight: .semibold))
+                Text("Save Meal")
+                    .font(.system(size: 17, weight: .semibold))
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: 56)
+            .background(Color.vizGreen)
+            .foregroundColor(.black)
+            .cornerRadius(16)
+        }
+        .padding(.bottom, 20)
+    }
+
+    private func saveMeal() {
+        let photoData = capturedFrame?.rgbImage.jpegData(compressionQuality: 0.7)
+
+        let components = viewModel.components.map { comp -> FoodComponent in
+            FoodComponent(
+                name: comp.food.name,
+                resolvedMassGrams: comp.resolvedMassGrams,
+                volumeCM3: comp.volumeCM3,
+                densityGPerCM3: comp.adjustedDensity,
+                calories: comp.macros?.calories ?? 0,
+                protein: comp.macros?.protein ?? 0,
+                carbs: comp.macros?.carbohydrates ?? 0,
+                fat: comp.macros?.fat ?? 0,
+                fiber: comp.macros?.fiber ?? 0,
+                algorithmUsed: comp.densityEntry?.algorithm ?? "voxel"
+            )
+        }
+
+        let meal = MealEntry(
+            timestamp: Date(),
+            photoData: photoData,
+            totalCalories: viewModel.totalMacros.calories,
+            totalProtein: viewModel.totalMacros.protein,
+            totalCarbs: viewModel.totalMacros.carbohydrates,
+            totalFat: viewModel.totalMacros.fat,
+            totalFiber: viewModel.totalMacros.fiber,
+            scaledWeightGrams: viewModel.scaleWeightGrams,
+            components: components
+        )
+
+        modelContext.insert(meal)
+        try? modelContext.save()
+        dismiss()
+    }
+}
+
+struct MacroTile: View {
+    let label: String
+    let value: Double
+    let unit: String
+    let color: Color
+
+    var body: some View {
+        VStack(spacing: 4) {
+            Text("\(String(format: "%.1f", value))\(unit)")
+                .font(.system(size: 15, weight: .bold, design: .monospaced))
+                .foregroundColor(color)
+            Text(label)
+                .font(.system(size: 11))
+                .foregroundColor(.secondary)
+        }
+        .frame(maxWidth: .infinity)
+    }
+}
+
+struct IngredientRow: View {
+    let component: FoodComponentResult
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(component.food.name.capitalized)
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundColor(.white)
+                    if component.resolvedMassGrams > 0 {
+                        Text("\(String(format: "%.0f", component.resolvedMassGrams))g · \(String(format: "%.1f", component.volumeCM3)) cm³")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
+                }
+                Spacer()
+                if let macros = component.macros {
+                    VStack(alignment: .trailing, spacing: 2) {
+                        Text("\(Int(macros.calories)) kcal")
+                            .font(.system(size: 14, weight: .bold, design: .monospaced))
+                            .foregroundColor(.vizAmber)
+                        Text("\(Int(macros.protein))P · \(Int(macros.carbohydrates))C · \(Int(macros.fat))F")
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundColor(.secondary)
+                    }
+                }
+            }
+
+            if let macros = component.macros {
+                let total = max(macros.protein + macros.carbohydrates + macros.fat, 1)
+                GeometryReader { geo in
+                    HStack(spacing: 1) {
+                        RoundedRectangle(cornerRadius: 2)
+                            .fill(Color.vizGreen)
+                            .frame(width: CGFloat(macros.protein / total) * geo.size.width)
+                        RoundedRectangle(cornerRadius: 2)
+                            .fill(Color.vizAmber)
+                            .frame(width: CGFloat(macros.carbohydrates / total) * geo.size.width)
+                        RoundedRectangle(cornerRadius: 2)
+                            .fill(Color(red: 0.3, green: 0.7, blue: 1.0))
+                            .frame(width: CGFloat(macros.fat / total) * geo.size.width)
+                    }
+                }
+                .frame(height: 4)
+                .cornerRadius(2)
+            }
+        }
+        .padding(12)
+        .background(Color.vizBackground)
+        .cornerRadius(12)
+    }
+}
+
+struct LoadingView: View {
+    let message: String
+    let icon: String
+
+    var body: some View {
+        VStack(spacing: 20) {
+            Image(systemName: icon)
+                .font(.system(size: 48))
+                .foregroundColor(.vizGreen.opacity(0.7))
+                .symbolEffect(.pulse)
+            Text(message)
+                .font(.subheadline)
+                .foregroundColor(.secondary)
+            ProgressView()
+                .tint(.vizGreen)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+struct ErrorView: View {
+    let message: String
+    let onRetry: () -> Void
+
+    var body: some View {
+        VStack(spacing: 20) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 48))
+                .foregroundColor(.orange)
+            Text(message)
+                .font(.subheadline)
+                .foregroundColor(.secondary)
+                .multilineTextAlignment(.center)
+            Button("Try Again", action: onRetry)
+                .buttonStyle(.bordered)
+                .tint(.vizGreen)
+        }
+        .padding(32)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+struct ErrorBanner: View {
+    let message: String
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "exclamationmark.circle.fill")
+                .foregroundColor(.red)
+            Text(message)
+                .font(.subheadline)
+                .foregroundColor(.white)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(16)
+        .background(Color.red.opacity(0.15))
+        .cornerRadius(12)
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.red.opacity(0.3), lineWidth: 1))
+    }
+}

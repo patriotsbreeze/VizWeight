@@ -1,0 +1,70 @@
+name: VizNutrition3
+options:
+  bundleIdPrefix: com.patriotsbreeze
+  deploymentTarget:
+    iOS: "17.0"
+  xcodeVersion: "16.0"
+  createIntermediateGroups: true
+
+settings:
+  base:
+    SWIFT_VERSION: 5.9
+    IPHONEOS_DEPLOYMENT_TARGET: 17.0
+    TARGETED_DEVICE_FAMILY: "1,2"
+    ENABLE_BITCODE: NO
+    DEBUG_INFORMATION_FORMAT: dwarf-with-dsym
+
+targets:
+  VizNutrition3:
+    type: application
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: VizNutrition3
+        excludes:
+          - "**/*.md"
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.patriotsbreeze.VizNutrition3
+        PRODUCT_NAME: VizNutrition3
+        SWIFT_VERSION: 5.9
+        INFOPLIST_FILE: VizNutrition3/Info.plist
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        DEVELOPMENT_TEAM: ""
+        CODE_SIGN_STYLE: Automatic
+      debug:
+        DEBUG: true
+        SWIFT_OPTIMIZATION_LEVEL: "-Onone"
+      release:
+        SWIFT_OPTIMIZATION_LEVEL: "-O"
+    dependencies:
+      - sdk: ARKit.framework
+      - sdk: RealityKit.framework
+      - sdk: CoreML.framework
+      - sdk: Vision.framework
+      - sdk: AVFoundation.framework
+      - sdk: Speech.framework
+      - sdk: Metal.framework
+      - sdk: MetalKit.framework
+      - sdk: Charts.framework
+    info:
+      path: VizNutrition3/Info.plist
+      properties:
+        NSCameraUsageDescription: "VizNutrition3 needs camera access to scan your food with LiDAR for precise nutritional analysis."
+        NSMicrophoneUsageDescription: "VizNutrition3 uses the microphone so you can speak your food's weight hands-free."
+        NSSpeechRecognitionUsageDescription: "VizNutrition3 uses speech recognition to parse spoken weight values."
+        UIRequiredDeviceCapabilities:
+          - arkit
+          - lidar
+        UILaunchScreen:
+          UIColorName: ""
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        CFBundleDisplayName: VizNutrition3
+        CFBundleName: VizNutrition3
+        CFBundleVersion: "1"
+        CFBundleShortVersionString: "1.0"
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight

@@ -1,0 +1,241 @@
+import SwiftUI
+import SwiftData
+
+struct HomeView: View {
+    @Query(sort: \MealEntry.timestamp, order: .reverse) private var allMeals: [MealEntry]
+    @StateObject private var historyVM = HistoryViewModel()
+    @StateObject private var resultsVM = ResultsViewModel()
+    @State private var showScanner = false
+    @State private var showWeightInput = false
+    @State private var showResults = false
+    @State private var capturedFrame: CapturedFrame? = nil
+
+    var body: some View {
+        NavigationView {
+            ZStack {
+                Color.vizBackground.ignoresSafeArea()
+
+                ScrollView {
+                    VStack(spacing: 24) {
+                        todayHeader
+                        macroSummarySection
+                        recentMealsSection
+                    }
+                    .padding(20)
+                }
+            }
+            .navigationTitle("VizNutrition")
+            .navigationBarTitleDisplayMode(.large)
+            .toolbarColorScheme(.dark, for: .navigationBar)
+            .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    Button(action: { showScanner = true }) {
+                        Image(systemName: "camera.viewfinder")
+                            .foregroundColor(.vizGreen)
+                    }
+                }
+            }
+            .sheet(isPresented: $showScanner) {
+                ScanView(onFrameCaptured: { frame in
+                    capturedFrame = frame
+                    showScanner = false
+                    resultsVM.reset()
+                    resultsVM.analyze(frame: frame)
+                    showWeightInput = true
+                })
+                .preferredColorScheme(.dark)
+            }
+            .sheet(isPresented: $showWeightInput) {
+                WeightInputView(resultsVM: resultsVM)
+                    .preferredColorScheme(.dark)
+                    .onChange(of: resultsVM.state) { _, state in
+                        if case .complete = state {
+                            showWeightInput = false
+                            showResults = true
+                        }
+                    }
+            }
+            .sheet(isPresented: $showResults) {
+                ResultsView(viewModel: resultsVM, capturedFrame: capturedFrame)
+                    .preferredColorScheme(.dark)
+            }
+        }
+    }
+
+    private var todayMacros: MealMacros {
+        historyVM.todayTotals(from: allMeals)
+    }
+
+    private var todayHeader: some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(dateString)
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                Text("Today's Intake")
+                    .font(.title2.bold())
+                    .foregroundColor(.white)
+            }
+            Spacer()
+            Button(action: { showScanner = true }) {
+                HStack(spacing: 8) {
+                    Image(systemName: "camera.viewfinder")
+                    Text("Scan Meal")
+                        .font(.system(size: 15, weight: .semibold))
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .background(Color.vizGreen)
+                .foregroundColor(.black)
+                .cornerRadius(12)
+            }
+        }
+    }
+
+    private var dateString: String {
+        let formatter = DateFormatter()
+        formatter.dateStyle = .full
+        return formatter.string(from: Date())
+    }
+
+    private var macroSummarySection: some View {
+        VStack(spacing: 16) {
+            HStack(alignment: .top, spacing: 20) {
+                MacroRingView(macros: todayMacros, diameter: 140)
+
+                VStack(alignment: .leading, spacing: 10) {
+                    MacroLegendRow(
+                        color: .vizGreen,
+                        label: "Protein",
+                        grams: todayMacros.protein,
+                        calories: todayMacros.protein * 4
+                    )
+                    Divider()
+                    MacroLegendRow(
+                        color: .vizAmber,
+                        label: "Carbs",
+                        grams: todayMacros.carbohydrates,
+                        calories: todayMacros.carbohydrates * 4
+                    )
+                    Divider()
+                    MacroLegendRow(
+                        color: Color(red: 0.3, green: 0.7, blue: 1.0),
+                        label: "Fat",
+                        grams: todayMacros.fat,
+                        calories: todayMacros.fat * 9
+                    )
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
+            MacroBarView(macros: todayMacros)
+        }
+        .padding(20)
+        .background(Color.vizCard)
+        .cornerRadius(20)
+        .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.vizBorder, lineWidth: 1))
+    }
+
+    private var recentMealsSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Label("Recent Meals", systemImage: "clock.fill")
+                    .font(.headline)
+                    .foregroundColor(.white)
+                Spacer()
+                Text("\(todayMeals.count) today")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+            }
+
+            if todayMeals.isEmpty {
+                EmptyMealsPlaceholder()
+            } else {
+                ForEach(todayMeals.prefix(5)) { meal in
+                    MealRowView(meal: meal)
+                }
+            }
+        }
+        .padding(20)
+        .background(Color.vizCard)
+        .cornerRadius(20)
+        .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.vizBorder, lineWidth: 1))
+    }
+
+    private var todayMeals: [MealEntry] {
+        allMeals.filter { Calendar.current.isDateInToday($0.timestamp) }
+    }
+}
+
+struct EmptyMealsPlaceholder: View {
+    var body: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "fork.knife.circle")
+                .font(.system(size: 36))
+                .foregroundColor(.secondary.opacity(0.5))
+            Text("No meals logged yet today")
+                .font(.subheadline)
+                .foregroundColor(.secondary)
+            Text("Tap \"Scan Meal\" to analyze your first meal")
+                .font(.caption)
+                .foregroundColor(.secondary.opacity(0.7))
+                .multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 20)
+    }
+}
+
+struct MealRowView: View {
+    let meal: MealEntry
+
+    var body: some View {
+        HStack(spacing: 12) {
+            if let data = meal.photoData, let image = UIImage(data: data) {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: 50, height: 50)
+                    .cornerRadius(10)
+                    .clipped()
+            } else {
+                RoundedRectangle(cornerRadius: 10)
+                    .fill(Color.vizBackground)
+                    .frame(width: 50, height: 50)
+                    .overlay(
+                        Image(systemName: "fork.knife")
+                            .foregroundColor(.secondary)
+                    )
+            }
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text(meal.components.first?.name.capitalized ?? "Meal")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(.white)
+                    .lineLimit(1)
+                if meal.components.count > 1 {
+                    Text("+\(meal.components.count - 1) more items")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+                Text(meal.timestamp.formatted(.dateTime.hour().minute()))
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+            }
+
+            Spacer()
+
+            VStack(alignment: .trailing, spacing: 2) {
+                Text("\(Int(meal.totalCalories))")
+                    .font(.system(size: 17, weight: .bold, design: .monospaced))
+                    .foregroundColor(.vizAmber)
+                Text("kcal")
+                    .font(.system(size: 11))
+                    .foregroundColor(.secondary)
+            }
+        }
+        .padding(12)
+        .background(Color.vizBackground)
+        .cornerRadius(12)
+    }
+}

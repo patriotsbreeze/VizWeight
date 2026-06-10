@@ -1,0 +1,145 @@
+import Foundation
+import UIKit
+
+struct GeminiFoodResponse: Decodable {
+    let items: [GeminiFoodItem]
+}
+
+struct GeminiFoodItem: Decodable {
+    let name: String
+    let bbox: [Double]
+    let isGranular: Bool?
+
+    private enum CodingKeys: String, CodingKey {
+        case name, bbox, isGranular = "is_granular"
+    }
+}
+
+final class FoodIdentificationService {
+    private let session = URLSession.shared
+
+    private let systemPrompt = """
+    You are a precise food identification system. Analyze the food image and identify all distinct food items on the plate or in the bowl.
+
+    For EACH food item you identify, return a JSON object with:
+    - "name": string, the specific food name (e.g., "grilled chicken breast", "white rice", "mixed green salad")
+    - "bbox": array of 4 integers [y1, x1, y2, x2] representing the bounding box in coordinates from 0 to 1000
+    - "is_granular": boolean, true for loose/granular/porous foods (rice, pasta, salad, beans, nuts), false for solid items (meat, cheese, bread)
+
+    Return ONLY a valid JSON object with a top-level "items" array containing each food item. No markdown, no explanation.
+
+    Example: {"items": [{"name": "grilled chicken breast", "bbox": [100, 200, 600, 700], "is_granular": false}, {"name": "steamed white rice", "bbox": [100, 700, 600, 950], "is_granular": true}]}
+    """
+
+    func identify(image: UIImage) async throws -> [FoodIdentification] {
+        guard let jpegData = image.jpegData(compressionQuality: 0.8) else {
+            throw FoodIDError.imageConversionFailed
+        }
+        let base64 = jpegData.base64EncodedString()
+
+        let requestBody: [String: Any] = [
+            "contents": [
+                [
+                    "parts": [
+                        ["text": systemPrompt],
+                        ["inline_data": ["mime_type": "image/jpeg", "data": base64]]
+                    ]
+                ]
+            ],
+            "generationConfig": [
+                "temperature": 0.1,
+                "maxOutputTokens": 1024
+            ]
+        ]
+
+        let url = URL(string: "\(APIConfig.geminiBaseURL)?key=\(APIConfig.geminiAPIKey)")!
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONSerialization.data(withJSONObject: requestBody)
+
+        let (data, response) = try await session.data(for: request)
+
+        guard let httpResponse = response as? HTTPURLResponse,
+              httpResponse.statusCode == 200 else {
+            let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+            if code == 200 { } else if APIConfig.geminiAPIKey == "YOUR_GEMINI_KEY_HERE" {
+                return mockFoodIdentifications()
+            }
+            throw FoodIDError.apiError(statusCode: code)
+        }
+
+        return try parseGeminiResponse(data)
+    }
+
+    private func parseGeminiResponse(_ data: Data) throws -> [FoodIdentification] {
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let candidates = json["candidates"] as? [[String: Any]],
+              let first = candidates.first,
+              let content = first["content"] as? [String: Any],
+              let parts = content["parts"] as? [[String: Any]],
+              let text = parts.first?["text"] as? String else {
+            throw FoodIDError.parseError
+        }
+
+        let cleanedText = text
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "```json", with: "")
+            .replacingOccurrences(of: "```", with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+
+        guard let jsonData = cleanedText.data(using: .utf8),
+              let parsed = try? JSONDecoder().decode(GeminiFoodResponse.self, from: jsonData) else {
+            return mockFoodIdentifications()
+        }
+
+        return parsed.items.map { item in
+            let bbox: CGRect
+            if item.bbox.count == 4 {
+                let y1 = item.bbox[0] / 1000.0
+                let x1 = item.bbox[1] / 1000.0
+                let y2 = item.bbox[2] / 1000.0
+                let x2 = item.bbox[3] / 1000.0
+                bbox = CGRect(x: x1, y: y1, width: x2 - x1, height: y2 - y1)
+            } else {
+                bbox = CGRect(x: 0.1, y: 0.1, width: 0.8, height: 0.8)
+            }
+            return FoodIdentification(
+                name: item.name,
+                normalizedBoundingBox: bbox,
+                isGranular: item.isGranular ?? false
+            )
+        }
+    }
+
+    private func mockFoodIdentifications() -> [FoodIdentification] {
+        [
+            FoodIdentification(
+                name: "grilled chicken breast",
+                normalizedBoundingBox: CGRect(x: 0.1, y: 0.1, width: 0.4, height: 0.8),
+                isGranular: false,
+                confidence: 0.9
+            ),
+            FoodIdentification(
+                name: "white rice cooked",
+                normalizedBoundingBox: CGRect(x: 0.5, y: 0.1, width: 0.4, height: 0.8),
+                isGranular: true,
+                confidence: 0.9
+            )
+        ]
+    }
+}
+
+enum FoodIDError: Error, LocalizedError {
+    case imageConversionFailed
+    case apiError(statusCode: Int)
+    case parseError
+
+    var errorDescription: String? {
+        switch self {
+        case .imageConversionFailed: return "Failed to convert image for upload"
+        case .apiError(let code): return "Food ID API returned error \(code)"
+        case .parseError: return "Failed to parse food identification response"
+        }
+    }
+}

@@ -1,0 +1,182 @@
+import UIKit
+import ARKit
+import SceneKit
+
+final class ARScanViewController: UIViewController {
+    var onCapture: ((CapturedFrame) -> Void)?
+    var onPointCloudUpdate: ((PointCloud) -> Void)?
+    var onTableDetected: ((Float) -> Void)?
+
+    private var arView: ARSCNView!
+    private var overlayView: UIView!
+    private var scanningIndicator: UIView!
+    private var lidarService: LiDARCaptureService!
+    private var latestCloud: PointCloud = PointCloud()
+    private var depthQualityLabel: UILabel!
+    private var segmentOverlays: [CALayer] = []
+    private var captureButton: UIButton!
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        setupARView()
+        setupOverlay()
+        setupLiDAR()
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        lidarService.startSession()
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        lidarService.stopSession()
+    }
+
+    private func setupARView() {
+        arView = ARSCNView(frame: view.bounds)
+        arView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        arView.automaticallyUpdatesLighting = true
+        arView.antialiasingMode = .multisampling4X
+        view.addSubview(arView)
+    }
+
+    private func setupOverlay() {
+        overlayView = UIView(frame: view.bounds)
+        overlayView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        overlayView.backgroundColor = .clear
+        overlayView.isUserInteractionEnabled = false
+        view.addSubview(overlayView)
+
+        scanningIndicator = UIView(frame: CGRect(x: 20, y: 60, width: 14, height: 14))
+        scanningIndicator.backgroundColor = UIColor(red: 0.18, green: 0.95, blue: 0.42, alpha: 1)
+        scanningIndicator.layer.cornerRadius = 7
+        overlayView.addSubview(scanningIndicator)
+        animatePulse(scanningIndicator)
+
+        depthQualityLabel = UILabel(frame: CGRect(x: 44, y: 54, width: 200, height: 26))
+        depthQualityLabel.textColor = UIColor(red: 0.18, green: 0.95, blue: 0.42, alpha: 1)
+        depthQualityLabel.font = UIFont.monospacedSystemFont(ofSize: 13, weight: .medium)
+        depthQualityLabel.text = "LiDAR: scanning…"
+        overlayView.addSubview(depthQualityLabel)
+
+        let scanFrame = UIView(frame: CGRect(x: 40, y: 100, width: view.bounds.width - 80, height: view.bounds.height - 240))
+        scanFrame.layer.borderColor = UIColor(red: 0.18, green: 0.95, blue: 0.42, alpha: 0.6).cgColor
+        scanFrame.layer.borderWidth = 1.5
+        scanFrame.layer.cornerRadius = 16
+        scanFrame.backgroundColor = .clear
+        scanFrame.isUserInteractionEnabled = false
+        overlayView.addSubview(scanFrame)
+        addCornerDecorations(to: scanFrame)
+    }
+
+    private func addCornerDecorations(to view: UIView) {
+        let cornerSize: CGFloat = 20
+        let corners: [(CGPoint, CGPoint, CGPoint)] = [
+            (CGPoint(x: 0, y: cornerSize), CGPoint(x: 0, y: 0), CGPoint(x: cornerSize, y: 0)),
+            (CGPoint(x: view.bounds.width - cornerSize, y: 0), CGPoint(x: view.bounds.width, y: 0), CGPoint(x: view.bounds.width, y: cornerSize)),
+            (CGPoint(x: 0, y: view.bounds.height - cornerSize), CGPoint(x: 0, y: view.bounds.height), CGPoint(x: cornerSize, y: view.bounds.height)),
+            (CGPoint(x: view.bounds.width - cornerSize, y: view.bounds.height), CGPoint(x: view.bounds.width, y: view.bounds.height), CGPoint(x: view.bounds.width, y: view.bounds.height - cornerSize))
+        ]
+
+        for (start, mid, end) in corners {
+            let path = UIBezierPath()
+            path.move(to: start)
+            path.addLine(to: mid)
+            path.addLine(to: end)
+            let layer = CAShapeLayer()
+            layer.path = path.cgPath
+            layer.strokeColor = UIColor(red: 0.18, green: 0.95, blue: 0.42, alpha: 1).cgColor
+            layer.fillColor = UIColor.clear.cgColor
+            layer.lineWidth = 2.5
+            view.layer.addSublayer(layer)
+        }
+    }
+
+    private func animatePulse(_ view: UIView) {
+        UIView.animate(withDuration: 0.8, delay: 0, options: [.repeat, .autoreverse]) {
+            view.alpha = 0.2
+        }
+    }
+
+    private func setupLiDAR() {
+        lidarService = LiDARCaptureService()
+        lidarService.delegate = self
+    }
+
+    func captureNow() {
+        lidarService.captureCurrentFrame()
+    }
+
+    func showFoodBoundingBoxes(_ foods: [FoodIdentification]) {
+        segmentOverlays.forEach { $0.removeFromSuperlayer() }
+        segmentOverlays.removeAll()
+
+        let colors: [UIColor] = [
+            UIColor(red: 0.18, green: 0.95, blue: 0.42, alpha: 1),
+            UIColor(red: 1.0, green: 0.75, blue: 0.1, alpha: 1),
+            UIColor(red: 0.3, green: 0.7, blue: 1.0, alpha: 1),
+            UIColor(red: 1.0, green: 0.4, blue: 0.6, alpha: 1)
+        ]
+
+        let frameRect = CGRect(x: 40, y: 100, width: view.bounds.width - 80, height: view.bounds.height - 240)
+
+        for (i, food) in foods.enumerated() {
+            let color = colors[i % colors.count]
+            let bbox = food.normalizedBoundingBox
+
+            let rect = CGRect(
+                x: frameRect.minX + bbox.minX * frameRect.width,
+                y: frameRect.minY + bbox.minY * frameRect.height,
+                width: bbox.width * frameRect.width,
+                height: bbox.height * frameRect.height
+            )
+
+            let boxLayer = CALayer()
+            boxLayer.frame = rect
+            boxLayer.borderColor = color.cgColor
+            boxLayer.borderWidth = 2.0
+            boxLayer.cornerRadius = 8
+            boxLayer.backgroundColor = color.withAlphaComponent(0.1).cgColor
+            overlayView.layer.addSublayer(boxLayer)
+            segmentOverlays.append(boxLayer)
+
+            let labelLayer = CATextLayer()
+            labelLayer.string = food.name
+            labelLayer.fontSize = 11
+            labelLayer.foregroundColor = color.cgColor
+            labelLayer.backgroundColor = UIColor.black.withAlphaComponent(0.7).cgColor
+            labelLayer.frame = CGRect(x: rect.minX, y: rect.minY - 22, width: max(rect.width, 100), height: 20)
+            labelLayer.cornerRadius = 4
+            labelLayer.contentsScale = UIScreen.main.scale
+            overlayView.layer.addSublayer(labelLayer)
+            segmentOverlays.append(labelLayer)
+        }
+    }
+}
+
+extension ARScanViewController: LiDARCaptureDelegate {
+    func didUpdatePointCloud(_ cloud: PointCloud) {
+        latestCloud = cloud
+        let quality = min(Double(cloud.count) / 5000.0, 1.0)
+        DispatchQueue.main.async {
+            let pct = Int(quality * 100)
+            self.depthQualityLabel.text = "LiDAR: \(pct)% depth coverage"
+        }
+        onPointCloudUpdate?(cloud)
+    }
+
+    func didCaptureFrame(_ frame: CapturedFrame) {
+        onCapture?(frame)
+    }
+
+    func didDetectTablePlane(at y: Float) {
+        onTableDetected?(y)
+    }
+
+    func didFailWithError(_ error: Error) {
+        DispatchQueue.main.async {
+            self.depthQualityLabel.text = "LiDAR Error: \(error.localizedDescription)"
+        }
+    }
+}

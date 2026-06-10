@@ -1,0 +1,179 @@
+import SwiftUI
+import SwiftData
+
+struct MealDetailView: View {
+    let meal: MealEntry
+    @Environment(\.modelContext) private var modelContext
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationView {
+            ZStack {
+                Color.vizBackground.ignoresSafeArea()
+
+                ScrollView {
+                    VStack(spacing: 20) {
+                        if let data = meal.photoData, let image = UIImage(data: data) {
+                            Image(uiImage: image)
+                                .resizable()
+                                .scaledToFit()
+                                .cornerRadius(20)
+                                .frame(maxHeight: 260)
+                        }
+
+                        calorieSummaryCard
+                        macroBreakdownCard
+                        ingredientsCard
+
+                        deleteButton
+                    }
+                    .padding(20)
+                }
+            }
+            .navigationTitle(meal.timestamp.formatted(.dateTime.hour().minute().month().day()))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbarColorScheme(.dark, for: .navigationBar)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                        .foregroundColor(.vizGreen)
+                }
+            }
+        }
+    }
+
+    private var calorieSummaryCard: some View {
+        HStack {
+            MacroRingView(macros: mealMacros, diameter: 120)
+            VStack(alignment: .leading, spacing: 8) {
+                MetricRow(label: "Calories", value: "\(Int(meal.totalCalories)) kcal", color: .vizAmber)
+                MetricRow(label: "Total Weight", value: "\(String(format: "%.0f", meal.scaledWeightGrams))g", color: .white)
+                MetricRow(label: "Ingredients", value: "\(meal.components.count) items", color: .secondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.leading, 8)
+        }
+        .padding(20)
+        .background(Color.vizCard)
+        .cornerRadius(20)
+        .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.vizBorder, lineWidth: 1))
+    }
+
+    private var macroBreakdownCard: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Label("Macronutrients", systemImage: "chart.pie.fill")
+                .font(.headline)
+                .foregroundColor(.white)
+
+            MacroBarView(macros: mealMacros)
+
+            VStack(spacing: 8) {
+                MacroLegendRow(color: .vizGreen, label: "Protein",
+                               grams: meal.totalProtein, calories: meal.totalProtein * 4)
+                Divider()
+                MacroLegendRow(color: .vizAmber, label: "Carbohydrates",
+                               grams: meal.totalCarbs, calories: meal.totalCarbs * 4)
+                Divider()
+                MacroLegendRow(color: Color(red: 0.3, green: 0.7, blue: 1.0), label: "Fat",
+                               grams: meal.totalFat, calories: meal.totalFat * 9)
+                Divider()
+                MacroLegendRow(color: .secondary, label: "Fiber",
+                               grams: meal.totalFiber, calories: 0)
+            }
+        }
+        .padding(20)
+        .background(Color.vizCard)
+        .cornerRadius(20)
+        .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.vizBorder, lineWidth: 1))
+    }
+
+    private var ingredientsCard: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Label("Ingredients", systemImage: "list.bullet.clipboard")
+                .font(.headline)
+                .foregroundColor(.white)
+
+            ForEach(meal.components) { comp in
+                DetailIngredientRow(component: comp)
+            }
+        }
+        .padding(20)
+        .background(Color.vizCard)
+        .cornerRadius(20)
+        .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.vizBorder, lineWidth: 1))
+    }
+
+    private var deleteButton: some View {
+        Button(role: .destructive, action: {
+            modelContext.delete(meal)
+            try? modelContext.save()
+            dismiss()
+        }) {
+            Label("Delete Meal", systemImage: "trash")
+                .frame(maxWidth: .infinity)
+                .frame(height: 50)
+        }
+        .buttonStyle(.bordered)
+        .tint(.red)
+        .cornerRadius(12)
+    }
+
+    private var mealMacros: MealMacros {
+        MealMacros(
+            calories: meal.totalCalories,
+            protein: meal.totalProtein,
+            carbohydrates: meal.totalCarbs,
+            fat: meal.totalFat,
+            fiber: meal.totalFiber
+        )
+    }
+}
+
+struct MetricRow: View {
+    let label: String
+    let value: String
+    let color: Color
+
+    var body: some View {
+        HStack {
+            Text(label)
+                .font(.caption)
+                .foregroundColor(.secondary)
+            Spacer()
+            Text(value)
+                .font(.system(size: 14, weight: .semibold, design: .monospaced))
+                .foregroundColor(color)
+        }
+    }
+}
+
+struct DetailIngredientRow: View {
+    let component: FoodComponent
+
+    var body: some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(component.name.capitalized)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(.white)
+                Text("\(String(format: "%.0f", component.resolvedMassGrams))g · density \(String(format: "%.2f", component.densityGPerCM3)) g/cm³")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+            }
+
+            Spacer()
+
+            VStack(alignment: .trailing, spacing: 2) {
+                Text("\(Int(component.calories)) kcal")
+                    .font(.system(size: 13, weight: .bold, design: .monospaced))
+                    .foregroundColor(.vizAmber)
+                Text("\(Int(component.protein))P \(Int(component.carbs))C \(Int(component.fat))F")
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundColor(.secondary)
+            }
+        }
+        .padding(12)
+        .background(Color.vizBackground)
+        .cornerRadius(10)
+    }
+}
