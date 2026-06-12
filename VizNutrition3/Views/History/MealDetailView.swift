@@ -13,7 +13,9 @@ struct MealDetailView: View {
 
                 ScrollView {
                     VStack(spacing: 20) {
-                        if let data = meal.photoData, let image = UIImage(data: data) {
+                        if isConsumed {
+                            beforeAfterPhotos
+                        } else if let data = meal.photoData, let image = UIImage(data: data) {
                             Image(uiImage: image)
                                 .resizable()
                                 .scaledToFit()
@@ -42,12 +44,47 @@ struct MealDetailView: View {
         }
     }
 
+    private var isConsumed: Bool { meal.mealType == "consumed" }
+
+    private var beforeAfterPhotos: some View {
+        HStack(spacing: 12) {
+            photoTile(data: meal.photoData, caption: "Before")
+            photoTile(data: meal.photoDataAfter, caption: "After")
+        }
+    }
+
+    private func photoTile(data: Data?, caption: String) -> some View {
+        VStack(spacing: 6) {
+            if let data, let image = UIImage(data: data) {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(height: 140)
+                    .frame(maxWidth: .infinity)
+                    .clipped()
+                    .cornerRadius(16)
+            } else {
+                RoundedRectangle(cornerRadius: 16)
+                    .fill(Color.vizCard)
+                    .frame(height: 140)
+            }
+            Text(caption)
+                .font(.caption)
+                .foregroundColor(.secondary)
+        }
+    }
+
     private var calorieSummaryCard: some View {
         HStack {
             MacroRingView(macros: mealMacros, diameter: 120)
             VStack(alignment: .leading, spacing: 8) {
-                MetricRow(label: "Calories", value: "\(Int(meal.totalCalories)) kcal", color: .vizAmber)
-                MetricRow(label: "Total Weight", value: "\(String(format: "%.0f", meal.scaledWeightGrams))g", color: .vizText)
+                MetricRow(label: isConsumed ? "Consumed" : "Calories", value: "\(Int(meal.totalCalories)) kcal", color: .vizAmber)
+                if isConsumed {
+                    MetricRow(label: "Eaten", value: "\(String(format: "%.0f", meal.consumedWeightGrams))g", color: .vizText)
+                    MetricRow(label: "Before → After", value: "\(String(format: "%.0f", meal.grossWeightBefore)) → \(String(format: "%.0f", meal.grossWeightAfter))g", color: .secondary)
+                } else {
+                    MetricRow(label: "Total Weight", value: "\(String(format: "%.0f", meal.scaledWeightGrams))g", color: .vizText)
+                }
                 MetricRow(label: "Ingredients", value: "\(meal.components.count) items", color: .secondary)
             }
             .frame(maxWidth: .infinity, alignment: .leading)

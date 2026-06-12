@@ -9,57 +9,20 @@ final class ResultsViewModel: ObservableObject {
     @Published var totalMacros: MealMacros = .zero
     @Published var scaleWeightGrams: Double = 0
 
-    private let foodIDService = FoodIdentificationService()
     private let nutritionService = NutritionService()
-    private let densityDB = DensityDatabaseService.shared
     private let bayesianOptimizer = BayesianOptimizer()
-    private let voxelGrid = VoxelGrid()
-    private let chbs = ConvexHullBySlices()
+    private let analyzer = MealAnalyzer()
 
     func analyze(frame: CapturedFrame) {
         state = .identifyingFoods
 
         Task {
             do {
-                let identified = try await foodIDService.identify(image: frame.rgbImage)
-                self.foods = identified
-
-                let processor = PointCloudProcessor()
-                let imageSize = CGSize(
-                    width: frame.rgbImage.size.width,
-                    height: frame.rgbImage.size.height
-                )
-                let segments = processor.buildSegments(
-                    from: frame.pointCloud,
-                    foods: identified,
-                    camera: frame.camera,
-                    imageSize: imageSize
-                )
-
                 self.state = .computingVolumes
-                var volumeMap: [String: Double] = [:]
-                for segment in segments {
-                    let densityEntry = densityDB.lookup(foodName: segment.food.name)
-                    let useChbs = densityEntry?.algorithm == "chbs" || segment.food.isGranular
-                    let volume: Double
-                    if useChbs {
-                        volume = chbs.computeVolume(from: segment.pointCloud)
-                    } else {
-                        volume = voxelGrid.computeVolume(from: segment.pointCloud)
-                    }
-                    volumeMap[segment.food.name] = max(volume, 0.1)
-                }
-
+                let components = try await analyzer.analyze(frame: frame)
+                self.foods = components.map { $0.food }
+                self.components = components
                 self.state = .awaitingWeight
-                self.components = identified.map { food in
-                    let volume = volumeMap[food.name] ?? 1.0
-                    let entry = densityDB.lookup(foodName: food.name)
-                    return FoodComponentResult(
-                        food: food,
-                        volumeCM3: volume,
-                        densityEntry: entry
-                    )
-                }
             } catch {
                 self.state = .error(error.localizedDescription)
             }

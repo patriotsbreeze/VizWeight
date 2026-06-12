@@ -8,6 +8,7 @@ struct HomeView: View {
     @State private var showScanner = false
     @State private var showWeightInput = false
     @State private var showResults = false
+    @State private var showConsumed = false
     @State private var capturedFrame: CapturedFrame? = nil
 
     var body: some View {
@@ -18,6 +19,7 @@ struct HomeView: View {
                 ScrollView {
                     VStack(spacing: 24) {
                         todayHeader
+                        consumedModeButton
                         macroSummarySection
                         recentMealsSection
                     }
@@ -59,6 +61,35 @@ struct HomeView: View {
                 ResultsView(viewModel: resultsVM, capturedFrame: capturedFrame)
                     .preferredColorScheme(.light)
             }
+            .sheet(isPresented: $showConsumed) {
+                ConsumedFlowView()
+                    .preferredColorScheme(.light)
+            }
+        }
+    }
+
+    private var consumedModeButton: some View {
+        Button(action: { showConsumed = true }) {
+            HStack(spacing: 12) {
+                Image(systemName: "flame.fill")
+                    .font(.system(size: 18, weight: .semibold))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Track Calories Consumed")
+                        .font(.system(size: 15, weight: .semibold))
+                    Text("Weigh + photo before and after eating")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(.secondary)
+            }
+            .foregroundColor(.vizGreen)
+            .padding(16)
+            .background(Color.vizCard)
+            .cornerRadius(16)
+            .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.vizGreen.opacity(0.35), lineWidth: 1))
         }
     }
 

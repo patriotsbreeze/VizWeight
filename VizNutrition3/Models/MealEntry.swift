@@ -14,6 +14,14 @@ final class MealEntry {
     var scaledWeightGrams: Double
     var notes: String
 
+    // "scanned" (single served meal) or "consumed" (before/after eaten amount).
+    var mealType: String = "scanned"
+    // Consumed-mode extras (gross plate+food weights; plate cancels in the difference).
+    var photoDataAfter: Data? = nil
+    var grossWeightBefore: Double = 0
+    var grossWeightAfter: Double = 0
+    var consumedWeightGrams: Double = 0
+
     @Relationship(deleteRule: .cascade)
     var components: [FoodComponent]
 
@@ -27,6 +35,11 @@ final class MealEntry {
         totalFiber: Double = 0,
         scaledWeightGrams: Double = 0,
         notes: String = "",
+        mealType: String = "scanned",
+        photoDataAfter: Data? = nil,
+        grossWeightBefore: Double = 0,
+        grossWeightAfter: Double = 0,
+        consumedWeightGrams: Double = 0,
         components: [FoodComponent] = []
     ) {
         self.id = UUID()
@@ -39,6 +52,11 @@ final class MealEntry {
         self.totalFiber = totalFiber
         self.scaledWeightGrams = scaledWeightGrams
         self.notes = notes
+        self.mealType = mealType
+        self.photoDataAfter = photoDataAfter
+        self.grossWeightBefore = grossWeightBefore
+        self.grossWeightAfter = grossWeightAfter
+        self.consumedWeightGrams = consumedWeightGrams
         self.components = components
     }
 }
