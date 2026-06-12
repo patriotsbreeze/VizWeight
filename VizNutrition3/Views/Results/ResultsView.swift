@@ -29,7 +29,7 @@ struct ResultsView: View {
             }
             .navigationTitle("Results")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbarColorScheme(.dark, for: .navigationBar)
+            .toolbarColorScheme(.light, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Close") { dismiss() }
@@ -87,7 +87,7 @@ struct ResultsView: View {
         VStack(alignment: .leading, spacing: 12) {
             Label("Ingredient Breakdown", systemImage: "list.bullet.rectangle")
                 .font(.headline)
-                .foregroundColor(.white)
+                .foregroundColor(.vizText)
 
             ForEach(viewModel.components) { comp in
                 IngredientRow(component: comp)
@@ -110,7 +110,7 @@ struct ResultsView: View {
             .frame(maxWidth: .infinity)
             .frame(height: 56)
             .background(Color.vizGreen)
-            .foregroundColor(.black)
+            .foregroundColor(.white)
             .cornerRadius(16)
         }
         .padding(.bottom, 20)
@@ -180,7 +180,7 @@ struct IngredientRow: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(component.food.name.capitalized)
                         .font(.system(size: 14, weight: .semibold))
-                        .foregroundColor(.white)
+                        .foregroundColor(.vizText)
                     if component.resolvedMassGrams > 0 {
                         Text("\(String(format: "%.0f", component.resolvedMassGrams))g · \(String(format: "%.1f", component.volumeCM3)) cm³")
                             .font(.caption)
@@ -276,7 +276,7 @@ struct ErrorBanner: View {
                 .foregroundColor(.red)
             Text(message)
                 .font(.subheadline)
-                .foregroundColor(.white)
+                .foregroundColor(.vizText)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)

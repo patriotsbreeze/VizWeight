@@ -32,7 +32,7 @@ struct MealDetailView: View {
             }
             .navigationTitle(meal.timestamp.formatted(.dateTime.hour().minute().month().day()))
             .navigationBarTitleDisplayMode(.inline)
-            .toolbarColorScheme(.dark, for: .navigationBar)
+            .toolbarColorScheme(.light, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
@@ -47,7 +47,7 @@ struct MealDetailView: View {
             MacroRingView(macros: mealMacros, diameter: 120)
             VStack(alignment: .leading, spacing: 8) {
                 MetricRow(label: "Calories", value: "\(Int(meal.totalCalories)) kcal", color: .vizAmber)
-                MetricRow(label: "Total Weight", value: "\(String(format: "%.0f", meal.scaledWeightGrams))g", color: .white)
+                MetricRow(label: "Total Weight", value: "\(String(format: "%.0f", meal.scaledWeightGrams))g", color: .vizText)
                 MetricRow(label: "Ingredients", value: "\(meal.components.count) items", color: .secondary)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -63,7 +63,7 @@ struct MealDetailView: View {
         VStack(alignment: .leading, spacing: 14) {
             Label("Macronutrients", systemImage: "chart.pie.fill")
                 .font(.headline)
-                .foregroundColor(.white)
+                .foregroundColor(.vizText)
 
             MacroBarView(macros: mealMacros)
 
@@ -91,7 +91,7 @@ struct MealDetailView: View {
         VStack(alignment: .leading, spacing: 14) {
             Label("Ingredients", systemImage: "list.bullet.clipboard")
                 .font(.headline)
-                .foregroundColor(.white)
+                .foregroundColor(.vizText)
 
             ForEach(meal.components) { comp in
                 DetailIngredientRow(component: comp)
@@ -155,7 +155,7 @@ struct DetailIngredientRow: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(component.name.capitalized)
                     .font(.system(size: 14, weight: .semibold))
-                    .foregroundColor(.white)
+                    .foregroundColor(.vizText)
                 Text("\(String(format: "%.0f", component.resolvedMassGrams))g · density \(String(format: "%.2f", component.densityGPerCM3)) g/cm³")
                     .font(.caption)
                     .foregroundColor(.secondary)

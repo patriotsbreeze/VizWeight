@@ -26,7 +26,7 @@ struct HomeView: View {
             }
             .navigationTitle("VizNutrition")
             .navigationBarTitleDisplayMode(.large)
-            .toolbarColorScheme(.dark, for: .navigationBar)
+            .toolbarColorScheme(.light, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
                     Button(action: { showScanner = true }) {
@@ -47,7 +47,7 @@ struct HomeView: View {
             }
             .sheet(isPresented: $showWeightInput) {
                 WeightInputView(resultsVM: resultsVM)
-                    .preferredColorScheme(.dark)
+                    .preferredColorScheme(.light)
                     .onChange(of: resultsVM.state) { _, state in
                         if case .complete = state {
                             showWeightInput = false
@@ -57,7 +57,7 @@ struct HomeView: View {
             }
             .sheet(isPresented: $showResults) {
                 ResultsView(viewModel: resultsVM, capturedFrame: capturedFrame)
-                    .preferredColorScheme(.dark)
+                    .preferredColorScheme(.light)
             }
         }
     }
@@ -74,7 +74,7 @@ struct HomeView: View {
                     .foregroundColor(.secondary)
                 Text("Today's Intake")
                     .font(.title2.bold())
-                    .foregroundColor(.white)
+                    .foregroundColor(.vizText)
             }
             Spacer()
             Button(action: { showScanner = true }) {
@@ -86,7 +86,7 @@ struct HomeView: View {
                 .padding(.horizontal, 16)
                 .padding(.vertical, 10)
                 .background(Color.vizGreen)
-                .foregroundColor(.black)
+                .foregroundColor(.white)
                 .cornerRadius(12)
             }
         }
@@ -141,7 +141,7 @@ struct HomeView: View {
             HStack {
                 Label("Recent Meals", systemImage: "clock.fill")
                     .font(.headline)
-                    .foregroundColor(.white)
+                    .foregroundColor(.vizText)
                 Spacer()
                 Text("\(todayMeals.count) today")
                     .font(.caption)
@@ -211,7 +211,7 @@ struct MealRowView: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(meal.components.first?.name.capitalized ?? "Meal")
                     .font(.system(size: 14, weight: .semibold))
-                    .foregroundColor(.white)
+                    .foregroundColor(.vizText)
                     .lineLimit(1)
                 if meal.components.count > 1 {
                     Text("+\(meal.components.count - 1) more items")

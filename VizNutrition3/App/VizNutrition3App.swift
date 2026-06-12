@@ -17,7 +17,7 @@ struct VizNutrition3App: App {
         WindowGroup {
             ContentView()
                 .modelContainer(modelContainer)
-                .preferredColorScheme(.dark)
+                .preferredColorScheme(.light)
         }
     }
 }

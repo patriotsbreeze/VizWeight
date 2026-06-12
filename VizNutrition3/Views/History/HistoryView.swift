@@ -31,10 +31,10 @@ struct HistoryView: View {
             }
             .navigationTitle("History")
             .navigationBarTitleDisplayMode(.large)
-            .toolbarColorScheme(.dark, for: .navigationBar)
+            .toolbarColorScheme(.light, for: .navigationBar)
             .sheet(item: $selectedMeal) { meal in
                 MealDetailView(meal: meal)
-                    .preferredColorScheme(.dark)
+                    .preferredColorScheme(.light)
             }
             .onChange(of: viewModel.selectedDate) { _, _ in
                 viewModel.loadMeals(from: allMeals)
@@ -98,10 +98,10 @@ struct DateChip: View {
         VStack(spacing: 4) {
             Text(dayOfWeek)
                 .font(.system(size: 10, weight: .medium))
-                .foregroundColor(isSelected ? .black : .secondary)
+                .foregroundColor(isSelected ? .white : .secondary)
             Text(dayNumber)
                 .font(.system(size: 16, weight: .bold, design: .monospaced))
-                .foregroundColor(isSelected ? .black : .white)
+                .foregroundColor(isSelected ? .white : .vizText)
         }
         .frame(width: 44, height: 56)
         .background(isSelected ? Color.vizGreen : Color.vizBackground)
@@ -154,7 +154,7 @@ struct HistoryMealCard: View {
                     .foregroundColor(.secondary)
                 Text(meal.components.map { $0.name.capitalized }.joined(separator: ", "))
                     .font(.system(size: 14, weight: .semibold))
-                    .foregroundColor(.white)
+                    .foregroundColor(.vizText)
                     .lineLimit(2)
 
                 HStack(spacing: 8) {

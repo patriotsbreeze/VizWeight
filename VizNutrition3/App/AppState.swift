@@ -18,9 +18,11 @@ final class AppState: ObservableObject {
 }
 
 extension Color {
-    static let vizGreen = Color(red: 0.18, green: 0.95, blue: 0.42)
-    static let vizAmber = Color(red: 1.0, green: 0.75, blue: 0.1)
-    static let vizBackground = Color(red: 0.06, green: 0.06, blue: 0.08)
-    static let vizCard = Color(red: 0.12, green: 0.12, blue: 0.16)
-    static let vizBorder = Color(red: 0.22, green: 0.22, blue: 0.28)
+    // Blue + white theme. `vizGreen` name kept for compatibility; value is the blue accent.
+    static let vizGreen = Color(red: 0.0, green: 0.48, blue: 1.0)
+    static let vizAmber = Color(red: 0.95, green: 0.6, blue: 0.0)
+    static let vizBackground = Color(red: 1.0, green: 1.0, blue: 1.0)
+    static let vizCard = Color(red: 0.93, green: 0.96, blue: 1.0)
+    static let vizBorder = Color(red: 0.78, green: 0.86, blue: 0.97)
+    static let vizText = Color(red: 0.06, green: 0.12, blue: 0.24)
 }

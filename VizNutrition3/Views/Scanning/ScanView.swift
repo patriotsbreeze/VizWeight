@@ -130,7 +130,7 @@ struct ScanControlsView: View {
                 .frame(maxWidth: .infinity)
                 .frame(height: 56)
                 .background(scanState == .scanning ? Color.vizGreen : Color.vizGreen.opacity(0.4))
-                .foregroundColor(.black)
+                .foregroundColor(.white)
                 .cornerRadius(16)
             }
             .disabled(scanState != .scanning)

@@ -39,7 +39,7 @@ struct WeightInputView: View {
             }
             .navigationTitle("Enter Weight")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbarColorScheme(.dark, for: .navigationBar)
+            .toolbarColorScheme(.light, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }
@@ -69,7 +69,7 @@ struct WeightInputView: View {
             .frame(maxWidth: .infinity)
             .frame(height: 56)
             .background(Color.vizGreen)
-            .foregroundColor(.black)
+            .foregroundColor(.white)
             .cornerRadius(16)
         }
         .disabled(weightText.isEmpty)
@@ -140,7 +140,7 @@ struct WeightEntryCard: View {
         VStack(alignment: .leading, spacing: 16) {
             Label("Total Food Weight", systemImage: "scalemass.fill")
                 .font(.headline)
-                .foregroundColor(.white)
+                .foregroundColor(.vizText)
 
             Text("Place all food on scale. Tare the plate first, then weigh your food and type the weight in grams.")
                 .font(.caption)
@@ -151,7 +151,7 @@ struct WeightEntryCard: View {
                     .keyboardType(.decimalPad)
                     .focused(fieldFocused)
                     .font(.system(size: 28, weight: .bold, design: .monospaced))
-                    .foregroundColor(.white)
+                    .foregroundColor(.vizText)
                     .multilineTextAlignment(.center)
 
                 Text("g")
