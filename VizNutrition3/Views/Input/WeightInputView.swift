@@ -2,7 +2,6 @@ import SwiftUI
 
 struct WeightInputView: View {
     @ObservedObject var resultsVM: ResultsViewModel
-    @StateObject private var voiceService = VoiceInputService()
     @State private var weightText = ""
     @FocusState private var fieldFocused: Bool
     @Environment(\.dismiss) private var dismiss
@@ -20,8 +19,7 @@ struct WeightInputView: View {
 
                         WeightEntryCard(
                             weightText: $weightText,
-                            fieldFocused: $fieldFocused,
-                            voiceService: voiceService
+                            fieldFocused: $fieldFocused
                         )
 
                         if case .awaitingWeight = resultsVM.state {
@@ -47,16 +45,6 @@ struct WeightInputView: View {
                     Button("Cancel") { dismiss() }
                         .foregroundColor(.vizGreen)
                 }
-            }
-        }
-        .onChange(of: voiceService.parsedWeight) { _, newWeight in
-            if let w = newWeight {
-                weightText = String(format: "%.1f", w)
-            }
-        }
-        .onChange(of: voiceService.transcribedText) { _, text in
-            if !text.isEmpty {
-                weightText = text
             }
         }
     }
@@ -147,7 +135,6 @@ struct FoodChip: View {
 struct WeightEntryCard: View {
     @Binding var weightText: String
     var fieldFocused: FocusState<Bool>.Binding
-    @ObservedObject var voiceService: VoiceInputService
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -155,71 +142,27 @@ struct WeightEntryCard: View {
                 .font(.headline)
                 .foregroundColor(.white)
 
-            Text("Place all food on scale. Tare the plate first, then weigh your food.")
+            Text("Place all food on scale. Tare the plate first, then weigh your food and type the weight in grams.")
                 .font(.caption)
                 .foregroundColor(.secondary)
 
-            HStack(spacing: 12) {
-                HStack {
-                    TextField("e.g. 350", text: $weightText)
-                        .keyboardType(.decimalPad)
-                        .focused(fieldFocused)
-                        .font(.system(size: 28, weight: .bold, design: .monospaced))
-                        .foregroundColor(.white)
-                        .multilineTextAlignment(.center)
+            HStack {
+                TextField("e.g. 350", text: $weightText)
+                    .keyboardType(.decimalPad)
+                    .focused(fieldFocused)
+                    .font(.system(size: 28, weight: .bold, design: .monospaced))
+                    .foregroundColor(.white)
+                    .multilineTextAlignment(.center)
 
-                    Text("g")
-                        .font(.system(size: 20, weight: .semibold))
-                        .foregroundColor(.secondary)
-                }
-                .frame(maxWidth: .infinity)
-                .frame(height: 64)
-                .background(Color.vizBackground)
-                .cornerRadius(12)
-                .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.vizGreen.opacity(0.4), lineWidth: 1.5))
-
-                Button(action: {
-                    if voiceService.isListening {
-                        voiceService.stopListening()
-                    } else {
-                        voiceService.startListening()
-                    }
-                }) {
-                    ZStack {
-                        Circle()
-                            .fill(voiceService.isListening ? Color.red.opacity(0.2) : Color.vizCard)
-                            .frame(width: 64, height: 64)
-                            .overlay(
-                                Circle().stroke(
-                                    voiceService.isListening ? Color.red : Color.vizBorder,
-                                    lineWidth: 1.5
-                                )
-                            )
-
-                        Image(systemName: voiceService.isListening ? "waveform" : "mic.fill")
-                            .font(.system(size: 22))
-                            .foregroundColor(voiceService.isListening ? .red : .secondary)
-                            .symbolEffect(.pulse, isActive: voiceService.isListening)
-                    }
-                }
+                Text("g")
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundColor(.secondary)
             }
-
-            if voiceService.isListening {
-                HStack(spacing: 6) {
-                    Circle().fill(.red).frame(width: 8, height: 8)
-                        .opacity(0.8)
-                    Text(voiceService.transcribedText.isEmpty ? "Listening… say the weight" : voiceService.transcribedText)
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                        .lineLimit(1)
-                }
-            }
-
-            if let error = voiceService.error {
-                Text(error)
-                    .font(.caption)
-                    .foregroundColor(.red)
-            }
+            .frame(maxWidth: .infinity)
+            .frame(height: 64)
+            .background(Color.vizBackground)
+            .cornerRadius(12)
+            .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.vizGreen.opacity(0.4), lineWidth: 1.5))
         }
         .padding(20)
         .background(Color.vizCard)

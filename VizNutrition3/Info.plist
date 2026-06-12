@@ -22,10 +22,6 @@
 	<string>1</string>
 	<key>NSCameraUsageDescription</key>
 	<string>VizNutrition3 needs camera access to scan your food with LiDAR for precise nutritional analysis.</string>
-	<key>NSMicrophoneUsageDescription</key>
-	<string>VizNutrition3 uses the microphone so you can speak your food's weight hands-free.</string>
-	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>VizNutrition3 uses speech recognition to parse spoken weight values.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
