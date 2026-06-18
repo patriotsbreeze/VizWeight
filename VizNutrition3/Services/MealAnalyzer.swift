@@ -6,7 +6,7 @@ import CoreGraphics
 struct MealAnalyzer {
     private let foodIDService = FoodIdentificationService()
     private let densityDB = DensityDatabaseService.shared
-    private let voxelGrid = VoxelGrid()
+    private let heightMap = HeightMapVolume()
     private let chbs = ConvexHullBySlices()
 
     /// Identifies foods in the frame and computes a geometric volume (cm³) for each.
@@ -41,7 +41,7 @@ struct MealAnalyzer {
             let useChbs = entry?.algorithm == "chbs" || segment.food.isGranular
             let volume = useChbs
                 ? chbs.computeVolume(from: segment.pointCloud)
-                : voxelGrid.computeVolume(from: segment.pointCloud)
+                : heightMap.computeVolume(from: segment.pointCloud)
             volumeMap[name] = max(volume, 0.1)
         }
 
