@@ -22,12 +22,14 @@ final class HeightMapVolume {
         self.cellSize = cellSize
     }
 
-    func computeVolume(from cloud: PointCloud) -> Double {
+    /// - Parameter baseY: the table surface height to integrate columns down to.
+    ///   When nil, a robust low percentile of the cloud's Y is used as a fallback.
+    func computeVolume(from cloud: PointCloud, baseY: Float? = nil) -> Double {
         guard cloud.points.count >= 4 else { return 0 }
 
-        // Table contact level: robust low percentile of Y rejects stray points
-        // that fall below the surface due to sensor noise.
-        let baseY = lowPercentileY(cloud.points, percentile: 0.02)
+        // Table contact level: use the detected plane when available, otherwise a
+        // robust low percentile of Y that rejects stray points below the surface.
+        let baseY = baseY ?? lowPercentileY(cloud.points, percentile: 0.02)
 
         // Highest point per XZ grid cell = top of the food surface in that column.
         var columnTopY: [CellKey: Float] = [:]

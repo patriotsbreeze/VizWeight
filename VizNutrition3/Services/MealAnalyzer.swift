@@ -19,8 +19,15 @@ struct MealAnalyzer {
             width: frame.rgbImage.size.width,
             height: frame.rgbImage.size.height
         )
+
+        // Remove the table/plate surface before segmenting so it can't inflate
+        // any item's footprint. Columns are later integrated down to this plane.
+        let tableY = processor.detectTablePlaneY(frame.pointCloud)
+        let foodCloud = tableY.map { frame.pointCloud.keepingAbove(planeY: $0) }
+            ?? frame.pointCloud
+
         let segments = processor.buildSegments(
-            from: frame.pointCloud,
+            from: foodCloud,
             foods: identified,
             camera: frame.camera,
             imageSize: imageSize
@@ -38,10 +45,15 @@ struct MealAnalyzer {
                 entry = await densityDB.lookupFromUSDA(foodName: name)
             }
             densityMap[name] = entry
+
+            // Drop plate rim / neighbouring-food points that fall inside the
+            // rectangular bbox but aren't part of this item.
+            let cleanCloud = segment.pointCloud.largestCluster()
+
             let useChbs = entry?.algorithm == "chbs" || segment.food.isGranular
             let volume = useChbs
-                ? chbs.computeVolume(from: segment.pointCloud)
-                : heightMap.computeVolume(from: segment.pointCloud)
+                ? chbs.computeVolume(from: cleanCloud)
+                : heightMap.computeVolume(from: cleanCloud, baseY: tableY)
             volumeMap[name] = max(volume, 0.1)
         }
 
