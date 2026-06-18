@@ -1,9 +1,38 @@
 import Foundation
 
+private struct USDASearchResult: Decodable {
+    let foods: [USDASearchItem]
+    struct USDASearchItem: Decodable {
+        let fdcId: Int
+        let dataType: String?
+    }
+}
+
+private struct USDAFoodDetail: Decodable {
+    let foodPortions: [USDAFoodPortion]?
+}
+
+private struct USDAFoodPortion: Decodable {
+    let gramWeight: Double
+    let amount: Double
+    let modifier: String?
+    let measureUnit: MeasureUnit?
+    struct MeasureUnit: Decodable {
+        let name: String?
+        let abbreviation: String?
+    }
+}
+
 final class DensityDatabaseService {
     static let shared = DensityDatabaseService()
 
     private var entries: [DensityEntry] = []
+    private var usdaCache: [String: DensityEntry] = [:]
+    private let session = URLSession.shared
+
+    private static let cupML = 236.588
+    private static let tablespoonML = 14.787
+    private static let teaspoonML = 4.929
 
     private init() {
         loadDatabase()
@@ -36,7 +65,79 @@ final class DensityDatabaseService {
                 }
             }
         }
-        return fallbackEntry(for: foodName)
+        return nil
+    }
+
+    func lookupFromUSDA(foodName: String) async -> DensityEntry? {
+        let key = foodName.lowercased()
+        if let cached = usdaCache[key] { return cached }
+
+        guard let fdcId = await searchUSDA(foodName: foodName) else {
+            print("[Density] USDA search miss for '\(foodName)'")
+            return nil
+        }
+
+        guard let density = await fetchDensity(fdcId: fdcId, foodName: foodName) else {
+            print("[Density] No volumetric portion for fdcId \(fdcId) '\(foodName)'")
+            return nil
+        }
+
+        let variance = density * 0.08
+        let entry = DensityEntry(
+            name: foodName,
+            density_mean: density,
+            density_min: density * 0.85,
+            density_max: density * 1.15,
+            variance: variance,
+            algorithm: density < 0.6 ? "chbs" : "voxel"
+        )
+        usdaCache[key] = entry
+        print("[Density] USDA derived \(String(format: "%.3f", density)) g/cm³ for '\(foodName)'")
+        return entry
+    }
+
+    private func searchUSDA(foodName: String) async -> Int? {
+        var comps = URLComponents(string: "\(APIConfig.usdaBaseURL)/foods/search")!
+        comps.queryItems = [
+            URLQueryItem(name: "query", value: foodName),
+            URLQueryItem(name: "api_key", value: APIConfig.usdaAPIKey),
+            URLQueryItem(name: "pageSize", value: "5"),
+            URLQueryItem(name: "dataType", value: "SR Legacy,Foundation,Survey (FNDDS)")
+        ]
+        guard let url = comps.url,
+              let (data, _) = try? await session.data(from: url),
+              let result = try? JSONDecoder().decode(USDASearchResult.self, from: data),
+              let first = result.foods.first else { return nil }
+        return first.fdcId
+    }
+
+    private func fetchDensity(fdcId: Int, foodName: String) async -> Double? {
+        guard let url = URL(string: "\(APIConfig.usdaBaseURL)/food/\(fdcId)?api_key=\(APIConfig.usdaAPIKey)"),
+              let (data, _) = try? await session.data(from: url),
+              let detail = try? JSONDecoder().decode(USDAFoodDetail.self, from: data),
+              let portions = detail.foodPortions, !portions.isEmpty else { return nil }
+
+        for portion in portions {
+            let modLower = (portion.modifier ?? "").lowercased()
+            let unitName = (portion.measureUnit?.name ?? "").lowercased()
+            let unitAbbr = (portion.measureUnit?.abbreviation ?? "").lowercased()
+
+            let unitML: Double?
+            if modLower.contains("cup") || unitName.contains("cup") || unitAbbr.contains("cup") {
+                unitML = Self.cupML * portion.amount
+            } else if modLower.contains("tablespoon") || unitName.contains("tablespoon") || unitAbbr == "tbsp" {
+                unitML = Self.tablespoonML * portion.amount
+            } else if modLower.contains("teaspoon") || unitName.contains("teaspoon") || unitAbbr == "tsp" {
+                unitML = Self.teaspoonML * portion.amount
+            } else {
+                unitML = nil
+            }
+
+            if let ml = unitML, ml > 0 {
+                return portion.gramWeight / ml
+            }
+        }
+        return nil
     }
 
     private func fallbackEntry(for name: String) -> DensityEntry {

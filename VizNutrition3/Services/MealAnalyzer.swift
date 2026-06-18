@@ -27,18 +27,27 @@ struct MealAnalyzer {
         )
 
         var volumeMap: [String: Double] = [:]
+        var densityMap: [String: DensityEntry?] = [:]
+
         for segment in segments {
-            let entry = densityDB.lookup(foodName: segment.food.name)
+            let name = segment.food.name
+            let entry: DensityEntry?
+            if let local = densityDB.lookup(foodName: name) {
+                entry = local
+            } else {
+                entry = await densityDB.lookupFromUSDA(foodName: name)
+            }
+            densityMap[name] = entry
             let useChbs = entry?.algorithm == "chbs" || segment.food.isGranular
             let volume = useChbs
                 ? chbs.computeVolume(from: segment.pointCloud)
                 : voxelGrid.computeVolume(from: segment.pointCloud)
-            volumeMap[segment.food.name] = max(volume, 0.1)
+            volumeMap[name] = max(volume, 0.1)
         }
 
         return identified.map { food in
             let volume = volumeMap[food.name] ?? 1.0
-            let entry = densityDB.lookup(foodName: food.name)
+            let entry = densityMap[food.name] ?? densityDB.lookup(foodName: food.name)
             return FoodComponentResult(food: food, volumeCM3: volume, densityEntry: entry)
         }
     }
