@@ -22,7 +22,7 @@ final class FoodIdentificationService {
     You are a precise food identification system. Analyze the food image and identify all distinct food items on the plate or in the bowl.
 
     For EACH food item you identify, return a JSON object with:
-    - "name": string, the specific food name (e.g., "grilled chicken breast", "white rice", "mixed green salad")
+    - "name": string, the specific food name. ALWAYS include the cooking/preparation state when discernible (e.g., "grilled chicken breast", "steamed white rice", "raw spinach", "fried egg"). Cooked and raw versions of the same food differ ~3x in calories, so state it.
     - "bbox": array of 4 integers [y1, x1, y2, x2] representing the bounding box in coordinates from 0 to 1000
     - "is_granular": boolean, true for loose/granular/porous foods (rice, pasta, salad, beans, nuts), false for solid items (meat, cheese, bread)
 

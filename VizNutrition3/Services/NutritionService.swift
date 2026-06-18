@@ -81,11 +81,20 @@ final class NutritionService {
 
         // Prefer Foundation > SR Legacy > Survey (FNDDS) > Branded — most accurate first
         let priority = ["Foundation", "SR Legacy", "Survey (FNDDS)", "Branded Food"]
-        let best = decoded.foods.sorted { a, b in
-            let ai = priority.firstIndex(of: a.dataType ?? "") ?? 99
-            let bi = priority.firstIndex(of: b.dataType ?? "") ?? 99
-            return ai < bi
-        }.first!
+        // Primary sort key: prep-state match (raw vs cooked) — picking a raw entry
+        // for a cooked food (or vice versa) is a ~3× calorie error. Secondary: dataType.
+        let wantState = preparationIntent(of: foodName)
+        // Score each candidate; USDA returns by relevance, so its original index is
+        // the final tiebreak to keep the most query-relevant food on ties.
+        let best = decoded.foods.enumerated().min { a, b in
+            let aPenalty = prepMismatchPenalty(want: wantState, description: a.element.description)
+            let bPenalty = prepMismatchPenalty(want: wantState, description: b.element.description)
+            if aPenalty != bPenalty { return aPenalty < bPenalty }
+            let ai = priority.firstIndex(of: a.element.dataType ?? "") ?? 99
+            let bi = priority.firstIndex(of: b.element.dataType ?? "") ?? 99
+            if ai != bi { return ai < bi }
+            return a.offset < b.offset
+        }!.element
 
         print("[Nutrition] Using '\(best.description)' (\(best.dataType ?? "?")) for '\(foodName)'")
         let nutrition = extractNutrition(from: best, name: foodName)
@@ -99,6 +108,45 @@ final class NutritionService {
 
         cache[foodName.lowercased()] = nutrition
         return nutrition
+    }
+
+    private enum PrepState { case cooked, raw, neutral }
+
+    /// Cooked-state keywords Gemini emits or USDA uses in descriptions.
+    private static let cookedKeywords = [
+        "cooked", "grilled", "steamed", "boiled", "roasted", "baked",
+        "fried", "sauteed", "sautéed", "braised", "broiled", "poached", "stewed"
+    ]
+    private static let rawKeywords = ["raw", "uncooked", "fresh", "dried"]
+
+    /// Infers whether a food name refers to a cooked or raw item.
+    private func preparationIntent(of name: String) -> PrepState {
+        let lower = name.lowercased()
+        if Self.cookedKeywords.contains(where: lower.contains) { return .cooked }
+        if Self.rawKeywords.contains(where: lower.contains) { return .raw }
+        return .neutral
+    }
+
+    /// Penalty (lower = better) for a candidate description's prep state vs intent.
+    /// A raw↔cooked mismatch is heavily penalised; a match is rewarded.
+    private func prepMismatchPenalty(want: PrepState, description: String) -> Int {
+        guard want != .neutral else { return 1 }
+        let lower = description.lowercased()
+        let descCooked = Self.cookedKeywords.contains(where: lower.contains)
+        let descRaw = Self.rawKeywords.contains(where: lower.contains)
+
+        switch want {
+        case .cooked:
+            if descCooked { return 0 }   // match
+            if descRaw { return 2 }      // mismatch
+            return 1                     // unspecified
+        case .raw:
+            if descRaw { return 0 }
+            if descCooked { return 2 }
+            return 1
+        case .neutral:
+            return 1
+        }
     }
 
     private func extractNutrition(from food: USDAFood, name: String) -> NutritionPer100g {
