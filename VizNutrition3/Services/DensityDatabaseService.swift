@@ -23,11 +23,29 @@ private struct USDAFoodPortion: Decodable {
     }
 }
 
+private struct AquaCalcSearchResult: Decodable {
+    let items: [AquaCalcItem]
+}
+
+private struct AquaCalcItem: Decodable {
+    let slug: String
+    let name: String
+}
+
+private struct AquaCalcDensityResult: Decodable {
+    let density: AquaCalcDensity
+    struct AquaCalcDensity: Decodable {
+        let value: Double
+        let unit: String?
+    }
+}
+
 final class DensityDatabaseService {
     static let shared = DensityDatabaseService()
 
     private var entries: [DensityEntry] = []
     private var usdaCache: [String: DensityEntry] = [:]
+    private var aquaCalcCache: [String: DensityEntry] = [:]
     private let session = URLSession.shared
 
     private static let cupML = 236.588
@@ -68,6 +86,88 @@ final class DensityDatabaseService {
         return nil
     }
 
+    /// Builds a density prior around a single measured/derived density (g/cm³).
+    private func makeEntry(name: String, density: Double) -> DensityEntry {
+        DensityEntry(
+            name: name,
+            density_mean: density,
+            density_min: density * 0.85,
+            density_max: density * 1.15,
+            variance: density * 0.08,
+            algorithm: density < 0.6 ? "chbs" : "voxel"
+        )
+    }
+
+    // MARK: - Aqua-Calc (measured densities, g/cm³)
+
+    func lookupFromAquaCalc(foodName: String) async -> DensityEntry? {
+        let key = foodName.lowercased()
+        if let cached = aquaCalcCache[key] { return cached }
+
+        guard let slug = await searchAquaCalc(foodName: foodName) else {
+            print("[Density] Aqua-Calc search miss for '\(foodName)'")
+            return nil
+        }
+        guard let density = await fetchAquaCalcDensity(slug: slug) else {
+            print("[Density] Aqua-Calc no density for slug '\(slug)'")
+            return nil
+        }
+
+        let entry = makeEntry(name: foodName, density: density)
+        aquaCalcCache[key] = entry
+        print("[Density] Aqua-Calc \(String(format: "%.3f", density)) g/cm³ for '\(foodName)' via '\(slug)'")
+        return entry
+    }
+
+    /// Picks the most relevant slug: Aqua-Calc search is alphabetical substring,
+    /// so re-rank by query-token overlap, preferring generic (non-UPC) entries.
+    private func searchAquaCalc(foodName: String) async -> String? {
+        var comps = URLComponents(string: "\(APIConfig.aquaCalcBaseURL)/foods")!
+        comps.queryItems = [
+            URLQueryItem(name: "q", value: foodName),
+            URLQueryItem(name: "pageSize", value: "50")
+        ]
+        guard let url = comps.url else { return nil }
+        var request = URLRequest(url: url)
+        request.setValue(APIConfig.aquaCalcHost, forHTTPHeaderField: "x-rapidapi-host")
+        request.setValue(APIConfig.aquaCalcKey, forHTTPHeaderField: "x-rapidapi-key")
+
+        guard let (data, _) = try? await session.data(for: request),
+              let result = try? JSONDecoder().decode(AquaCalcSearchResult.self, from: data),
+              !result.items.isEmpty else { return nil }
+
+        let tokens = foodName.lowercased().split(separator: " ").map(String.init)
+        let best = result.items.max { a, b in
+            score(a, tokens: tokens) < score(b, tokens: tokens)
+        }
+        // Require at least one token match to avoid attaching a wrong-food density.
+        guard let best, score(best, tokens: tokens).0 > 0 else { return nil }
+        return best.slug
+    }
+
+    /// Ranking key: (token matches, is generic, name brevity). Higher is better.
+    private func score(_ item: AquaCalcItem, tokens: [String]) -> (Int, Int, Int) {
+        let name = item.name.lowercased()
+        let matches = tokens.filter { name.contains($0) }.count
+        let isGeneric = name.contains("upc") ? 0 : 1
+        let brevity = -name.count
+        return (matches, isGeneric, brevity)
+    }
+
+    private func fetchAquaCalcDensity(slug: String) async -> Double? {
+        guard let url = URL(string: "\(APIConfig.aquaCalcBaseURL)/foods/\(slug)/density") else { return nil }
+        var request = URLRequest(url: url)
+        request.setValue(APIConfig.aquaCalcHost, forHTTPHeaderField: "x-rapidapi-host")
+        request.setValue(APIConfig.aquaCalcKey, forHTTPHeaderField: "x-rapidapi-key")
+
+        guard let (data, _) = try? await session.data(for: request),
+              let result = try? JSONDecoder().decode(AquaCalcDensityResult.self, from: data),
+              result.density.value > 0 else { return nil }
+        return result.density.value
+    }
+
+    // MARK: - USDA (density derived from cup/spoon portions)
+
     func lookupFromUSDA(foodName: String) async -> DensityEntry? {
         let key = foodName.lowercased()
         if let cached = usdaCache[key] { return cached }
@@ -82,15 +182,7 @@ final class DensityDatabaseService {
             return nil
         }
 
-        let variance = density * 0.08
-        let entry = DensityEntry(
-            name: foodName,
-            density_mean: density,
-            density_min: density * 0.85,
-            density_max: density * 1.15,
-            variance: variance,
-            algorithm: density < 0.6 ? "chbs" : "voxel"
-        )
+        let entry = makeEntry(name: foodName, density: density)
         usdaCache[key] = entry
         print("[Density] USDA derived \(String(format: "%.3f", density)) g/cm³ for '\(foodName)'")
         return entry

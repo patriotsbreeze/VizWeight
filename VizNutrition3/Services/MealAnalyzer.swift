@@ -38,9 +38,12 @@ struct MealAnalyzer {
 
         for segment in segments {
             let name = segment.food.name
+            // Density priors: curated local DB → Aqua-Calc measured → USDA derived.
             let entry: DensityEntry?
             if let local = densityDB.lookup(foodName: name) {
                 entry = local
+            } else if let aqua = await densityDB.lookupFromAquaCalc(foodName: name) {
+                entry = aqua
             } else {
                 entry = await densityDB.lookupFromUSDA(foodName: name)
             }
