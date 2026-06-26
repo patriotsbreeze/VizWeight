@@ -89,38 +89,52 @@ final class HeightMapVolume {
         let isRoundedSolid: Bool
     }
 
-    /// Fits a triaxial ellipsoid to the cluster using the footprint's principal
-    /// horizontal extents (robust to diagonal orientation via PCA) and a vertical
-    /// extent inferred from the same geometry.
+    /// Fits a prolate spheroid (major × minor × minor) to the cluster.
     ///
-    /// The two horizontal axes come from the silhouette, which sparse scans
-    /// capture reliably. The vertical axis is taken as the larger of the captured
-    /// apex height and the minor horizontal axis: a fruit resting on a table sits
-    /// on its flattest side, so its vertical thickness is at least its narrowest
-    /// horizontal width — which lets us recover height even when the dome itself
-    /// returned almost no points.
+    /// Horizontal extent is measured from **binary cell occupancy**, not raw-point
+    /// percentiles. LiDAR over-samples the camera-facing top and under-samples the
+    /// rim, so point percentiles pile up in the centre and report a silhouette
+    /// that is too small. Counting occupied footprint cells (after dropping
+    /// single-point skirt/speckle cells) makes the extent independent of point
+    /// density, so the true rim is captured.
+    ///
+    /// Vertical thickness uses the **axisymmetric assumption**: produce rests on
+    /// its flattest side and its cross-section across the long axis is ~circular,
+    /// so vertical thickness ≈ the minor horizontal width. This avoids depending
+    /// on the apex height, which the grazing-angle top samples poorly and which
+    /// unculled tall background can corrupt.
     ///
     /// `isRoundedSolid` gates usage: an item only qualifies when it has real
     /// vertical bulk relative to its width, so flat / sliced / spread foods (where
     /// the height map is already correct) are never inflated.
     private func ellipsoidFit(_ points: [ColoredPoint], baseY: Float) -> ShapeFit {
-        let n = Double(points.count)
-        guard n >= 4 else { return ShapeFit(volumeCM3: 0, majorCM: 0, minorCM: 0, thicknessCM: 0, isRoundedSolid: false) }
+        let empty = ShapeFit(volumeCM3: 0, majorCM: 0, minorCM: 0, thicknessCM: 0, isRoundedSolid: false)
+        guard points.count >= 8 else { return empty }
 
-        // PCA over XZ to find the footprint's principal axes.
+        // Occupied footprint cells; drop single-point cells as sparse skirt.
+        var cellCounts: [CellKey: Int] = [:]
+        for p in points { cellCounts[cellKey(for: p.position), default: 0] += 1 }
+        let solid = cellCounts.filter { $0.value >= 2 }.map { $0.key }
+        let cells = solid.count >= 4 ? solid : Array(cellCounts.keys)
+        guard cells.count >= 4 else { return empty }
+
+        // PCA over the occupied cell *centres* (density-independent silhouette).
+        let centers = cells.map { (
+            x: Double((Float($0.x) + 0.5) * cellSize),
+            z: Double((Float($0.z) + 0.5) * cellSize)
+        ) }
+        let n = Double(centers.count)
         var mx = 0.0, mz = 0.0
-        for p in points { mx += Double(p.position.x); mz += Double(p.position.z) }
+        for c in centers { mx += c.x; mz += c.z }
         mx /= n; mz /= n
 
         var cxx = 0.0, cxz = 0.0, czz = 0.0
-        for p in points {
-            let dx = Double(p.position.x) - mx
-            let dz = Double(p.position.z) - mz
+        for c in centers {
+            let dx = c.x - mx, dz = c.z - mz
             cxx += dx * dx; cxz += dx * dz; czz += dz * dz
         }
         cxx /= n; cxz /= n; czz /= n
 
-        // Principal eigenvector of the symmetric 2×2 covariance.
         let trace = cxx + czz
         let disc = max(trace * trace / 4 - (cxx * czz - cxz * cxz), 0)
         let lambda1 = trace / 2 + disc.squareRoot()
@@ -132,49 +146,39 @@ final class HeightMapVolume {
         } else {
             (e1x, e1z) = cxx >= czz ? (1, 0) : (0, 1)
         }
-        let e2x = -e1z, e2z = e1x  // perpendicular principal axis
+        let e2x = -e1z, e2z = e1x
 
-        // Robust spans (trimmed) along each principal axis = horizontal diameters.
-        var proj1: [Double] = []; proj1.reserveCapacity(points.count)
-        var proj2: [Double] = []; proj2.reserveCapacity(points.count)
-        for p in points {
-            let dx = Double(p.position.x) - mx
-            let dz = Double(p.position.z) - mz
-            proj1.append(dx * e1x + dz * e1z)
-            proj2.append(dx * e2x + dz * e2z)
+        // Full spans of occupied cells along each principal axis (+ one cell width,
+        // since centres span one cell less than the true occupied extent).
+        var min1 = Double.greatestFiniteMagnitude, max1 = -Double.greatestFiniteMagnitude
+        var min2 = Double.greatestFiniteMagnitude, max2 = -Double.greatestFiniteMagnitude
+        for c in centers {
+            let dx = c.x - mx, dz = c.z - mz
+            let p1 = dx * e1x + dz * e1z
+            let p2 = dx * e2x + dz * e2z
+            min1 = Swift.min(min1, p1); max1 = Swift.max(max1, p1)
+            min2 = Swift.min(min2, p2); max2 = Swift.max(max2, p2)
         }
-        let span1 = robustSpan(proj1)
-        let span2 = robustSpan(proj2)
-        let majorM = max(span1, span2)
-        let minorM = min(span1, span2)
+        let cw = Double(cellSize)
+        let majorM = max(max1 - min1, max2 - min2) + cw
+        let minorM = min(max1 - min1, max2 - min2) + cw
 
-        // Apex height above the table (trimmed so a single stray point can't set it).
+        // Apex height above the table — used only to gate (is it a 3D solid?).
         let heights = points.map { Double($0.position.y - baseY) }.sorted()
         let apexM = max(percentile(heights, 0.97), 0)
 
         let majorCM = majorM * 100
         let minorCM = minorM * 100
         let apexCM = apexM * 100
-        // Vertical thickness: a resting solid is at least as tall as its narrowest
-        // horizontal width, and usually about that (it sits on its flattest side).
-        // Allow the measured apex to raise it, but cap runaway apex values (a stray
-        // tall point or unculled background) at 2.5× the minor axis.
-        let thicknessCM = max(minorCM, min(apexCM, 2.5 * minorCM))
+        // Axisymmetric: vertical thickness ≈ minor horizontal width.
+        let thicknessCM = minorCM
 
         let volumeCM3 = Double.pi / 6.0 * majorCM * minorCM * thicknessCM
 
-        // Only treat as a rounded solid when it has genuine vertical bulk: the
-        // apex must rise to a meaningful fraction of the minor horizontal width.
-        // Flat spreads (apex ≪ width) fall through to the height map.
+        // Only a rounded solid when it has genuine vertical bulk relative to width.
         let isRoundedSolid = minorCM > 0.5 && apexCM >= 0.25 * minorCM
 
         return ShapeFit(volumeCM3: volumeCM3, majorCM: majorCM, minorCM: minorCM, thicknessCM: thicknessCM, isRoundedSolid: isRoundedSolid)
-    }
-
-    private func robustSpan(_ values: [Double]) -> Double {
-        guard !values.isEmpty else { return 0 }
-        let sorted = values.sorted()
-        return max(percentile(sorted, 0.975) - percentile(sorted, 0.025), 0)
     }
 
     private func percentile(_ sorted: [Double], _ p: Double) -> Double {
