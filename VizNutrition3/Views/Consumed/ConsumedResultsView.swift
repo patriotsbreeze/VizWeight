@@ -84,7 +84,7 @@ struct ConsumedResultsView: View {
                             Text(comp.name.capitalized)
                                 .font(.system(size: 14, weight: .semibold))
                                 .foregroundColor(.vizText)
-                            Text("\(String(format: "%.0f", comp.consumedMassGrams))g of \(String(format: "%.0f", comp.servedMassGrams))g served")
+                            Text("\(String(format: "%.0f", comp.consumedMassGrams))g of \(String(format: "%.0f", comp.servedMassGrams))g served · \(String(format: "%.0f", comp.volumeBeforeCM3)) cm³")
                                 .font(.caption)
                                 .foregroundColor(.secondary)
                         }

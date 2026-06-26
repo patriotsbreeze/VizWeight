@@ -193,7 +193,7 @@ struct DetailIngredientRow: View {
                 Text(component.name.capitalized)
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundColor(.vizText)
-                Text("\(String(format: "%.0f", component.resolvedMassGrams))g · density \(String(format: "%.2f", component.densityGPerCM3)) g/cm³")
+                Text("\(String(format: "%.0f", component.resolvedMassGrams))g · \(String(format: "%.0f", component.volumeCM3)) cm³ · density \(String(format: "%.2f", component.densityGPerCM3)) g/cm³")
                     .font(.caption)
                     .foregroundColor(.secondary)
             }
