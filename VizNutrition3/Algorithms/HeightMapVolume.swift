@@ -65,9 +65,14 @@ final class HeightMapVolume {
         }
         let heightMapCM3 = volumeM3 * 1_000_000  // m³ → cm³
 
-        // Shape-fit floor for compact rounded solids whose top was undersampled.
+        // A height map integrates each column straight down to the table, so for a
+        // rounded solid it also counts the empty wedge beneath the curved sides —
+        // it overestimates the true solid (≈1.25× for a sphere, more with surface
+        // noise). The ellipsoid fit models the actual body, so prefer it whenever
+        // the item reads as a compact 3D solid; the height map remains the right
+        // tool for flat / irregular foods where no single ellipsoid applies.
         let fit = ellipsoidFit(cloud.points, baseY: baseY)
-        let useFit = fit.isRoundedSolid && fit.volumeCM3 > heightMapCM3
+        let useFit = fit.isRoundedSolid
         let volumeCM3 = useFit ? fit.volumeCM3 : heightMapCM3
 
         print("[Volume] heightmap: \(cloud.points.count) pts, \(columnTopY.count) occupied cells → \(filled.count) after fill, baseY \(String(format: "%.3f", baseY)) → \(String(format: "%.1f", heightMapCM3)) cm³ | ellipsoid \(String(format: "%.1f×%.1f×%.1f", fit.majorCM, fit.minorCM, fit.thicknessCM))cm → \(String(format: "%.1f", fit.volumeCM3)) cm³\(fit.isRoundedSolid ? "" : " (flat)") | using \(useFit ? "ellipsoid" : "heightmap") \(String(format: "%.1f", volumeCM3)) cm³")
@@ -150,7 +155,11 @@ final class HeightMapVolume {
         let majorCM = majorM * 100
         let minorCM = minorM * 100
         let apexCM = apexM * 100
-        let thicknessCM = max(minorCM, apexCM)
+        // Vertical thickness: a resting solid is at least as tall as its narrowest
+        // horizontal width, and usually about that (it sits on its flattest side).
+        // Allow the measured apex to raise it, but cap runaway apex values (a stray
+        // tall point or unculled background) at 2.5× the minor axis.
+        let thicknessCM = max(minorCM, min(apexCM, 2.5 * minorCM))
 
         let volumeCM3 = Double.pi / 6.0 * majorCM * minorCM * thicknessCM
 
