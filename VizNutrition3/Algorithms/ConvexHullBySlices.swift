@@ -17,6 +17,7 @@ final class ConvexHullBySlices {
         let totalHeight = maxY - minY
         let sliceHeight = totalHeight / Float(sliceCount)
         var totalVolume = 0.0
+        var filledSlices = 0
 
         for i in 0..<sliceCount {
             let sliceMinY = minY + Float(i) * sliceHeight
@@ -36,9 +37,12 @@ final class ConvexHullBySlices {
 
             let volumeSlice = area * Double(sliceHeight)
             totalVolume += volumeSlice
+            filledSlices += 1
         }
 
-        return totalVolume * 1_000_000
+        let volumeCM3 = totalVolume * 1_000_000  // m³ → cm³
+        print("[Volume] chbs: \(cloud.points.count) pts, \(filledSlices)/\(sliceCount) slices, height \(String(format: "%.1f", Double(totalHeight) * 100)) cm → \(String(format: "%.1f", volumeCM3)) cm³")
+        return volumeCM3
     }
 
     private func grahamScan(_ points: [CGPoint]) -> [CGPoint] {

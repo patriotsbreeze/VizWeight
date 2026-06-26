@@ -106,6 +106,22 @@ struct ScanControlsView: View {
     let tableDetected: Bool
     let onCapture: () -> Void
 
+    /// Minimum accumulated coverage before a capture is allowed. A too-sparse
+    /// cloud yields an under-measured footprint, so we make the user keep panning
+    /// until enough multi-view depth has accumulated.
+    private let minimumCoverage: Float = 0.4
+
+    private var isReady: Bool {
+        scanState == .scanning && tableDetected && depthQuality >= minimumCoverage
+    }
+
+    private var buttonTitle: String {
+        if scanState == .processing { return "Processing…" }
+        if !tableDetected { return "Finding table…" }
+        if depthQuality < minimumCoverage { return "Keep scanning…" }
+        return "Capture Scan"
+    }
+
     var body: some View {
         VStack(spacing: 16) {
             HStack(spacing: 12) {
@@ -113,7 +129,7 @@ struct ScanControlsView: View {
                     icon: "cube.transparent",
                     label: "Depth",
                     value: "\(Int(depthQuality * 100))%",
-                    active: depthQuality > 0.3
+                    active: depthQuality >= minimumCoverage
                 )
                 StatusPill(
                     icon: "square.grid.3x3",
@@ -135,16 +151,16 @@ struct ScanControlsView: View {
                 HStack(spacing: 10) {
                     Image(systemName: scanState == .processing ? "hourglass" : "camera.viewfinder")
                         .font(.system(size: 20, weight: .semibold))
-                    Text(scanState == .processing ? "Processing…" : "Capture Scan")
+                    Text(buttonTitle)
                         .font(.system(size: 17, weight: .semibold))
                 }
                 .frame(maxWidth: .infinity)
                 .frame(height: 56)
-                .background(scanState == .scanning ? Color.vizGreen : Color.vizGreen.opacity(0.4))
+                .background(isReady ? Color.vizGreen : Color.vizGreen.opacity(0.4))
                 .foregroundColor(.white)
                 .cornerRadius(16)
             }
-            .disabled(scanState != .scanning)
+            .disabled(!isReady)
             .padding(.horizontal, 24)
         }
         .padding(.vertical, 16)
