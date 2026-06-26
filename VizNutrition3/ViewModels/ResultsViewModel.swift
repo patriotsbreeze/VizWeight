@@ -82,6 +82,7 @@ final class ResultsViewModel: ObservableObject {
                 comp.adjustedDensity = result.adjustedDensity
                 comp.nutrition = nutrition
                 comp.macros = macros
+                comp.volumeConfidenceLow = result.densityClamped
                 resolvedComponents.append(comp)
             }
 
@@ -109,6 +110,9 @@ struct FoodComponentResult: Identifiable {
     var adjustedDensity: Double = 0
     var nutrition: NutritionPer100g? = nil
     var macros: MealMacros? = nil
+    /// Set when the scanned volume implied an out-of-range density and was
+    /// clamped — the geometric volume for this item is low-confidence.
+    var volumeConfidenceLow: Bool = false
 }
 
 enum ResultsState: Equatable {

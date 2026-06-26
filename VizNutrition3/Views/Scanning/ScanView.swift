@@ -20,7 +20,10 @@ struct ScanView: View {
                     },
                     onCloudUpdate: { cloud in
                         viewModel.currentCloud = cloud
-                        viewModel.depthQuality = min(Float(cloud.count) / 5000.0, 1.0)
+                        // Coverage grows as multi-view points accumulate; target a
+                        // dense scan so the meter ramps while panning instead of
+                        // pinning at 100% off the first frame.
+                        viewModel.depthQuality = min(Float(cloud.count) / 50000.0, 1.0)
                     },
                     onTableDetected: { y in
                         viewModel.tableY = y
@@ -120,11 +123,19 @@ struct ScanControlsView: View {
                 )
             }
 
+            if scanState == .scanning {
+                Text("Move slowly around the food to capture every side before capturing.")
+                    .font(.system(size: 12))
+                    .foregroundColor(.secondary)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 24)
+            }
+
             Button(action: onCapture) {
                 HStack(spacing: 10) {
                     Image(systemName: scanState == .processing ? "hourglass" : "camera.viewfinder")
                         .font(.system(size: 20, weight: .semibold))
-                    Text(scanState == .processing ? "Processing…" : "Capture Frame")
+                    Text(scanState == .processing ? "Processing…" : "Capture Scan")
                         .font(.system(size: 17, weight: .semibold))
                 }
                 .frame(maxWidth: .infinity)

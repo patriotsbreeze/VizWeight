@@ -22,9 +22,18 @@ struct MealAnalyzer {
 
         // Remove the table/plate surface before segmenting so it can't inflate
         // any item's footprint. Columns are later integrated down to this plane.
+        // Also cap the height: keep only a band just above the table so tall
+        // background (walls, the rest of the room) can't be swept into a segment.
         let tableY = processor.detectTablePlaneY(frame.pointCloud)
-        let foodCloud = tableY.map { frame.pointCloud.keepingAbove(planeY: $0) }
-            ?? frame.pointCloud
+        let maxFoodHeight: Float = 0.30  // metres above the table
+        let foodCloud = tableY.map {
+            frame.pointCloud
+                .keepingAbove(planeY: $0)
+                .keepingBelow(planeY: $0 + maxFoodHeight)
+        } ?? frame.pointCloud
+
+        let (bbMin, bbMax) = frame.pointCloud.boundingBox
+        print("[Analyze] cloud \(frame.pointCloud.count) pts, Y range [\(String(format: "%.3f", bbMin.y)), \(String(format: "%.3f", bbMax.y))], tableY \(tableY.map { String(format: "%.3f", $0) } ?? "nil"), aboveTable \(foodCloud.count) pts")
 
         let segments = processor.buildSegments(
             from: foodCloud,
@@ -52,6 +61,7 @@ struct MealAnalyzer {
             // Drop plate rim / neighbouring-food points that fall inside the
             // rectangular bbox but aren't part of this item.
             let cleanCloud = segment.pointCloud.largestCluster()
+            print("[Analyze] '\(name)': bbox subset \(segment.pointCloud.count) pts → largestCluster \(cleanCloud.count) pts")
 
             let useChbs = entry?.algorithm == "chbs" || segment.food.isGranular
             let volume = useChbs

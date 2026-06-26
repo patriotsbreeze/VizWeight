@@ -14,6 +14,11 @@ struct OptimizationResult {
     let resolvedMassGrams: Double
     let adjustedDensity: Double
     let deltaFromPrior: Double
+    /// True when the volume implied a density outside the food's plausible
+    /// [min,max] range and had to be clamped — a strong signal the geometric
+    /// volume is unreliable (e.g. an undersampled scan) even though the mass is
+    /// still pinned to the scale weight.
+    var densityClamped: Bool = false
 }
 
 final class BayesianOptimizer {
@@ -27,14 +32,20 @@ final class BayesianOptimizer {
         // Single ingredient: scale weight is ground truth, assign it directly
         if inputs.count == 1 {
             let input = inputs[0]
+            let impliedDensity = input.volumeCM3 > 0 ? targetWeightGrams / input.volumeCM3 : input.densityPrior
             let density = input.volumeCM3 > 0
-                ? min(max(targetWeightGrams / input.volumeCM3, input.densityMin), input.densityMax)
+                ? min(max(impliedDensity, input.densityMin), input.densityMax)
                 : input.densityPrior
+            let clamped = input.volumeCM3 > 0 && (impliedDensity > input.densityMax || impliedDensity < input.densityMin)
+            if clamped {
+                print("[Optimizer] '\(input.foodName)': implied density \(String(format: "%.2f", impliedDensity)) g/cm³ outside [\(String(format: "%.2f", input.densityMin)), \(String(format: "%.2f", input.densityMax))] — volume \(String(format: "%.1f", input.volumeCM3)) cm³ likely unreliable for \(String(format: "%.0f", targetWeightGrams)) g (expected ≈ \(String(format: "%.0f", targetWeightGrams / input.densityPrior)) cm³)")
+            }
             return [OptimizationResult(
                 foodName: input.foodName,
                 resolvedMassGrams: targetWeightGrams,
                 adjustedDensity: density,
-                deltaFromPrior: density - input.densityPrior
+                deltaFromPrior: density - input.densityPrior,
+                densityClamped: clamped
             )]
         }
 
@@ -131,7 +142,8 @@ final class BayesianOptimizer {
                 foodName: input.foodName,
                 resolvedMassGrams: mass,
                 adjustedDensity: resolvedDensity,
-                deltaFromPrior: resolvedDensity - input.densityPrior
+                deltaFromPrior: resolvedDensity - input.densityPrior,
+                densityClamped: pinned[i]
             )
         }
     }

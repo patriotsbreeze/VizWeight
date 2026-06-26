@@ -28,12 +28,37 @@ struct PointCloud {
         guard let camera else {
             return self
         }
-        let filteredPoints = points.filter { p in
+
+        // Points whose projection lands inside the detector's 2D box. This is a
+        // view frustum, so it also contains whatever sits *behind* the food along
+        // the same rays (table, far wall) — culled by depth banding below.
+        var inBox: [ColoredPoint] = []
+        var distances: [Float] = []
+        let t = camera.transform.columns.3
+        let camPos = SIMD3<Float>(t.x, t.y, t.z)
+        for p in points {
             let projected = camera.projectPoint(p.position, orientation: .portrait, viewportSize: imageSize)
             let nx = projected.x / imageSize.width
             let ny = projected.y / imageSize.height
-            return normalizedRect.contains(CGPoint(x: CGFloat(nx), y: CGFloat(ny)))
+            if normalizedRect.contains(CGPoint(x: CGFloat(nx), y: CGFloat(ny))) {
+                inBox.append(p)
+                distances.append(simd_distance(p.position, camPos))
+            }
         }
+
+        guard inBox.count >= 8 else {
+            return PointCloud(points: inBox, captureTime: captureTime)
+        }
+
+        // Depth banding: the food is the nearest surface filling the box. Keep a
+        // shallow band in front and drop everything deeper (background captured
+        // through the same frustum), so a wall behind the item can't balloon it.
+        let sorted = distances.sorted()
+        let nearDistance = sorted[max(0, Int(Double(sorted.count) * 0.05))]
+        let depthBand: Float = 0.30
+        let filteredPoints = zip(inBox, distances)
+            .filter { $0.1 <= nearDistance + depthBand }
+            .map { $0.0 }
         return PointCloud(points: filteredPoints, captureTime: captureTime)
     }
 
@@ -45,6 +70,14 @@ struct PointCloud {
     /// Keeps only points strictly above a horizontal plane (table/plate removal).
     func keepingAbove(planeY: Float, tolerance: Float = 0.005) -> PointCloud {
         let filtered = points.filter { $0.position.y > planeY + tolerance }
+        return PointCloud(points: filtered, captureTime: captureTime)
+    }
+
+    /// Keeps only points below a horizontal plane. Combined with `keepingAbove`
+    /// this bounds the scene to a height band just above the table, dropping tall
+    /// background (walls, people) that the table-plane filter alone keeps.
+    func keepingBelow(planeY: Float) -> PointCloud {
+        let filtered = points.filter { $0.position.y < planeY }
         return PointCloud(points: filtered, captureTime: captureTime)
     }
 

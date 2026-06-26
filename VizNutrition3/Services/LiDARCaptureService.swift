@@ -16,6 +16,17 @@ final class LiDARCaptureService: NSObject {
     private var isCapturing = false
     private var detectedPlaneY: Float? = nil
 
+    /// Multi-view accumulation. A single depth frame only sees the top and the
+    /// camera-facing side of an object, so its cloud is a thin one-sided shell
+    /// that collapses every volume estimate. ARKit reports each frame's points in
+    /// a stable world frame, so we merge successive frames (deduplicated into a
+    /// voxel grid) as the user pans around the food — building a dense, multi-view
+    /// cloud that captures both sides and the full footprint.
+    private var accumulator: [VoxelKey: ColoredPoint] = [:]
+    private let accumulationVoxelSize: Float = 0.004  // 4 mm
+    private let maxAccumulatedPoints = 300_000
+    private var frameCounter = 0
+
     var isLiDARSupported: Bool {
         ARWorldTrackingConfiguration.supportsSceneReconstruction(.mesh)
     }
@@ -35,6 +46,11 @@ final class LiDARCaptureService: NSObject {
         targetSession.run(config, options: [.resetTracking, .removeExistingAnchors])
         self.session = targetSession
         isCapturing = true
+
+        // Fresh scan: discard any cloud accumulated from a previous session.
+        accumulator.removeAll(keepingCapacity: true)
+        detectedPlaneY = nil
+        frameCounter = 0
     }
 
     func stopSession() {
@@ -50,7 +66,9 @@ final class LiDARCaptureService: NSObject {
     private func processFrame(_ frame: ARFrame, forCapture: Bool) {
         guard let depthData = frame.smoothedSceneDepth ?? frame.sceneDepth else { return }
 
-        let cloud = buildPointCloud(from: frame, depthData: depthData)
+        let frameCloud = buildPointCloud(from: frame, depthData: depthData)
+        accumulate(frameCloud.points)
+        let cloud = PointCloud(points: Array(accumulator.values))
 
         DispatchQueue.main.async {
             self.delegate?.didUpdatePointCloud(cloud)
@@ -60,6 +78,18 @@ final class LiDARCaptureService: NSObject {
                 let captured = CapturedFrame(pointCloud: cloud, rgbImage: image, camera: frame.camera)
                 self.delegate?.didCaptureFrame(captured)
             }
+        }
+    }
+
+    /// Merges a frame's world-space points into the voxel accumulator. Last write
+    /// wins per voxel, so colour/position track the most recent observation while
+    /// the grid keeps the cloud bounded regardless of scan duration.
+    private func accumulate(_ points: [ColoredPoint]) {
+        let size = accumulationVoxelSize
+        for p in points {
+            let key = VoxelKey(p.position, size: size)
+            if accumulator[key] == nil && accumulator.count >= maxAccumulatedPoints { continue }
+            accumulator[key] = p
         }
     }
 
@@ -110,7 +140,10 @@ final class LiDARCaptureService: NSObject {
         for row in Swift.stride(from: 0, to: height, by: step) {
             for col in Swift.stride(from: 0, to: width, by: step) {
                 let d = depthAt(row * width + col)
-                guard d > 0.05 && d < 3.0 else { continue }
+                // Close-range working volume only: food is scanned at arm's length,
+                // so clip distant returns (walls/floor metres away) that would
+                // otherwise flood the accumulated cloud and pollute segmentation.
+                guard d > 0.05 && d < 1.2 else { continue }
 
                 let scaleX = Float(imageWidth) / Float(width)
                 let scaleY = Float(imageHeight) / Float(height)
@@ -178,11 +211,27 @@ final class LiDARCaptureService: NSObject {
     }
 }
 
+/// Quantises a world-space position to a fixed grid so repeated observations of
+/// the same surface from different frames collapse to one accumulated point.
+private struct VoxelKey: Hashable {
+    let x: Int
+    let y: Int
+    let z: Int
+
+    init(_ p: SIMD3<Float>, size: Float) {
+        x = Int((p.x / size).rounded())
+        y = Int((p.y / size).rounded())
+        z = Int((p.z / size).rounded())
+    }
+}
+
 extension LiDARCaptureService: ARSessionDelegate {
     func session(_ session: ARSession, didUpdate frame: ARFrame) {
         guard isCapturing else { return }
-        let now = Date()
-        if Int(now.timeIntervalSince1970 * 10) % 3 == 0 {
+        // Accumulate every 3rd frame (~7 Hz): dense enough to build coverage as the
+        // user pans, light enough to keep the scanning UI responsive.
+        frameCounter += 1
+        if frameCounter % 3 == 0 {
             processFrame(frame, forCapture: false)
         }
     }

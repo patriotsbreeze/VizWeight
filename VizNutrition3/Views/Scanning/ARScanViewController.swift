@@ -158,7 +158,8 @@ final class ARScanViewController: UIViewController {
 extension ARScanViewController: LiDARCaptureDelegate {
     func didUpdatePointCloud(_ cloud: PointCloud) {
         latestCloud = cloud
-        let quality = min(Double(cloud.count) / 5000.0, 1.0)
+        // Coverage ramps as accumulated multi-view points grow (see ScanView).
+        let quality = min(Double(cloud.count) / 50000.0, 1.0)
         DispatchQueue.main.async {
             let pct = Int(quality * 100)
             self.depthQualityLabel.text = "LiDAR: \(pct)% depth coverage"

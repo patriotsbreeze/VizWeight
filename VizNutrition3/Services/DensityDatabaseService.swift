@@ -86,6 +86,13 @@ final class DensityDatabaseService {
         return nil
     }
 
+    /// Real foods sit in a narrow density band (water ≈ 1.0). Anything outside
+    /// this is a bad API parse (wrong unit, wrong food, UPC junk) and must be
+    /// rejected rather than fed into mass = volume × density.
+    private func isPlausibleFoodDensity(_ d: Double) -> Bool {
+        d >= 0.1 && d <= 1.4
+    }
+
     /// Builds a density prior around a single measured/derived density (g/cm³).
     private func makeEntry(name: String, density: Double) -> DensityEntry {
         DensityEntry(
@@ -110,6 +117,10 @@ final class DensityDatabaseService {
         }
         guard let density = await fetchAquaCalcDensity(slug: slug) else {
             print("[Density] Aqua-Calc no density for slug '\(slug)'")
+            return nil
+        }
+        guard isPlausibleFoodDensity(density) else {
+            print("[Density] Aqua-Calc implausible \(String(format: "%.3f", density)) g/cm³ for '\(foodName)' — rejected")
             return nil
         }
 
@@ -179,6 +190,10 @@ final class DensityDatabaseService {
 
         guard let density = await fetchDensity(fdcId: fdcId, foodName: foodName) else {
             print("[Density] No volumetric portion for fdcId \(fdcId) '\(foodName)'")
+            return nil
+        }
+        guard isPlausibleFoodDensity(density) else {
+            print("[Density] USDA implausible \(String(format: "%.3f", density)) g/cm³ for '\(foodName)' — rejected")
             return nil
         }
 
