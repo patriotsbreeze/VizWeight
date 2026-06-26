@@ -89,6 +89,11 @@ final class LiDARCaptureService: NSObject {
         let cx = intrinsics[2][0]
         let cy = intrinsics[2][1]
 
+        // Camera→world transform. Without it, points stay in camera space and the
+        // gravity (+Y up) assumption of HeightMapVolume / table detection breaks,
+        // so integrated volumes collapse toward zero.
+        let camToWorld = frame.camera.transform
+
         let imageBuffer = frame.capturedImage
         CVPixelBufferLockBaseAddress(imageBuffer, .readOnly)
         defer { CVPixelBufferUnlockBaseAddress(imageBuffer, .readOnly) }
@@ -112,7 +117,11 @@ final class LiDARCaptureService: NSObject {
 
                 let x3d = (Float(col) - cx / scaleX) / (fx / scaleX) * d
                 let y3d = (Float(row) - cy / scaleY) / (fy / scaleY) * d
-                let position = SIMD3<Float>(x3d, y3d, -d)
+                // ARKit camera local space: +X right, +Y up, -Z forward. Image rows
+                // grow downward, so negate y. Then lift into world space (gravity +Y).
+                let local = SIMD4<Float>(x3d, -y3d, -d, 1)
+                let world = camToWorld * local
+                let position = SIMD3<Float>(world.x, world.y, world.z)
 
                 let imgCol = min(Int(Float(col) * scaleX), imageWidth - 1)
                 let imgRow = min(Int(Float(row) * scaleY), imageHeight - 1)
@@ -153,8 +162,10 @@ final class LiDARCaptureService: NSObject {
 
     private func estimatePlaneY(from points: [ColoredPoint]) -> Float? {
         guard points.count > 100 else { return nil }
+        // World +Y is up, so the table/plate sits at the low end of Y. Use a low
+        // percentile (not 75th) to land on the surface food rests on.
         let ys = points.map { $0.position.y }.sorted()
-        return ys[ys.count * 75 / 100]
+        return ys[ys.count * 15 / 100]
     }
 
     private func pixelBufferToUIImage(_ buffer: CVPixelBuffer) -> UIImage {
