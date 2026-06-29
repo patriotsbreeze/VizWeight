@@ -81,6 +81,21 @@ struct PointCloud {
         return PointCloud(points: filtered, captureTime: captureTime)
     }
 
+    /// Drops stray points sitting far above the food's bulk — a hand, an arm, the
+    /// edge of a taller neighbour caught in the segment — that otherwise push the
+    /// measured "top" of a 3 cm tomato up to 9 cm and inflate every volume
+    /// estimate. The cutoff is relative to the cluster's own height distribution
+    /// (a high percentile plus a margin), so a genuinely tall food keeps all its
+    /// points while isolated fliers above the body are removed.
+    func trimmingTopOutliers(baseY: Float, percentile: Double = 0.9, margin: Float = 0.02) -> PointCloud {
+        guard points.count >= 8 else { return self }
+        let heights = points.map { $0.position.y - baseY }.sorted()
+        let idx = min(max(Int(Double(heights.count - 1) * percentile), 0), heights.count - 1)
+        let cutoff = baseY + heights[idx] + margin
+        let filtered = points.filter { $0.position.y <= cutoff }
+        return filtered.count >= 4 ? PointCloud(points: filtered, captureTime: captureTime) : self
+    }
+
     /// Returns the largest connected blob in the XZ plane, dropping disconnected
     /// stray points — plate rim, neighbouring food, or shadow noise — that fall
     /// inside a rectangular bounding box but aren't part of the target item.
@@ -157,12 +172,16 @@ struct CapturedFrame {
     /// Empty when meshing is unavailable; volume then falls back to the point
     /// cloud estimators.
     let meshTriangles: [MeshTriangle]
+    /// Number of ARMeshAnchors present at capture — diagnostic for whether scene
+    /// reconstruction is actually producing mesh.
+    let meshAnchorCount: Int
 
-    init(pointCloud: PointCloud, rgbImage: UIImage, camera: ARCamera? = nil, meshTriangles: [MeshTriangle] = []) {
+    init(pointCloud: PointCloud, rgbImage: UIImage, camera: ARCamera? = nil, meshTriangles: [MeshTriangle] = [], meshAnchorCount: Int = 0) {
         self.pointCloud = pointCloud
         self.rgbImage = rgbImage
         self.camera = camera
         self.meshTriangles = meshTriangles
+        self.meshAnchorCount = meshAnchorCount
         self.timestamp = Date()
     }
 }

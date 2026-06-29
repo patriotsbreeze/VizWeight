@@ -27,6 +27,11 @@ final class LiDARCaptureService: NSObject {
     private let maxAccumulatedPoints = 300_000
     private var frameCounter = 0
 
+    /// Scene-reconstruction mesh anchors collected across the scan. ARKit refines
+    /// these as the user pans; keeping the latest per anchor (rather than reading
+    /// only the capture-instant frame) yields the densest, most complete mesh.
+    private var meshAnchors: [UUID: ARMeshAnchor] = [:]
+
     var isLiDARSupported: Bool {
         ARWorldTrackingConfiguration.supportsSceneReconstruction(.mesh)
     }
@@ -46,9 +51,11 @@ final class LiDARCaptureService: NSObject {
         targetSession.run(config, options: [.resetTracking, .removeExistingAnchors])
         self.session = targetSession
         isCapturing = true
+        print("[Mesh] startSession: external=\(externalSession != nil), config.sceneReconstruction=\(config.sceneReconstruction == .mesh ? "mesh" : "none"), supportsMesh=\(ARWorldTrackingConfiguration.supportsSceneReconstruction(.mesh))")
 
         // Fresh scan: discard any cloud accumulated from a previous session.
         accumulator.removeAll(keepingCapacity: true)
+        meshAnchors.removeAll(keepingCapacity: true)
         detectedPlaneY = nil
         frameCounter = 0
     }
@@ -60,6 +67,9 @@ final class LiDARCaptureService: NSObject {
 
     func captureCurrentFrame() {
         guard let frame = session?.currentFrame else { return }
+        let meshNow = frame.anchors.filter { $0 is ARMeshAnchor }.count
+        let planesNow = frame.anchors.filter { $0 is ARPlaneAnchor }.count
+        print("[Mesh] capture: supportsMesh=\(ARWorldTrackingConfiguration.supportsSceneReconstruction(.mesh)), currentFrame anchors total=\(frame.anchors.count) mesh=\(meshNow) plane=\(planesNow), collected meshAnchors=\(meshAnchors.count)")
         processFrame(frame, forCapture: true)
     }
 
@@ -75,8 +85,13 @@ final class LiDARCaptureService: NSObject {
 
             if forCapture {
                 let image = self.pixelBufferToUIImage(frame.capturedImage)
-                let mesh = Self.extractMeshTriangles(from: frame.anchors)
-                let captured = CapturedFrame(pointCloud: cloud, rgbImage: image, camera: frame.camera, meshTriangles: mesh)
+                // Union the capture-instant anchors with everything collected over
+                // the scan, so a late or dropped frame.anchors can't lose the mesh.
+                var anchorsByID: [UUID: ARMeshAnchor] = self.meshAnchors
+                for case let m as ARMeshAnchor in frame.anchors { anchorsByID[m.identifier] = m }
+                let meshAnchorList = Array(anchorsByID.values)
+                let mesh = Self.extractMeshTriangles(from: meshAnchorList)
+                let captured = CapturedFrame(pointCloud: cloud, rgbImage: image, camera: frame.camera, meshTriangles: mesh, meshAnchorCount: meshAnchorList.count)
                 self.delegate?.didCaptureFrame(captured)
             }
         }
@@ -209,9 +224,9 @@ final class LiDARCaptureService: NSObject {
     /// gravity-aligned coordinate system the volume estimator integrates in.
     /// Done once at capture (not per frame) since reading the Metal buffers and
     /// transforming every vertex is costly.
-    static func extractMeshTriangles(from anchors: [ARAnchor]) -> [MeshTriangle] {
+    static func extractMeshTriangles(from anchors: [ARMeshAnchor]) -> [MeshTriangle] {
         var triangles: [MeshTriangle] = []
-        for case let anchor as ARMeshAnchor in anchors {
+        for anchor in anchors {
             let geometry = anchor.geometry
             let vertices = geometry.vertices
             let faces = geometry.faces
@@ -286,6 +301,7 @@ extension LiDARCaptureService: ARSessionDelegate {
     }
 
     func session(_ session: ARSession, didAdd anchors: [ARAnchor]) {
+        collectMeshAnchors(anchors)
         for anchor in anchors {
             guard let planeAnchor = anchor as? ARPlaneAnchor,
                   planeAnchor.alignment == .horizontal else { continue }
@@ -296,6 +312,22 @@ extension LiDARCaptureService: ARSessionDelegate {
                     self.delegate?.didDetectTablePlane(at: planeY)
                 }
             }
+        }
+    }
+
+    func session(_ session: ARSession, didUpdate anchors: [ARAnchor]) {
+        collectMeshAnchors(anchors)
+    }
+
+    func session(_ session: ARSession, didRemove anchors: [ARAnchor]) {
+        for case let m as ARMeshAnchor in anchors { meshAnchors[m.identifier] = nil }
+    }
+
+    private func collectMeshAnchors(_ anchors: [ARAnchor]) {
+        let before = meshAnchors.count
+        for case let m as ARMeshAnchor in anchors { meshAnchors[m.identifier] = m }
+        if meshAnchors.count != before {
+            print("[Mesh] delegate: now \(meshAnchors.count) mesh anchors (+\(meshAnchors.count - before))")
         }
     }
 

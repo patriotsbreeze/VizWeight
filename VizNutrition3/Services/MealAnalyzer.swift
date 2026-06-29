@@ -26,7 +26,7 @@ struct MealAnalyzer {
         // Also cap the height: keep only a band just above the table so tall
         // background (walls, the rest of the room) can't be swept into a segment.
         let tableY = processor.detectTablePlaneY(frame.pointCloud)
-        let maxFoodHeight: Float = 0.30  // metres above the table
+        let maxFoodHeight: Float = 0.15  // metres above the table
         let foodCloud = tableY.map {
             frame.pointCloud
                 .keepingAbove(planeY: $0)
@@ -61,9 +61,12 @@ struct MealAnalyzer {
             densityMap[name] = entry
 
             // Drop plate rim / neighbouring-food points that fall inside the
-            // rectangular bbox but aren't part of this item.
-            let cleanCloud = segment.pointCloud.largestCluster()
-            print("[Analyze] '\(name)': bbox subset \(segment.pointCloud.count) pts → largestCluster \(cleanCloud.count) pts")
+            // rectangular bbox but aren't part of this item, then trim stray
+            // points sitting far above the food's bulk (hand, taller neighbour)
+            // that would otherwise inflate the measured top and every volume.
+            let clustered = segment.pointCloud.largestCluster()
+            let cleanCloud = tableY.map { clustered.trimmingTopOutliers(baseY: $0) } ?? clustered
+            print("[Analyze] '\(name)': bbox subset \(segment.pointCloud.count) pts → cluster \(clustered.count) → trimmed \(cleanCloud.count) pts")
 
             // Mesh volume is shape-agnostic and preferred whenever ARKit produced
             // a reconstruction; it measures the real surface rather than assuming
@@ -92,7 +95,7 @@ struct MealAnalyzer {
             // untethered): which estimator ran, the table base it integrated to,
             // the measured food top, and how much mesh was available.
             let baseStr = tableY.map { String(format: "%.3f", $0) } ?? "nil"
-            debugMap[name] = "\(method) · base \(baseStr) · top \(String(format: "%.1f", meshRes?.topCM ?? 0))cm · \(meshRes?.triangleCount ?? 0) tris · \(cleanCloud.count) pts"
+            debugMap[name] = "\(method) · base \(baseStr) · top \(String(format: "%.1f", meshRes?.topCM ?? 0))cm · \(meshRes?.triangleCount ?? 0)/\(frame.meshTriangles.count) tris · \(frame.meshAnchorCount) anch · \(cleanCloud.count) pts"
         }
 
         return identified.map { food in
