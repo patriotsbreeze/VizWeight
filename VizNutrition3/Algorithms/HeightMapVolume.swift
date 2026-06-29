@@ -111,57 +111,16 @@ final class HeightMapVolume {
         let empty = ShapeFit(volumeCM3: 0, majorCM: 0, minorCM: 0, thicknessCM: 0, isRoundedSolid: false)
         guard points.count >= 8 else { return empty }
 
-        // Occupied footprint cells; drop single-point cells as sparse skirt.
-        var cellCounts: [CellKey: Int] = [:]
-        for p in points { cellCounts[cellKey(for: p.position), default: 0] += 1 }
-        let solid = cellCounts.filter { $0.value >= 2 }.map { $0.key }
-        let cells = solid.count >= 4 ? solid : Array(cellCounts.keys)
-        guard cells.count >= 4 else { return empty }
-
-        // PCA over the occupied cell *centres* (density-independent silhouette).
-        let centers = cells.map { (
-            x: Double((Float($0.x) + 0.5) * cellSize),
-            z: Double((Float($0.z) + 0.5) * cellSize)
-        ) }
-        let n = Double(centers.count)
-        var mx = 0.0, mz = 0.0
-        for c in centers { mx += c.x; mz += c.z }
-        mx /= n; mz /= n
-
-        var cxx = 0.0, cxz = 0.0, czz = 0.0
-        for c in centers {
-            let dx = c.x - mx, dz = c.z - mz
-            cxx += dx * dx; cxz += dx * dz; czz += dz * dz
-        }
-        cxx /= n; cxz /= n; czz /= n
-
-        let trace = cxx + czz
-        let disc = max(trace * trace / 4 - (cxx * czz - cxz * cxz), 0)
-        let lambda1 = trace / 2 + disc.squareRoot()
-        let e1x: Double, e1z: Double
-        if abs(cxz) > 1e-12 {
-            let vx = cxz, vz = lambda1 - cxx
-            let mag = (vx * vx + vz * vz).squareRoot()
-            e1x = vx / mag; e1z = vz / mag
-        } else {
-            (e1x, e1z) = cxx >= czz ? (1, 0) : (0, 1)
-        }
-        let e2x = -e1z, e2z = e1x
-
-        // Full spans of occupied cells along each principal axis (+ one cell width,
-        // since centres span one cell less than the true occupied extent).
-        var min1 = Double.greatestFiniteMagnitude, max1 = -Double.greatestFiniteMagnitude
-        var min2 = Double.greatestFiniteMagnitude, max2 = -Double.greatestFiniteMagnitude
-        for c in centers {
-            let dx = c.x - mx, dz = c.z - mz
-            let p1 = dx * e1x + dz * e1z
-            let p2 = dx * e2x + dz * e2z
-            min1 = Swift.min(min1, p1); max1 = Swift.max(max1, p1)
-            min2 = Swift.min(min2, p2); max2 = Swift.max(max2, p2)
-        }
-        let cw = Double(cellSize)
-        let majorM = max(max1 - min1, max2 - min2) + cw
-        let minorM = min(max1 - min1, max2 - min2) + cw
+        // Coverage-invariant footprint extent from the convex hull of the XZ
+        // silhouette. Counting occupied cells shrinks the measured outline when a
+        // scan is sparse — fewer cells clear the ≥2-point threshold — so identical
+        // items read wildly different volumes with point count (the same tomato
+        // gave 3.5–43 cm³ across scans). The convex hull is pinned by the extreme
+        // rim points, which even a sparse scan captures, so the outline is stable
+        // regardless of density.
+        let hull = convexHullXZ(points)
+        guard hull.count >= 3 else { return empty }
+        let (majorM, minorM) = hullExtents(hull)
 
         // Apex height above the table — used only to gate (is it a 3D solid?).
         let heights = points.map { Double($0.position.y - baseY) }.sorted()
@@ -179,6 +138,57 @@ final class HeightMapVolume {
         let isRoundedSolid = minorCM > 0.5 && apexCM >= 0.25 * minorCM
 
         return ShapeFit(volumeCM3: volumeCM3, majorCM: majorCM, minorCM: minorCM, thicknessCM: thicknessCM, isRoundedSolid: isRoundedSolid)
+    }
+
+    private struct Pt { let x: Double; let z: Double }
+
+    /// Convex hull of the points' XZ projection (Andrew's monotone chain). Returns
+    /// the hull vertices in metres; the hull is density-independent — only the
+    /// outermost points matter — so it gives a stable silhouette from sparse scans.
+    private func convexHullXZ(_ points: [ColoredPoint]) -> [Pt] {
+        var pts = points.map { Pt(x: Double($0.position.x), z: Double($0.position.z)) }
+        pts.sort { $0.x == $1.x ? $0.z < $1.z : $0.x < $1.x }
+        guard pts.count >= 3 else { return pts }
+
+        func cross(_ o: Pt, _ a: Pt, _ b: Pt) -> Double {
+            (a.x - o.x) * (b.z - o.z) - (a.z - o.z) * (b.x - o.x)
+        }
+
+        var lower: [Pt] = []
+        for p in pts {
+            while lower.count >= 2 && cross(lower[lower.count - 2], lower[lower.count - 1], p) <= 0 { lower.removeLast() }
+            lower.append(p)
+        }
+        var upper: [Pt] = []
+        for p in pts.reversed() {
+            while upper.count >= 2 && cross(upper[upper.count - 2], upper[upper.count - 1], p) <= 0 { upper.removeLast() }
+            upper.append(p)
+        }
+        lower.removeLast(); upper.removeLast()
+        return lower + upper
+    }
+
+    /// Major/minor extents (metres) of a hull: the major axis is the maximum
+    /// caliper diameter (farthest vertex pair), the minor is the span perpendicular
+    /// to it. Both derive from extreme points, so they don't move with point count.
+    private func hullExtents(_ hull: [Pt]) -> (major: Double, minor: Double) {
+        guard hull.count >= 2 else { return (0, 0) }
+        var major = 0.0, ax = 1.0, az = 0.0
+        for i in 0..<hull.count {
+            for j in (i + 1)..<hull.count {
+                let dx = hull[j].x - hull[i].x, dz = hull[j].z - hull[i].z
+                let d = (dx * dx + dz * dz).squareRoot()
+                if d > major { major = d; ax = dx / d; az = dz / d }
+            }
+        }
+        guard major > 0 else { return (0, 0) }
+        // Perpendicular (−az, ax): span of the hull across the major axis.
+        var minP = Double.greatestFiniteMagnitude, maxP = -Double.greatestFiniteMagnitude
+        for p in hull {
+            let proj = -az * p.x + ax * p.z
+            minP = Swift.min(minP, proj); maxP = Swift.max(maxP, proj)
+        }
+        return (major, maxP - minP)
     }
 
     private func percentile(_ sorted: [Double], _ p: Double) -> Double {
