@@ -34,11 +34,13 @@
 		93743583884BF25E36CC5074 /* RealityKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 35A186092A0A678734796496 /* RealityKit.framework */; };
 		969F996DC77ABFADB1BA0A47 /* MealAnalyzer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 395324646FD99A4FD8C369B6 /* MealAnalyzer.swift */; };
 		9738E76D613E8316112B98D7 /* FoodComponent.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9F4674D0E6FC84E040A135C /* FoodComponent.swift */; };
+		97A9F4E9933024ED41CCA69B /* MeshGeometry.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD261ECD7824AC5CC36A3911 /* MeshGeometry.swift */; };
 		A3B2CEA73EA840698F976F62 /* PointCloudMetalView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D83D0FE0CF33388E499DA76D /* PointCloudMetalView.swift */; };
 		AA94E744AA8EAD3ABFF2FC3A /* FoodIdentificationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B436B641615928B37CB3116 /* FoodIdentificationService.swift */; };
 		B1984184ECA305A1A78A7CB3 /* MealEntry.swift in Sources */ = {isa = PBXBuildFile; fileRef = A393C221D7DCAC87C18988C7 /* MealEntry.swift */; };
 		B86BEA57C4333F6376E346CC /* MetalKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 9E3EEE3F12174A1AF10CC21C /* MetalKit.framework */; };
 		BADA885CA5D741468F830620 /* NutritionData.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D657C677B88C0C6025CF8F5 /* NutritionData.swift */; };
+		BBBF0CB252870CF16DFBBC39 /* MeshVolume.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3719CD5178E9ECE1D7E4484 /* MeshVolume.swift */; };
 		BBD72AFBE49E73F0CEB5EB42 /* HistoryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D96933E1842D2F8ABF7AB3B2 /* HistoryView.swift */; };
 		BFB4BA4241198A2D94E1AC77 /* HomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 49B08A37CBA2485B21B31511 /* HomeView.swift */; };
 		C97E8EA09826085BB423CE1A /* FoodSegment.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3A9DD8E4396DB4156BD24B8D /* FoodSegment.swift */; };
@@ -87,6 +89,7 @@
 		9E3EEE3F12174A1AF10CC21C /* MetalKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = MetalKit.framework; path = System/Library/Frameworks/MetalKit.framework; sourceTree = SDKROOT; };
 		A393C221D7DCAC87C18988C7 /* MealEntry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MealEntry.swift; sourceTree = "<group>"; };
 		A9F4674D0E6FC84E040A135C /* FoodComponent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FoodComponent.swift; sourceTree = "<group>"; };
+		BD261ECD7824AC5CC36A3911 /* MeshGeometry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeshGeometry.swift; sourceTree = "<group>"; };
 		CCB6A0B343C0ECE7020B9320 /* CoreML.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreML.framework; path = System/Library/Frameworks/CoreML.framework; sourceTree = SDKROOT; };
 		CF78C1EEDCE1C7B6B304B4EE /* FoodDensityDatabase.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = FoodDensityDatabase.json; sourceTree = "<group>"; };
 		D83D0FE0CF33388E499DA76D /* PointCloudMetalView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PointCloudMetalView.swift; sourceTree = "<group>"; };
@@ -96,6 +99,7 @@
 		E1FBFA357572AF64A9EE9894 /* ScanView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScanView.swift; sourceTree = "<group>"; };
 		E732436247B69FD4842E09B9 /* NutritionService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NutritionService.swift; sourceTree = "<group>"; };
 		F2639E713FC5061F07793DBA /* WeightInputView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WeightInputView.swift; sourceTree = "<group>"; };
+		F3719CD5178E9ECE1D7E4484 /* MeshVolume.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeshVolume.swift; sourceTree = "<group>"; };
 		F71FC062C07EE555BC6376F4 /* ScanViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScanViewModel.swift; sourceTree = "<group>"; };
 		FDAFB0954F9B96A119EA35B7 /* ARKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = ARKit.framework; path = System/Library/Frameworks/ARKit.framework; sourceTree = SDKROOT; };
 /* End PBXFileReference section */
@@ -168,6 +172,7 @@
 				8CDF16220411A73AA67E6927 /* BayesianOptimizer.swift */,
 				3C48E0A8B97AAA61D4D8E700 /* ConvexHullBySlices.swift */,
 				31C7709117A2C65AAF9FEA61 /* HeightMapVolume.swift */,
+				F3719CD5178E9ECE1D7E4484 /* MeshVolume.swift */,
 			);
 			path = Algorithms;
 			sourceTree = "<group>";
@@ -212,6 +217,7 @@
 				A9F4674D0E6FC84E040A135C /* FoodComponent.swift */,
 				3A9DD8E4396DB4156BD24B8D /* FoodSegment.swift */,
 				A393C221D7DCAC87C18988C7 /* MealEntry.swift */,
+				BD261ECD7824AC5CC36A3911 /* MeshGeometry.swift */,
 				7D657C677B88C0C6025CF8F5 /* NutritionData.swift */,
 				77376946135C11F46B50B186 /* PointCloud.swift */,
 			);
@@ -400,6 +406,8 @@
 				969F996DC77ABFADB1BA0A47 /* MealAnalyzer.swift in Sources */,
 				7C8D240CB3C490972DC12509 /* MealDetailView.swift in Sources */,
 				B1984184ECA305A1A78A7CB3 /* MealEntry.swift in Sources */,
+				97A9F4E9933024ED41CCA69B /* MeshGeometry.swift in Sources */,
+				BBBF0CB252870CF16DFBBC39 /* MeshVolume.swift in Sources */,
 				BADA885CA5D741468F830620 /* NutritionData.swift in Sources */,
 				E54B0AB1A351DB7CB4E4B207 /* NutritionService.swift in Sources */,
 				44BBCFFED7DF5D45A841A6B3 /* PointCloud.swift in Sources */,

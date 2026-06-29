@@ -8,6 +8,7 @@ struct MealAnalyzer {
     private let densityDB = DensityDatabaseService.shared
     private let heightMap = HeightMapVolume()
     private let chbs = ConvexHullBySlices()
+    private let meshVolume = MeshVolume()
 
     /// Identifies foods in the frame and computes a geometric volume (cm³) for each.
     /// Returns one `FoodComponentResult` per identified food (mass/nutrition unresolved).
@@ -63,10 +64,23 @@ struct MealAnalyzer {
             let cleanCloud = segment.pointCloud.largestCluster()
             print("[Analyze] '\(name)': bbox subset \(segment.pointCloud.count) pts → largestCluster \(cleanCloud.count) pts")
 
-            let useChbs = entry?.algorithm == "chbs" || segment.food.isGranular
-            let volume = useChbs
-                ? chbs.computeVolume(from: cleanCloud)
-                : heightMap.computeVolume(from: cleanCloud, baseY: tableY)
+            // Mesh volume is shape-agnostic and preferred whenever ARKit produced
+            // a reconstruction; it measures the real surface rather than assuming
+            // a prism (height map) or spheroid (ellipsoid fit). Needs a table
+            // plane to integrate down to. Falls back to the point-cloud
+            // estimators when the mesh hasn't covered the item (returns 0).
+            let meshVol = tableY.map {
+                meshVolume.computeVolume(triangles: frame.meshTriangles, footprint: cleanCloud, baseY: $0)
+            } ?? 0
+
+            let volume: Double
+            if meshVol > 0.5 {
+                volume = meshVol
+            } else if entry?.algorithm == "chbs" || segment.food.isGranular {
+                volume = chbs.computeVolume(from: cleanCloud)
+            } else {
+                volume = heightMap.computeVolume(from: cleanCloud, baseY: tableY)
+            }
             volumeMap[name] = max(volume, 0.1)
         }
 

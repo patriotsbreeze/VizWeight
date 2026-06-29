@@ -66,24 +66,61 @@ final class DensityDatabaseService {
         entries = decoded
     }
 
+    /// Preparation/state words that describe *how* a food is cooked rather than
+    /// *what* it is. Kept as match tokens (cooked vs raw differ in density) but
+    /// excluded when picking the head noun.
+    private static let stateWords: Set<String> = [
+        "raw", "fresh", "cooked", "steamed", "grilled", "fried", "roasted",
+        "boiled", "baked", "sliced", "diced", "chopped", "whole", "peeled"
+    ]
+
+    private func tokenize(_ s: String) -> [String] {
+        s.lowercased()
+            .components(separatedBy: CharacterSet.alphanumerics.inverted)
+            .filter { !$0.isEmpty }
+    }
+
+    /// Matches an identified food name to a density entry by **token overlap**,
+    /// not substring containment. Substring matching is order-dependent and
+    /// collides badly — "grape tomato" contains "grape", so the old code returned
+    /// the *grapes* density. Token matching treats "grape" and "tomato" as
+    /// separate words, and an English compound's head noun is its last
+    /// non-state word ("grape TOMATO", "white RICE cooked"), so a head-noun hit
+    /// is weighted above incidental modifier matches.
     func lookup(foodName: String) -> DensityEntry? {
         let lower = foodName.lowercased()
         if let direct = entries.first(where: { $0.name.lowercased() == lower }) {
             return direct
         }
+
+        let queryTokens = tokenize(lower)
+        guard !queryTokens.isEmpty else { return nil }
+        let head = queryTokens.last(where: { !Self.stateWords.contains($0) }) ?? queryTokens.last
+
+        var bestEntry: DensityEntry?
+        var bestScore = 0
+        var bestLength = 0
         for entry in entries {
-            if entry.name.lowercased().contains(lower) || lower.contains(entry.name.lowercased()) {
-                return entry
-            }
-            if let aliases = entry.aliases {
-                for alias in aliases {
-                    if alias.lowercased() == lower || lower.contains(alias.lowercased()) {
-                        return entry
-                    }
+            let terms: [String] = [entry.name] + (entry.aliases ?? [])
+            for term in terms {
+                let termTokens = Set(tokenize(term))
+                var overlap = 0
+                for t in queryTokens where termTokens.contains(t) { overlap += 1 }
+                if overlap == 0 { continue }
+                // Head-noun match dominates; ties break on more shared tokens,
+                // then on the more specific (longer) term.
+                let headHit = (head != nil && termTokens.contains(head!))
+                let score = (headHit ? 100 : 0) + overlap
+                let length = term.count
+                let better = score > bestScore || (score == bestScore && length > bestLength)
+                if bestEntry == nil || better {
+                    bestEntry = entry
+                    bestScore = score
+                    bestLength = length
                 }
             }
         }
-        return nil
+        return bestEntry
     }
 
     /// Real foods sit in a narrow density band (water ≈ 1.0). Anything outside

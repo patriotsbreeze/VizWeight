@@ -75,7 +75,8 @@ final class LiDARCaptureService: NSObject {
 
             if forCapture {
                 let image = self.pixelBufferToUIImage(frame.capturedImage)
-                let captured = CapturedFrame(pointCloud: cloud, rgbImage: image, camera: frame.camera)
+                let mesh = Self.extractMeshTriangles(from: frame.anchors)
+                let captured = CapturedFrame(pointCloud: cloud, rgbImage: image, camera: frame.camera, meshTriangles: mesh)
                 self.delegate?.didCaptureFrame(captured)
             }
         }
@@ -199,6 +200,54 @@ final class LiDARCaptureService: NSObject {
         // percentile (not 75th) to land on the surface food rests on.
         let ys = points.map { $0.position.y }.sorted()
         return ys[ys.count * 15 / 100]
+    }
+
+    /// Flattens ARKit scene-reconstruction anchors into world-space triangles.
+    ///
+    /// Each `ARMeshAnchor` holds a chunk of mesh in its own local frame; vertices
+    /// are lifted to world space by the anchor transform so all chunks share the
+    /// gravity-aligned coordinate system the volume estimator integrates in.
+    /// Done once at capture (not per frame) since reading the Metal buffers and
+    /// transforming every vertex is costly.
+    static func extractMeshTriangles(from anchors: [ARAnchor]) -> [MeshTriangle] {
+        var triangles: [MeshTriangle] = []
+        for case let anchor as ARMeshAnchor in anchors {
+            let geometry = anchor.geometry
+            let vertices = geometry.vertices
+            let faces = geometry.faces
+            let transform = anchor.transform
+
+            let vertexBuffer = vertices.buffer.contents()
+            let faceBuffer = faces.buffer.contents()
+            let bytesPerIndex = faces.bytesPerIndex
+
+            func worldVertex(_ index: Int) -> SIMD3<Float> {
+                let ptr = vertexBuffer.advanced(by: vertices.offset + vertices.stride * index)
+                let local = ptr.assumingMemoryBound(to: (Float, Float, Float).self).pointee
+                let world = transform * SIMD4<Float>(local.0, local.1, local.2, 1)
+                return SIMD3<Float>(world.x, world.y, world.z)
+            }
+
+            func faceIndex(_ i: Int) -> Int {
+                let ptr = faceBuffer.advanced(by: i * bytesPerIndex)
+                if bytesPerIndex == 2 {
+                    return Int(ptr.assumingMemoryBound(to: UInt16.self).pointee)
+                }
+                return Int(ptr.assumingMemoryBound(to: UInt32.self).pointee)
+            }
+
+            // Scene reconstruction always triangulates (3 indices per primitive).
+            triangles.reserveCapacity(triangles.count + faces.count)
+            for f in 0..<faces.count {
+                let base = f * 3
+                triangles.append(MeshTriangle(
+                    a: worldVertex(faceIndex(base)),
+                    b: worldVertex(faceIndex(base + 1)),
+                    c: worldVertex(faceIndex(base + 2))
+                ))
+            }
+        }
+        return triangles
     }
 
     private func pixelBufferToUIImage(_ buffer: CVPixelBuffer) -> UIImage {

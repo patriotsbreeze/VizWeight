@@ -153,11 +153,16 @@ struct CapturedFrame {
     let rgbImage: UIImage
     let camera: ARCamera?
     let timestamp: Date
+    /// World-space triangles from ARKit scene reconstruction at capture time.
+    /// Empty when meshing is unavailable; volume then falls back to the point
+    /// cloud estimators.
+    let meshTriangles: [MeshTriangle]
 
-    init(pointCloud: PointCloud, rgbImage: UIImage, camera: ARCamera? = nil) {
+    init(pointCloud: PointCloud, rgbImage: UIImage, camera: ARCamera? = nil, meshTriangles: [MeshTriangle] = []) {
         self.pointCloud = pointCloud
         self.rgbImage = rgbImage
         self.camera = camera
+        self.meshTriangles = meshTriangles
         self.timestamp = Date()
     }
 }

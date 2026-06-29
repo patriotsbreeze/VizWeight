@@ -1,0 +1,101 @@
+import Foundation
+import simd
+
+/// Shape-agnostic volume estimator built on ARKit's reconstructed surface mesh.
+///
+/// Every earlier estimator embeds a shape assumption: the height map treats each
+/// column as a vertical prism (right for flat food, wrong for a rounded dome),
+/// the ellipsoid fit assumes a prolate spheroid (right for a kiwi, wrong for an
+/// irregular chicken piece or a standing watermelon wedge). Tuning per food does
+/// not generalise — each new food needs a new assumption.
+///
+/// A triangle mesh carries no shape assumption: it *is* the measured surface. We
+/// take the food's slice of the scene mesh and integrate the signed volume each
+/// triangle encloses with the table plane underneath it, via the divergence
+/// theorem. For a triangle (a, b, c) the volume of the prism between it and the
+/// plane y = baseY is its XZ-projected signed area times its mean height above
+/// the plane. Summed over a closed-ish surface, upward faces add and downward
+/// faces subtract, leaving exactly the solid between the surface and the table —
+/// the open bottom is implicitly closed by the base plane. This works the same
+/// for a wedge, a sphere, or a heap, with no per-food code.
+final class MeshVolume {
+    private let cellSize: Float
+
+    init(cellSize: Float = 0.01) {
+        self.cellSize = cellSize
+    }
+
+    /// - Parameters:
+    ///   - triangles: world-space scene mesh (whole scene; this method crops it).
+    ///   - footprint: cleaned point cloud of the target food; its occupied XZ
+    ///     cells define which mesh triangles belong to this item, isolating it
+    ///     from the plate and neighbouring foods.
+    ///   - baseY: table surface height the columns integrate down to.
+    /// - Returns: volume in cm³, or 0 when the region has too little mesh to trust
+    ///   (caller should then fall back to a point-cloud estimator).
+    func computeVolume(triangles: [MeshTriangle], footprint: PointCloud, baseY: Float) -> Double {
+        guard footprint.points.count >= 4, !triangles.isEmpty else { return 0 }
+
+        // Footprint cells (dilated one ring) mark where this food sits. A triangle
+        // is part of the food when its centroid lands on one of these cells and
+        // sits above the table.
+        let cells = occupiedCells(footprint.points, dilate: 1)
+
+        var volumeM3 = 0.0
+        var used = 0
+        for tri in triangles {
+            let c = tri.centroid
+            // Skip mesh at or below the table (plate/table faces integrate to ~0
+            // anyway, but dropping them avoids accumulating noise).
+            if c.y <= baseY + 0.002 { continue }
+            if !cells.contains(cellKey(c)) { continue }
+
+            volumeM3 += signedPrism(tri, baseY: baseY)
+            used += 1
+        }
+
+        // Too few triangles → mesh hasn't covered this item; let caller fall back.
+        guard used >= 8 else {
+            print("[Volume] mesh: only \(used) tris in footprint — insufficient, falling back")
+            return 0
+        }
+
+        let volumeCM3 = abs(volumeM3) * 1_000_000  // m³ → cm³
+        print("[Volume] mesh: \(used) tris in footprint → \(String(format: "%.1f", volumeCM3)) cm³ (baseY \(String(format: "%.3f", baseY)))")
+        return volumeCM3
+    }
+
+    /// Volume of the prism between a triangle and the plane y = baseY: the signed
+    /// XZ-projected area times the mean height of the three vertices above base.
+    private func signedPrism(_ tri: MeshTriangle, baseY: Float) -> Double {
+        let a = tri.a, b = tri.b, c = tri.c
+        let cross: Float = (b.x - a.x) * (c.z - a.z) - (c.x - a.x) * (b.z - a.z)
+        let signedAreaXZ: Float = 0.5 * cross
+        let meanHeight: Float = ((a.y - baseY) + (b.y - baseY) + (c.y - baseY)) / 3.0
+        return Double(signedAreaXZ * meanHeight)
+    }
+
+    private func occupiedCells(_ points: [ColoredPoint], dilate: Int) -> Set<CellKey> {
+        var cells = Set<CellKey>()
+        for p in points { cells.insert(cellKey(p.position)) }
+        guard dilate > 0 else { return cells }
+        var grown = cells
+        for cell in cells {
+            for dx in -dilate...dilate {
+                for dz in -dilate...dilate {
+                    grown.insert(CellKey(x: cell.x + dx, z: cell.z + dz))
+                }
+            }
+        }
+        return grown
+    }
+
+    private func cellKey(_ p: SIMD3<Float>) -> CellKey {
+        CellKey(x: Int(floor(p.x / cellSize)), z: Int(floor(p.z / cellSize)))
+    }
+
+    private struct CellKey: Hashable {
+        let x: Int
+        let z: Int
+    }
+}
