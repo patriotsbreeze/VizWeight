@@ -48,7 +48,14 @@ final class FoodIdentificationService {
             ],
             "generationConfig": [
                 "temperature": 0.1,
-                "maxOutputTokens": 1024
+                // Gemini 3.x flash "thinks" by default, and the hidden reasoning
+                // is billed against maxOutputTokens. On a real plate photo the
+                // thinking alone exhausted the old 1024 budget, leaving no tokens
+                // for the answer (finishReason MAX_TOKENS) → empty body → parse
+                // failure. Food ID needs no chain-of-thought, so disable it and
+                // give the answer plenty of room.
+                "maxOutputTokens": 4096,
+                "thinkingConfig": ["thinkingBudget": 0]
             ]
         ]
 
@@ -80,7 +87,10 @@ final class FoodIdentificationService {
               let first = candidates.first,
               let content = first["content"] as? [String: Any],
               let parts = content["parts"] as? [[String: Any]],
-              let text = parts.first?["text"] as? String else {
+              // A thinking model can return a reasoning part before the answer;
+              // take the first part that actually carries text.
+              let text = parts.compactMap({ $0["text"] as? String }).first else {
+            print("[FoodID] Unparseable response: \(String(data: data, encoding: .utf8)?.prefix(400) ?? "")")
             throw FoodIDError.parseError
         }
 
@@ -92,7 +102,10 @@ final class FoodIdentificationService {
 
         guard let jsonData = cleanedText.data(using: .utf8),
               let parsed = try? JSONDecoder().decode(GeminiFoodResponse.self, from: jsonData) else {
-            return mockFoodIdentifications()
+            // Surface the bad payload instead of silently returning canned
+            // chicken+rice, which masks API/prompt failures as a real result.
+            print("[FoodID] JSON decode failed for: \(cleanedText.prefix(400))")
+            throw FoodIDError.parseError
         }
 
         return parsed.items.map { item in
