@@ -33,8 +33,16 @@ final class MeshVolume {
     ///   - baseY: table surface height the columns integrate down to.
     /// - Returns: volume in cm³, or 0 when the region has too little mesh to trust
     ///   (caller should then fall back to a point-cloud estimator).
-    func computeVolume(triangles: [MeshTriangle], footprint: PointCloud, baseY: Float) -> Double {
-        guard footprint.points.count >= 4, !triangles.isEmpty else { return 0 }
+    struct Result {
+        let volumeCM3: Double
+        let triangleCount: Int
+        let topCM: Double
+    }
+
+    func computeVolume(triangles: [MeshTriangle], footprint: PointCloud, baseY: Float) -> Result {
+        guard footprint.points.count >= 4, !triangles.isEmpty else {
+            return Result(volumeCM3: 0, triangleCount: 0, topCM: 0)
+        }
 
         // Footprint cells (dilated one ring) mark where this food sits. A triangle
         // is part of the food when its centroid lands on one of these cells and
@@ -68,12 +76,12 @@ final class MeshVolume {
         // Too few triangles → mesh hasn't covered this item; let caller fall back.
         guard used >= 8 else {
             print("[Volume] mesh: only \(used) tris in footprint — insufficient, falling back")
-            return 0
+            return Result(volumeCM3: 0, triangleCount: used, topCM: Double(maxHeight * 100))
         }
 
         let volumeCM3 = abs(volumeM3) * 1_000_000  // m³ → cm³
         print("[Volume] mesh: \(used) tris in footprint, top \(String(format: "%.1f", maxHeight * 100))cm → \(String(format: "%.1f", volumeCM3)) cm³ (baseY \(String(format: "%.3f", baseY)))")
-        return volumeCM3
+        return Result(volumeCM3: volumeCM3, triangleCount: used, topCM: Double(maxHeight * 100))
     }
 
     /// Volume of the prism between a triangle and the plane y = baseY: the signed

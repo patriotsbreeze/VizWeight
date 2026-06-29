@@ -45,6 +45,7 @@ struct MealAnalyzer {
 
         var volumeMap: [String: Double] = [:]
         var densityMap: [String: DensityEntry?] = [:]
+        var debugMap: [String: String] = [:]
 
         for segment in segments {
             let name = segment.food.name
@@ -69,25 +70,35 @@ struct MealAnalyzer {
             // a prism (height map) or spheroid (ellipsoid fit). Needs a table
             // plane to integrate down to. Falls back to the point-cloud
             // estimators when the mesh hasn't covered the item (returns 0).
-            let meshVol = tableY.map {
+            let meshRes = tableY.map {
                 meshVolume.computeVolume(triangles: frame.meshTriangles, footprint: cleanCloud, baseY: $0)
-            } ?? 0
+            }
 
             let volume: Double
-            if meshVol > 0.5 {
-                volume = meshVol
+            let method: String
+            if let meshRes, meshRes.volumeCM3 > 0.5 {
+                volume = meshRes.volumeCM3
+                method = "mesh"
             } else if entry?.algorithm == "chbs" || segment.food.isGranular {
                 volume = chbs.computeVolume(from: cleanCloud)
+                method = "hull"
             } else {
                 volume = heightMap.computeVolume(from: cleanCloud, baseY: tableY)
+                method = "heightmap"
             }
             volumeMap[name] = max(volume, 0.1)
+
+            // Compact on-device diagnostic (no Xcode console when running
+            // untethered): which estimator ran, the table base it integrated to,
+            // the measured food top, and how much mesh was available.
+            let baseStr = tableY.map { String(format: "%.3f", $0) } ?? "nil"
+            debugMap[name] = "\(method) · base \(baseStr) · top \(String(format: "%.1f", meshRes?.topCM ?? 0))cm · \(meshRes?.triangleCount ?? 0) tris · \(cleanCloud.count) pts"
         }
 
         return identified.map { food in
             let volume = volumeMap[food.name] ?? 1.0
             let entry = densityMap[food.name] ?? densityDB.lookup(foodName: food.name)
-            return FoodComponentResult(food: food, volumeCM3: volume, densityEntry: entry)
+            return FoodComponentResult(food: food, volumeCM3: volume, densityEntry: entry, volumeDebug: debugMap[food.name] ?? "")
         }
     }
 }

@@ -14,6 +14,10 @@ final class FoodComponent {
     var fat: Double
     var fiber: Double
     var algorithmUsed: String
+    /// Compact volume-estimator diagnostic (method, base, top, tris, pts).
+    /// Surfaced in the meal detail view for on-device inspection. Defaulted so
+    /// existing stored meals migrate without loss.
+    var volumeDebug: String = ""
 
     init(
         name: String,
@@ -25,7 +29,8 @@ final class FoodComponent {
         carbs: Double = 0,
         fat: Double = 0,
         fiber: Double = 0,
-        algorithmUsed: String = "voxel"
+        algorithmUsed: String = "voxel",
+        volumeDebug: String = ""
     ) {
         self.id = UUID()
         self.name = name
@@ -38,5 +43,6 @@ final class FoodComponent {
         self.fat = fat
         self.fiber = fiber
         self.algorithmUsed = algorithmUsed
+        self.volumeDebug = volumeDebug
     }
 }

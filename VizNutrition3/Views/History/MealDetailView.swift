@@ -196,6 +196,11 @@ struct DetailIngredientRow: View {
                 Text("\(String(format: "%.0f", component.resolvedMassGrams))g · \(String(format: "%.0f", component.volumeCM3)) cm³ · density \(String(format: "%.2f", component.densityGPerCM3)) g/cm³")
                     .font(.caption)
                     .foregroundColor(.secondary)
+                if !component.volumeDebug.isEmpty {
+                    Text(component.volumeDebug)
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundColor(.secondary.opacity(0.7))
+                }
             }
 
             Spacer()

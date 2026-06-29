@@ -130,7 +130,8 @@ struct ResultsView: View {
                 carbs: comp.macros?.carbohydrates ?? 0,
                 fat: comp.macros?.fat ?? 0,
                 fiber: comp.macros?.fiber ?? 0,
-                algorithmUsed: comp.densityEntry?.algorithm ?? "voxel"
+                algorithmUsed: comp.densityEntry?.algorithm ?? "voxel",
+                volumeDebug: comp.volumeDebug
             )
         }
 

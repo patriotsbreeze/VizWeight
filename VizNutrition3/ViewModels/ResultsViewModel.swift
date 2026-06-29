@@ -106,6 +106,8 @@ struct FoodComponentResult: Identifiable {
     var food: FoodIdentification
     var volumeCM3: Double
     var densityEntry: DensityEntry?
+    /// Compact volume-estimator diagnostic for on-device inspection.
+    var volumeDebug: String = ""
     var resolvedMassGrams: Double = 0
     var adjustedDensity: Double = 0
     var nutrition: NutritionPer100g? = nil
