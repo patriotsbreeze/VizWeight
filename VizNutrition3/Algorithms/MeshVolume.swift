@@ -41,16 +41,27 @@ final class MeshVolume {
         // sits above the table.
         let cells = occupiedCells(footprint.points, dilate: 1)
 
+        // Measured top of the food (robust max of the point cloud). Nothing can be
+        // taller than the surface that was actually scanned, so this bounds the
+        // integral: overlapping ARMeshAnchor chunks and stray high triangles would
+        // otherwise inflate the signed sum far past the real solid (the wedge read
+        // 154 cm³ vs ~50). Heights are clamped to this ceiling and triangles that
+        // float above it are dropped.
+        let ys = footprint.points.map { $0.position.y }.sorted()
+        let topY = ys[min(ys.count - 1, Int(Double(ys.count - 1) * 0.98))]
+        let maxHeight = max(topY - baseY, 0)
+        let ceiling = topY + 0.01
+
         var volumeM3 = 0.0
         var used = 0
         for tri in triangles {
             let c = tri.centroid
             // Skip mesh at or below the table (plate/table faces integrate to ~0
-            // anyway, but dropping them avoids accumulating noise).
-            if c.y <= baseY + 0.002 { continue }
+            // anyway) and any triangle floating above the measured food top.
+            if c.y <= baseY + 0.002 || c.y > ceiling { continue }
             if !cells.contains(cellKey(c)) { continue }
 
-            volumeM3 += signedPrism(tri, baseY: baseY)
+            volumeM3 += signedPrism(tri, baseY: baseY, maxHeight: maxHeight)
             used += 1
         }
 
@@ -61,17 +72,22 @@ final class MeshVolume {
         }
 
         let volumeCM3 = abs(volumeM3) * 1_000_000  // m³ → cm³
-        print("[Volume] mesh: \(used) tris in footprint → \(String(format: "%.1f", volumeCM3)) cm³ (baseY \(String(format: "%.3f", baseY)))")
+        print("[Volume] mesh: \(used) tris in footprint, top \(String(format: "%.1f", maxHeight * 100))cm → \(String(format: "%.1f", volumeCM3)) cm³ (baseY \(String(format: "%.3f", baseY)))")
         return volumeCM3
     }
 
     /// Volume of the prism between a triangle and the plane y = baseY: the signed
     /// XZ-projected area times the mean height of the three vertices above base.
-    private func signedPrism(_ tri: MeshTriangle, baseY: Float) -> Double {
+    /// Each vertex height is clamped to [0, maxHeight] so noise above the measured
+    /// food top can't inflate the result.
+    private func signedPrism(_ tri: MeshTriangle, baseY: Float, maxHeight: Float) -> Double {
         let a = tri.a, b = tri.b, c = tri.c
         let cross: Float = (b.x - a.x) * (c.z - a.z) - (c.x - a.x) * (b.z - a.z)
         let signedAreaXZ: Float = 0.5 * cross
-        let meanHeight: Float = ((a.y - baseY) + (b.y - baseY) + (c.y - baseY)) / 3.0
+        let ha = min(max(a.y - baseY, 0), maxHeight)
+        let hb = min(max(b.y - baseY, 0), maxHeight)
+        let hc = min(max(c.y - baseY, 0), maxHeight)
+        let meanHeight: Float = (ha + hb + hc) / 3.0
         return Double(signedAreaXZ * meanHeight)
     }
 
