@@ -98,9 +98,10 @@ struct MealAnalyzer {
             // the reliably-measured footprint width (top view) and height (side
             // view) instead of a shape assumption. Needs a table plane to measure
             // height from; falls back to the generic chain when degenerate.
-            let topSideCM3: Double = (useTopSide ? tableY : nil).map {
+            let topSideRes = (useTopSide ? tableY : nil).map {
                 topSide.computeVolume(from: cleanCloud, baseY: $0)
-            } ?? 0
+            }
+            let topSideCM3 = topSideRes?.volumeCM3 ?? 0
 
             let volume: Double
             let method: String
@@ -123,7 +124,13 @@ struct MealAnalyzer {
             // untethered): which estimator ran, the table base it integrated to,
             // the measured food top, and how much mesh was available.
             let baseStr = tableY.map { String(format: "%.3f", $0) } ?? "nil"
-            debugMap[name] = "\(method) · base \(baseStr) · top \(String(format: "%.1f", meshRes?.topCM ?? 0))cm · \(meshRes?.triangleCount ?? 0)/\(frame.meshTriangles.count) tris · \(frame.meshAnchorCount) anch · \(cleanCloud.count) pts"
+            var dbg = "\(method) · base \(baseStr) · top \(String(format: "%.1f", meshRes?.topCM ?? 0))cm · \(meshRes?.triangleCount ?? 0)/\(frame.meshTriangles.count) tris · \(frame.meshAnchorCount) anch · \(cleanCloud.count) pts"
+            if method == "topside", let r = topSideRes {
+                // Surface the overhang decision so it's visible in-app without a
+                // tethered Xcode console.
+                dbg += " · oh \(r.overhang ? "Y" : "N") fill \(String(format: "%.2f", r.fill)) asp \(String(format: "%.2f", r.aspect)) tall \(String(format: "%.2f", r.tallRatio))"
+            }
+            debugMap[name] = dbg
         }
 
         return identified.map { food in

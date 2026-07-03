@@ -32,9 +32,17 @@ final class TopSideVolume {
         self.sliceCount = sliceCount
     }
 
-    func computeVolume(from cloud: PointCloud, baseY: Float) -> Double {
+    struct Result {
+        let volumeCM3: Double
+        let overhang: Bool
+        let fill: Double
+        let aspect: Double
+        let tallRatio: Double   // maxPeak / min horizontal footprint
+    }
+
+    func computeVolume(from cloud: PointCloud, baseY: Float) -> Result {
         let pts = cloud.points
-        guard pts.count >= 8 else { return 0 }
+        guard pts.count >= 8 else { return Result(volumeCM3: 0, overhang: false, fill: 0, aspect: 0, tallRatio: 0) }
 
         // Principal horizontal axis (PCA of the XZ footprint) so slices run along
         // the food's long dimension regardless of how it's oriented on the plate.
@@ -59,10 +67,11 @@ final class TopSideVolume {
             )
         }
 
+        let zero = Result(volumeCM3: 0, overhang: false, fill: 0, aspect: 0, tallRatio: 0)
         let us = proj.map { $0.u }
-        guard let uMin = us.min(), let uMax = us.max(), uMax > uMin else { return 0 }
+        guard let uMin = us.min(), let uMax = us.max(), uMax > uMin else { return zero }
         let du = (uMax - uMin) / Float(sliceCount)
-        guard du > 0 else { return 0 }
+        guard du > 0 else { return zero }
 
         // Bucket points into slices along u.
         var buckets = [[P]](repeating: [], count: sliceCount)
@@ -100,7 +109,7 @@ final class TopSideVolume {
             slabs.append(Slab(u: uCenter, width: width, peak: peak, meanH: meanH, count: slice.count))
         }
 
-        guard !slabs.isEmpty else { return 0 }
+        guard !slabs.isEmpty else { return zero }
 
         let maxWidth = slabs.map { $0.width }.max() ?? 0   // widest cross-slice (≈ equator)
         let maxPeak = Double(proj.map { $0.h }.max() ?? 0)
@@ -161,7 +170,24 @@ final class TopSideVolume {
         let widestIdx = layerW.firstIndex(of: maxLayerW) ?? 0
         let widestFrac = (Double(widestIdx) + 0.5) / Double(layerCount)
         let baseLayerW = layerW.first(where: { $0 > 0 }) ?? maxLayerW
-        let overhang = maxLayerW > 0 && widestFrac > 0.3 && baseLayerW < 0.75 * maxLayerW
+        let baseNarrowing = maxLayerW > 0 && widestFrac > 0.3 && baseLayerW < 0.75 * maxLayerW
+
+        // A top-dominant scan never sees a round item narrow below its equator, so
+        // base-narrowing alone misses it. Add a second trigger visible from the top:
+        // a whole fruit is roughly as tall as it is wide (tall), has a round
+        // footprint (L≈W) and a domed top (fill ≈ π/4). A cone (fill ≈ 0.5) and a
+        // flat-topped box/cylinder (fill ≈ 1) fall outside the dome band; flat foods
+        // fail the tall test; an elongated wedge (e.g. a watermelon slice, which is
+        // also tall and would otherwise be mis-modelled) fails the round-footprint
+        // test and stays on the accurate slice integration.
+        let minFootprint = min(length, maxWidth)
+        let tall = minFootprint > 0 && maxPeak >= 0.6 * minFootprint
+        let domeTop = fill >= 0.68 && fill <= 0.90
+        let aspect = length > 0 ? maxWidth / length : 0
+        let roundFootprint = aspect >= 0.7 && aspect <= 1.0 / 0.7
+        let roundedSolid = tall && domeTop && roundFootprint
+
+        let overhang = baseNarrowing || roundedSolid
         if overhang {
             // Base-column is invalid here (it counts the empty wedge under the
             // curve), so replace it with the spheroid model rather than blending —
@@ -171,7 +197,8 @@ final class TopSideVolume {
         }
 
         let volumeCM3 = volumeM3 * 1_000_000  // m³ → cm³
-        print("[Volume] topside: \(pts.count) pts, \(filled)/\(sliceCount) slices, overhang \(overhang) → \(String(format: "%.1f", volumeCM3)) cm³ (baseY \(String(format: "%.3f", baseY)))")
-        return volumeCM3
+        let tallRatio = minFootprint > 0 ? maxPeak / minFootprint : 0
+        print("[Volume] topside: \(pts.count) pts, \(filled)/\(sliceCount) slices, overhang \(overhang) (baseNarrow \(baseNarrowing) rounded \(roundedSolid) fill \(String(format: "%.2f", fill)) aspect \(String(format: "%.2f", aspect)) tall \(String(format: "%.2f", tallRatio))) → \(String(format: "%.1f", volumeCM3)) cm³ (baseY \(String(format: "%.3f", baseY)))")
+        return Result(volumeCM3: volumeCM3, overhang: overhang, fill: fill, aspect: aspect, tallRatio: tallRatio)
     }
 }

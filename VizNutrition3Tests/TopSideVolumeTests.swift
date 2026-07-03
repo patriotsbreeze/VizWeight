@@ -130,7 +130,7 @@ final class TopSideVolumeTests: XCTestCase {
         let cloud = sphereOnTableCloud(r: r)
         let expectedCM3 = (4.0 / 3.0) * Double.pi * pow(Double(r), 3) * 1_000_000
 
-        let got = estimator.computeVolume(from: cloud, baseY: 0)
+        let got = estimator.computeVolume(from: cloud, baseY: 0).volumeCM3
 
         // Without the overhang correction the base-column model reads a sphere
         // ~2–3× high (the peach failure). It must land near the true sphere volume.
@@ -145,7 +145,7 @@ final class TopSideVolumeTests: XCTestCase {
         let cloud = coneCloud(r: r, h: h)
         let expectedCM3 = (1.0 / 3.0) * Double.pi * pow(Double(r), 2) * Double(h) * 1_000_000
 
-        let got = estimator.computeVolume(from: cloud, baseY: 0)
+        let got = estimator.computeVolume(from: cloud, baseY: 0).volumeCM3
 
         // Cone fill ≈0.5 flows through the floor, so it should not blow up ~36%
         // like a fixed-ellipse model would.
@@ -159,7 +159,7 @@ final class TopSideVolumeTests: XCTestCase {
         // Upper half of full ellipsoid (4/3 π a b c).
         let expectedCM3 = (2.0 / 3.0) * Double.pi * Double(a) * Double(b) * Double(c) * 1_000_000
 
-        let got = estimator.computeVolume(from: cloud, baseY: 0)
+        let got = estimator.computeVolume(from: cloud, baseY: 0).volumeCM3
 
         // A smoothly tapering triaxial dome reads ~15% low at the 4 mm accumulator
         // pitch: the thin tip slabs have too few samples, so the 90th-pct peak
@@ -180,7 +180,7 @@ final class TopSideVolumeTests: XCTestCase {
         let a: Float = 0.08, b: Float = 0.06, h: Float = 0.03
         let expectedCM3 = Double(a * b * h) * 1_000_000
 
-        let got = estimator.computeVolume(from: tiltedBoxCloud(a: a, b: b, h: h, deg: 35), baseY: 0)
+        let got = estimator.computeVolume(from: tiltedBoxCloud(a: a, b: b, h: h, deg: 35), baseY: 0).volumeCM3
 
         // PCA should align slices to the long axis regardless of yaw, so the tilted
         // box matches the upright one within discretisation error.
@@ -193,7 +193,7 @@ final class TopSideVolumeTests: XCTestCase {
         let cloud = hemisphereCloud(r: r)
         let expectedCM3 = (2.0 / 3.0) * Double.pi * pow(Double(r), 3) * 1_000_000
 
-        let got = estimator.computeVolume(from: cloud, baseY: 0)
+        let got = estimator.computeVolume(from: cloud, baseY: 0).volumeCM3
 
         // Slice discretisation + surface sampling → allow 15%.
         XCTAssertEqual(got, expectedCM3, accuracy: expectedCM3 * 0.15,
@@ -205,7 +205,7 @@ final class TopSideVolumeTests: XCTestCase {
         let cloud = boxCloud(a: a, b: b, h: h)
         let expectedCM3 = Double(a * b * h) * 1_000_000  // 144 cm³
 
-        let got = estimator.computeVolume(from: cloud, baseY: 0)
+        let got = estimator.computeVolume(from: cloud, baseY: 0).volumeCM3
 
         // The whole point of the fill-factor fix: a flat top must read close to
         // a·b·h, not the ~0.785× a fixed half-ellipse would give.
