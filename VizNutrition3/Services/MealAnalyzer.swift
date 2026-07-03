@@ -26,7 +26,11 @@ struct MealAnalyzer {
         // Also cap the height: keep only a band just above the table so tall
         // background (walls, the rest of the room) can't be swept into a segment.
         let tableY = processor.detectTablePlaneY(frame.pointCloud)
-        let maxFoodHeight: Float = 0.15  // metres above the table
+        // Band above the table to keep. 0.15 m truncated tall plated items
+        // (stacked burgers, sandwiches, filled glasses), collapsing their height
+        // and undercounting volume → mass → calories. 0.30 m clears realistic
+        // food heights while still excluding walls / the rest of the room.
+        let maxFoodHeight: Float = 0.30  // metres above the table
         let foodCloud = tableY.map {
             frame.pointCloud
                 .keepingAbove(planeY: $0)

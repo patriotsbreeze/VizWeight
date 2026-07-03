@@ -60,6 +60,13 @@ final class MeshVolume {
         let maxHeight = max(topY - baseY, 0)
         let ceiling = topY + 0.01
 
+        // Adjacent ARMeshAnchor chunks overlap, so the same surface patch is often
+        // reconstructed twice. Both copies of an upward-facing triangle add their
+        // full signed prism, double-counting that column (the height ceiling caps
+        // magnitude but not duplication). Dedup by quantizing each triangle's
+        // centroid to a fine (x, z, y) voxel and skipping repeats, so overlapping
+        // chunks contribute the surface once.
+        var seen = Set<VoxelKey>()
         var volumeM3 = 0.0
         var used = 0
         for tri in triangles {
@@ -68,6 +75,9 @@ final class MeshVolume {
             // anyway) and any triangle floating above the measured food top.
             if c.y <= baseY + 0.002 || c.y > ceiling { continue }
             if !cells.contains(cellKey(c)) { continue }
+
+            let vk = voxelKey(c)
+            if !seen.insert(vk).inserted { continue }  // duplicate patch from an overlapping anchor
 
             volumeM3 += signedPrism(tri, baseY: baseY, maxHeight: maxHeight)
             used += 1
@@ -120,6 +130,25 @@ final class MeshVolume {
 
     private struct CellKey: Hashable {
         let x: Int
+        let z: Int
+    }
+
+    /// Fine 3D voxel of a centroid, used to detect duplicate surface patches from
+    /// overlapping mesh anchors. Half `cellSize` in XZ and 5 mm in Y is finer than
+    /// a food's real curvature but coarse enough that two reconstructions of the
+    /// same patch collapse to one key.
+    private func voxelKey(_ p: SIMD3<Float>) -> VoxelKey {
+        let fine = cellSize * 0.5
+        return VoxelKey(
+            x: Int(floor(p.x / fine)),
+            y: Int(floor(p.y / 0.005)),
+            z: Int(floor(p.z / fine))
+        )
+    }
+
+    private struct VoxelKey: Hashable {
+        let x: Int
+        let y: Int
         let z: Int
     }
 }

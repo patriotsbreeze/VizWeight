@@ -23,7 +23,10 @@ final class ConvexHullBySlices {
             let sliceMinY = minY + Float(i) * sliceHeight
             let sliceMaxY = sliceMinY + sliceHeight
             let sliceMidY = (sliceMinY + sliceMaxY) / 2
-            let halfThickness = sliceHeight * 0.6
+            // Half the slice height: the window [mid−h, mid+h] exactly tiles the
+            // column with no overlap between adjacent slices, so no point feeds two
+            // hulls and boundary cross-sections aren't double-counted.
+            let halfThickness = sliceHeight * 0.5
 
             let slicePoints = cloud.points.filter {
                 abs($0.position.y - sliceMidY) <= halfThickness

@@ -16,28 +16,32 @@ struct USDANutrient: Decodable {
     let resolvedNumber: String?
     let resolvedName: String?
     let resolvedValue: Double?
+    let resolvedUnit: String?
 
     private enum CodingKeys: String, CodingKey {
-        case nutrientId, nutrientName, nutrientNumber, value
+        case nutrientId, nutrientName, nutrientNumber, value, unitName
         case nutrient, amount
     }
 
     private struct NestedNutrient: Decodable {
         let number: String?
         let name: String?
+        let unitName: String?
     }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        // Foundation format: { "nutrient": { "number": "208", "name": "Energy" }, "amount": 61.0 }
+        // Foundation format: { "nutrient": { "number": "208", "name": "Energy", "unitName": "kcal" }, "amount": 61.0 }
         if let nested = try? c.decode(NestedNutrient.self, forKey: .nutrient) {
             resolvedNumber = nested.number
             resolvedName = nested.name
+            resolvedUnit = nested.unitName
             resolvedValue = try? c.decode(Double.self, forKey: .amount)
         } else {
-            // FNDDS format: { "nutrientNumber": "208", "nutrientName": "Energy", "value": 61.0 }
+            // FNDDS format: { "nutrientNumber": "208", "nutrientName": "Energy", "unitName": "kcal", "value": 61.0 }
             resolvedNumber = try? c.decode(String.self, forKey: .nutrientNumber)
             resolvedName = try? c.decode(String.self, forKey: .nutrientName)
+            resolvedUnit = try? c.decode(String.self, forKey: .unitName)
             resolvedValue = (try? c.decode(Double.self, forKey: .value))
                 ?? (try? c.decode(Double.self, forKey: .amount))
         }
@@ -161,8 +165,16 @@ final class NutritionService {
             guard val > 0 else { continue }
             let numStr = nutrient.resolvedNumber ?? ""
             let nameStr = nutrient.resolvedName?.lowercased() ?? ""
+            let unit = nutrient.resolvedUnit?.lowercased() ?? ""
 
-            if numStr == "208" || nameStr.contains("energy") {
+            // Energy must be kcal. USDA reports Energy in both kcal (num 208) and
+            // kJ (num 268) — both named "Energy" — plus Atwater variants (957/958,
+            // kcal). Matching on name alone would let the kJ row (4.184× larger)
+            // win if it appears first. Accept only the kcal number, or a name/unit
+            // pair that is explicitly kcal; never a kJ row.
+            let isKcalEnergy = numStr == "208" || numStr == "957" || numStr == "958"
+                || (nameStr.contains("energy") && numStr != "268" && unit != "kj")
+            if isKcalEnergy && unit != "kj" {
                 if calories == 0 { calories = val }
             } else if numStr == "203" || nameStr.contains("protein") {
                 if protein == 0 { protein = val }
