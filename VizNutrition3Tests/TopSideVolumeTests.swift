@@ -103,6 +103,43 @@ final class TopSideVolumeTests: XCTestCase {
         return PointCloud(points: pts)
     }
 
+    /// Full sphere resting on the table (centre at height r) — the overhang case:
+    /// widest at the equator, curving back in to a small contact patch. Surface
+    /// samples of the whole sphere.
+    private func sphereOnTableCloud(r: Float, step: Float = 0.004) -> PointCloud {
+        var pts: [ColoredPoint] = []
+        var x = -r
+        while x <= r {
+            var z = -r
+            while z <= r {
+                let rho2 = x * x + z * z
+                if rho2 <= r * r {
+                    let dy = (r * r - rho2).squareRoot()
+                    pts.append(ColoredPoint(position: SIMD3<Float>(x, r + dy, z), color: .zero))  // top cap
+                    pts.append(ColoredPoint(position: SIMD3<Float>(x, r - dy, z), color: .zero))  // bottom cap
+                }
+                z += step
+            }
+            x += step
+        }
+        return PointCloud(points: pts)
+    }
+
+    func testSphereOnTableNotOverReadByColumn() {
+        let r: Float = 0.035  // 3.5 cm radius (peach-ish)
+        let cloud = sphereOnTableCloud(r: r)
+        let expectedCM3 = (4.0 / 3.0) * Double.pi * pow(Double(r), 3) * 1_000_000
+
+        let got = estimator.computeVolume(from: cloud, baseY: 0)
+
+        // Without the overhang correction the base-column model reads a sphere
+        // ~2–3× high (the peach failure). It must land near the true sphere volume.
+        XCTAssertEqual(got, expectedCM3, accuracy: expectedCM3 * 0.25,
+                       "sphere: got \(got) cm³, expected \(expectedCM3) cm³")
+        XCTAssertLessThan(got, expectedCM3 * 1.4,
+                          "sphere volume over-read — overhang correction not applied")
+    }
+
     func testConeMatchesAnalyticVolume() {
         let r: Float = 0.05, h: Float = 0.06
         let cloud = coneCloud(r: r, h: h)

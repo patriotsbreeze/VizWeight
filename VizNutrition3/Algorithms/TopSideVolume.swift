@@ -102,6 +102,10 @@ final class TopSideVolume {
 
         guard !slabs.isEmpty else { return 0 }
 
+        let maxWidth = slabs.map { $0.width }.max() ?? 0   // widest cross-slice (≈ equator)
+        let maxPeak = Double(proj.map { $0.h }.max() ?? 0)
+        let length = Double(uMax - uMin)
+
         // Cross-section fill = mean_h / peak_h: the fraction of the w×h bounding box
         // the solid occupies (≈1 flat top, ≈π/4 dome, ≈0.5 cone). It is a shape
         // property that's ~constant along the axis, so estimate ONE value from the
@@ -131,8 +135,43 @@ final class TopSideVolume {
         }
         let filled = slabs.count
 
+        // Overhang correction. The slice integral assumes every slice's width
+        // extends straight down to the table. That's right for a food whose widest
+        // part sits ON the table (box, wedge, cone, half-dome) but badly wrong for
+        // one that bulges at mid-height and curves back UNDER — a whole peach/apple
+        // resting on a small contact patch. There the base-column counts the empty
+        // wedge beneath the curve and over-reads 2–3× (a scanned peach read 528 cm³
+        // vs ~150 real). Detect it from the height-layered footprint: an overhang
+        // means the widest layer sits well above the table AND the base layer is
+        // much narrower. When so, model the item as a spheroid (π/6·L·W·H — exactly
+        // (4/3)πr³ for a sphere) and take the smaller of the two, since the column
+        // is the loose upper bound. A cone (widest at base) and a box (uniform
+        // width) both fail the test and are untouched.
+        let layerCount = 12
+        var layerMinV = [Double](repeating: .greatestFiniteMagnitude, count: layerCount)
+        var layerMaxV = [Double](repeating: -.greatestFiniteMagnitude, count: layerCount)
+        for p in proj {
+            var li = Int((Double(p.h) / maxPeak) * Double(layerCount))
+            li = min(max(li, 0), layerCount - 1)
+            layerMinV[li] = min(layerMinV[li], Double(p.v))
+            layerMaxV[li] = max(layerMaxV[li], Double(p.v))
+        }
+        let layerW = (0..<layerCount).map { layerMaxV[$0] > layerMinV[$0] ? layerMaxV[$0] - layerMinV[$0] : 0 }
+        let maxLayerW = layerW.max() ?? 0
+        let widestIdx = layerW.firstIndex(of: maxLayerW) ?? 0
+        let widestFrac = (Double(widestIdx) + 0.5) / Double(layerCount)
+        let baseLayerW = layerW.first(where: { $0 > 0 }) ?? maxLayerW
+        let overhang = maxLayerW > 0 && widestFrac > 0.3 && baseLayerW < 0.75 * maxLayerW
+        if overhang {
+            // Base-column is invalid here (it counts the empty wedge under the
+            // curve), so replace it with the spheroid model rather than blending —
+            // the slice value is unreliable for an overhang and can land on either
+            // side depending on how much of the underside was sampled.
+            volumeM3 = Double.pi / 6.0 * length * maxWidth * maxPeak
+        }
+
         let volumeCM3 = volumeM3 * 1_000_000  // m³ → cm³
-        print("[Volume] topside: \(pts.count) pts, \(filled)/\(sliceCount) slices → \(String(format: "%.1f", volumeCM3)) cm³ (baseY \(String(format: "%.3f", baseY)))")
+        print("[Volume] topside: \(pts.count) pts, \(filled)/\(sliceCount) slices, overhang \(overhang) → \(String(format: "%.1f", volumeCM3)) cm³ (baseY \(String(format: "%.3f", baseY)))")
         return volumeCM3
     }
 }
