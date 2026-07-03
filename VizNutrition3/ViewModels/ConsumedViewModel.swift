@@ -18,8 +18,12 @@ final class ConsumedViewModel: ObservableObject {
 
     enum Step: Equatable {
         case scanBefore
+        case identifyingBefore
+        case confirmBefore
         case weighBefore
         case scanAfter
+        case identifyingAfter
+        case confirmAfter
         case weighAfter
         case computing
         case results
@@ -27,6 +31,17 @@ final class ConsumedViewModel: ObservableObject {
     }
 
     @Published var step: Step = .scanBefore
+
+    /// Multi-view mode gates whether each scan routes through a food-ID confirm
+    /// step; quick mode skips it. Set by `ConsumedFlowView` before scanning.
+    var quality: ScanQuality = .quick
+
+    /// Foods awaiting user confirmation in the current confirm step.
+    @Published var pendingFoods: [FoodIdentification] = []
+    /// User-confirmed foods; when set, volumes are computed against these instead
+    /// of re-identifying at compute time.
+    private(set) var beforeFoods: [FoodIdentification]?
+    private(set) var afterFoods: [FoodIdentification]?
 
     // Results
     @Published var consumedMassGrams: Double = 0
@@ -50,6 +65,12 @@ final class ConsumedViewModel: ObservableObject {
 
     func setBeforeFrame(_ frame: CapturedFrame) {
         beforeFrame = frame
+        guard quality.confirmsFoods else { step = .weighBefore; return }
+        identify(frame: frame, into: .before)
+    }
+
+    func confirmBeforeFoods(_ foods: [FoodIdentification]) {
+        beforeFoods = foods
         step = .weighBefore
     }
 
@@ -60,7 +81,29 @@ final class ConsumedViewModel: ObservableObject {
 
     func setAfterFrame(_ frame: CapturedFrame) {
         afterFrame = frame
+        guard quality.confirmsFoods else { step = .weighAfter; return }
+        identify(frame: frame, into: .after)
+    }
+
+    func confirmAfterFoods(_ foods: [FoodIdentification]) {
+        afterFoods = foods
         step = .weighAfter
+    }
+
+    private enum Phase { case before, after }
+
+    /// Runs identification for a scan and pauses on the matching confirm step.
+    private func identify(frame: CapturedFrame, into phase: Phase) {
+        step = phase == .before ? .identifyingBefore : .identifyingAfter
+        Task {
+            do {
+                let foods = try await analyzer.identify(frame: frame)
+                self.pendingFoods = foods
+                self.step = phase == .before ? .confirmBefore : .confirmAfter
+            } catch {
+                self.step = .error(error.localizedDescription)
+            }
+        }
     }
 
     func setAfterWeight(_ grams: Double) {
@@ -72,6 +115,9 @@ final class ConsumedViewModel: ObservableObject {
         step = .scanBefore
         beforeFrame = nil
         afterFrame = nil
+        beforeFoods = nil
+        afterFoods = nil
+        pendingFoods = []
         weightBeforeGrams = 0
         weightAfterGrams = 0
         consumedMassGrams = 0
@@ -98,9 +144,20 @@ final class ConsumedViewModel: ObservableObject {
         consumedMassGrams = consumed
         step = .computing
 
+        let beforeFoods = self.beforeFoods
+        let afterFoods = self.afterFoods
+
         Task {
             do {
-                let before = try await analyzer.analyze(frame: beforeFrame)
+                // Use the user-confirmed foods when the multi-view flow captured
+                // them; otherwise identify from scratch (quick flow).
+                // Confirmed foods only exist in the top+side (precise) flow.
+                let before: [FoodComponentResult]
+                if let beforeFoods {
+                    before = try await analyzer.computeVolumes(frame: beforeFrame, foods: beforeFoods, useTopSide: true)
+                } else {
+                    before = try await analyzer.analyze(frame: beforeFrame)
+                }
                 guard !before.isEmpty else {
                     self.step = .error("No foods were identified in the before-meal scan.")
                     return
@@ -108,7 +165,17 @@ final class ConsumedViewModel: ObservableObject {
 
                 // Best-effort after-scan: sum after-volumes per canonical food key.
                 var afterVolByKey: [String: Double] = [:]
-                if let afterFrame, let after = try? await analyzer.analyze(frame: afterFrame) {
+                let afterResult: [FoodComponentResult]?
+                if let afterFrame {
+                    if let afterFoods {
+                        afterResult = try? await analyzer.computeVolumes(frame: afterFrame, foods: afterFoods, useTopSide: true)
+                    } else {
+                        afterResult = try? await analyzer.analyze(frame: afterFrame)
+                    }
+                } else {
+                    afterResult = nil
+                }
+                if let after = afterResult {
                     for a in after {
                         let key = self.canonicalKey(a.food.name)
                         afterVolByKey[key, default: 0] += a.volumeCM3

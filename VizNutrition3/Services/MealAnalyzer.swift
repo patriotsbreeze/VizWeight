@@ -9,12 +9,25 @@ struct MealAnalyzer {
     private let heightMap = HeightMapVolume()
     private let chbs = ConvexHullBySlices()
     private let meshVolume = MeshVolume()
+    private let topSide = TopSideVolume()
 
     /// Identifies foods in the frame and computes a geometric volume (cm³) for each.
     /// Returns one `FoodComponentResult` per identified food (mass/nutrition unresolved).
     func analyze(frame: CapturedFrame) async throws -> [FoodComponentResult] {
-        let identified = try await foodIDService.identify(image: frame.rgbImage)
+        let identified = try await identify(frame: frame)
+        return try await computeVolumes(frame: frame, foods: identified)
+    }
 
+    /// Just the identification step — returns each food with its alternatives so a
+    /// confirm UI can let the user correct labels before volumes are computed.
+    func identify(frame: CapturedFrame) async throws -> [FoodIdentification] {
+        try await foodIDService.identify(image: frame.rgbImage)
+    }
+
+    /// Computes a geometric volume (cm³) for each already-identified food. Split
+    /// from `analyze` so the multi-view flow can insert a user confirm/correct
+    /// step between identification and volume estimation without re-running Gemini.
+    func computeVolumes(frame: CapturedFrame, foods identified: [FoodIdentification], useTopSide: Bool = false) async throws -> [FoodComponentResult] {
         let processor = PointCloudProcessor()
         let imageSize = CGSize(
             width: frame.rgbImage.size.width,
@@ -81,9 +94,20 @@ struct MealAnalyzer {
                 meshVolume.computeVolume(triangles: frame.meshTriangles, footprint: cleanCloud, baseY: $0)
             }
 
+            // Top+side capture: prefer the elliptical-slice estimator, which uses
+            // the reliably-measured footprint width (top view) and height (side
+            // view) instead of a shape assumption. Needs a table plane to measure
+            // height from; falls back to the generic chain when degenerate.
+            let topSideCM3: Double = (useTopSide ? tableY : nil).map {
+                topSide.computeVolume(from: cleanCloud, baseY: $0)
+            } ?? 0
+
             let volume: Double
             let method: String
-            if let meshRes, meshRes.volumeCM3 > 0.5 {
+            if useTopSide && topSideCM3 > 0.5 {
+                volume = topSideCM3
+                method = "topside"
+            } else if let meshRes, meshRes.volumeCM3 > 0.5 {
                 volume = meshRes.volumeCM3
                 method = "mesh"
             } else if entry?.algorithm == "chbs" || segment.food.isGranular {

@@ -9,7 +9,11 @@ struct HomeView: View {
     @State private var showWeightInput = false
     @State private var showResults = false
     @State private var showConsumed = false
+    @State private var showFoodConfirm = false
     @State private var capturedFrame: CapturedFrame? = nil
+    /// Quality for the single-meal scanner and the consumed flow respectively.
+    @State private var mealQuality: ScanQuality = .quick
+    @State private var consumedQuality: ScanQuality = .quick
 
     var body: some View {
         NavigationView {
@@ -19,7 +23,7 @@ struct HomeView: View {
                 ScrollView {
                     VStack(spacing: 24) {
                         todayHeader
-                        consumedModeButton
+                        modeButtons
                         macroSummarySection
                         recentMealsSection
                     }
@@ -31,18 +35,35 @@ struct HomeView: View {
             .toolbarColorScheme(.light, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
-                    Button(action: { showScanner = true }) {
+                    Button(action: { mealQuality = .quick; showScanner = true }) {
                         Image(systemName: "camera.viewfinder")
                             .foregroundColor(.vizGreen)
                     }
                 }
             }
             .sheet(isPresented: $showScanner) {
-                ScanView(onFrameCaptured: { frame in
+                ScanView(quality: mealQuality, onFrameCaptured: { frame in
                     capturedFrame = frame
                     showScanner = false
                     resultsVM.reset()
-                    resultsVM.analyze(frame: frame)
+                    if mealQuality.confirmsFoods {
+                        // Multi-view: identify → confirm → volumes → weight.
+                        resultsVM.identify(frame: frame)
+                    } else {
+                        resultsVM.analyze(frame: frame)
+                        showWeightInput = true
+                    }
+                })
+                .preferredColorScheme(.dark)
+            }
+            .onChange(of: resultsVM.state) { _, state in
+                // Multi-view meal flow: surface the confirm sheet once foods are identified.
+                if case .confirmingFoods = state { showFoodConfirm = true }
+            }
+            .sheet(isPresented: $showFoodConfirm) {
+                FoodConfirmView(foods: resultsVM.foods, onConfirm: { corrected in
+                    showFoodConfirm = false
+                    resultsVM.confirmFoods(corrected)
                     showWeightInput = true
                 })
                 .preferredColorScheme(.dark)
@@ -62,23 +83,47 @@ struct HomeView: View {
                     .preferredColorScheme(.light)
             }
             .sheet(isPresented: $showConsumed) {
-                ConsumedFlowView()
+                ConsumedFlowView(quality: consumedQuality)
                     .preferredColorScheme(.light)
             }
         }
     }
 
-    private var consumedModeButton: some View {
-        Button(action: { showConsumed = true }) {
+    private var modeButtons: some View {
+        VStack(spacing: 12) {
+            modeButton(
+                icon: "cube.transparent",
+                title: "Precise Scan Meal",
+                subtitle: "Top + side scan + confirm items — most accurate",
+                action: { mealQuality = .topSide; showScanner = true }
+            )
+            modeButton(
+                icon: "flame.fill",
+                title: "Track Calories Consumed",
+                subtitle: "Weigh + photo before and after eating",
+                action: { consumedQuality = .quick; showConsumed = true }
+            )
+            modeButton(
+                icon: "flame.circle",
+                title: "Precise Track Consumed",
+                subtitle: "Before/after with top + side scans + confirm — most accurate",
+                action: { consumedQuality = .topSide; showConsumed = true }
+            )
+        }
+    }
+
+    private func modeButton(icon: String, title: String, subtitle: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
             HStack(spacing: 12) {
-                Image(systemName: "flame.fill")
+                Image(systemName: icon)
                     .font(.system(size: 18, weight: .semibold))
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Track Calories Consumed")
+                    Text(title)
                         .font(.system(size: 15, weight: .semibold))
-                    Text("Weigh + photo before and after eating")
+                    Text(subtitle)
                         .font(.caption)
                         .foregroundColor(.secondary)
+                        .multilineTextAlignment(.leading)
                 }
                 Spacer()
                 Image(systemName: "chevron.right")
@@ -108,7 +153,7 @@ struct HomeView: View {
                     .foregroundColor(.vizText)
             }
             Spacer()
-            Button(action: { showScanner = true }) {
+            Button(action: { mealQuality = .quick; showScanner = true }) {
                 HStack(spacing: 8) {
                     Image(systemName: "camera.viewfinder")
                     Text("Scan Meal")

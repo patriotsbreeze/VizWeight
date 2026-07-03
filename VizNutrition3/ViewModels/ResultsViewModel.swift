@@ -13,6 +13,11 @@ final class ResultsViewModel: ObservableObject {
     private let bayesianOptimizer = BayesianOptimizer()
     private let analyzer = MealAnalyzer()
 
+    /// Frame held between the identify and volume steps in the multi-view flow so
+    /// volumes can be computed against the user-corrected foods.
+    private var pendingFrame: CapturedFrame?
+
+    /// Quick flow: identify + compute volumes in one pass, no confirm step.
     func analyze(frame: CapturedFrame) {
         state = .identifyingFoods
 
@@ -21,6 +26,44 @@ final class ResultsViewModel: ObservableObject {
                 self.state = .computingVolumes
                 let components = try await analyzer.analyze(frame: frame)
                 self.foods = components.map { $0.food }
+                self.components = components
+                self.state = .awaitingWeight
+            } catch {
+                self.state = .error(error.localizedDescription)
+            }
+        }
+    }
+
+    /// Multi-view flow, step 1: identify foods and pause on `.confirmingFoods` so
+    /// the user can correct labels before volumes/nutrition are computed.
+    func identify(frame: CapturedFrame) {
+        state = .identifyingFoods
+        pendingFrame = frame
+
+        Task {
+            do {
+                let identified = try await analyzer.identify(frame: frame)
+                self.foods = identified
+                self.state = .confirmingFoods
+            } catch {
+                self.state = .error(error.localizedDescription)
+            }
+        }
+    }
+
+    /// Multi-view flow, step 2: compute volumes for the user-confirmed foods.
+    func confirmFoods(_ corrected: [FoodIdentification]) {
+        guard let frame = pendingFrame else {
+            state = .error("The scan was lost before analysis.")
+            return
+        }
+        foods = corrected
+        state = .computingVolumes
+
+        Task {
+            do {
+                // Reached only via the multi-view (top+side) flow.
+                let components = try await analyzer.computeVolumes(frame: frame, foods: corrected, useTopSide: true)
                 self.components = components
                 self.state = .awaitingWeight
             } catch {
@@ -120,6 +163,7 @@ struct FoodComponentResult: Identifiable {
 enum ResultsState: Equatable {
     case idle
     case identifyingFoods
+    case confirmingFoods
     case computingVolumes
     case awaitingWeight
     case optimizing

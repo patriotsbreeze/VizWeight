@@ -3,6 +3,7 @@ import SwiftUI
 /// Coordinator for the before/after "calories consumed" flow:
 /// scan before → weigh before → scan after → weigh after → results.
 struct ConsumedFlowView: View {
+    var quality: ScanQuality = .quick
     @StateObject private var vm = ConsumedViewModel()
     @Environment(\.dismiss) private var dismiss
 
@@ -13,7 +14,11 @@ struct ConsumedFlowView: View {
 
                 switch vm.step {
                 case .scanBefore:
-                    ScanView(onFrameCaptured: { vm.setBeforeFrame($0) })
+                    ScanView(quality: quality, onFrameCaptured: { vm.setBeforeFrame($0) })
+                case .identifyingBefore:
+                    LoadingView(message: "Identifying foods…", icon: "sparkle.magnifyingglass")
+                case .confirmBefore:
+                    FoodConfirmView(foods: vm.pendingFoods, onConfirm: { vm.confirmBeforeFoods($0) })
                 case .weighBefore:
                     ConsumedWeightStep(
                         subtitle: "Weigh the plate with your full meal on the scale, then type the grams.",
@@ -21,7 +26,11 @@ struct ConsumedFlowView: View {
                         onSubmit: { vm.setBeforeWeight($0) }
                     )
                 case .scanAfter:
-                    ScanView(onFrameCaptured: { vm.setAfterFrame($0) })
+                    ScanView(quality: quality, onFrameCaptured: { vm.setAfterFrame($0) })
+                case .identifyingAfter:
+                    LoadingView(message: "Identifying foods…", icon: "sparkle.magnifyingglass")
+                case .confirmAfter:
+                    FoodConfirmView(foods: vm.pendingFoods, onConfirm: { vm.confirmAfterFoods($0) })
                 case .weighAfter:
                     ConsumedWeightStep(
                         subtitle: "Weigh the SAME plate with whatever is left over, then type the grams.",
@@ -45,13 +54,14 @@ struct ConsumedFlowView: View {
                         .foregroundColor(.vizGreen)
                 }
             }
+            .onAppear { vm.quality = quality }
         }
     }
 
     private var stepTitle: String {
         switch vm.step {
-        case .scanBefore, .weighBefore: return "Before Eating"
-        case .scanAfter, .weighAfter: return "After Eating"
+        case .scanBefore, .identifyingBefore, .confirmBefore, .weighBefore: return "Before Eating"
+        case .scanAfter, .identifyingAfter, .confirmAfter, .weighAfter: return "After Eating"
         case .computing: return "Calculating"
         case .results: return "Consumed"
         case .error: return "Error"

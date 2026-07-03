@@ -6,6 +6,7 @@ final class ARScanViewController: UIViewController {
     var onCapture: ((CapturedFrame) -> Void)?
     var onPointCloudUpdate: ((PointCloud) -> Void)?
     var onTableDetected: ((Float) -> Void)?
+    var onCameraForwardY: ((Float) -> Void)?
 
     private var arView: ARSCNView!
     private var overlayView: UIView!
@@ -173,6 +174,10 @@ extension ARScanViewController: LiDARCaptureDelegate {
 
     func didDetectTablePlane(at y: Float) {
         onTableDetected?(y)
+    }
+
+    func didUpdateCameraForwardY(_ forwardY: Float) {
+        onCameraForwardY?(forwardY)
     }
 
     func didFailWithError(_ error: Error) {

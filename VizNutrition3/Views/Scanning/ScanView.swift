@@ -5,7 +5,12 @@ struct ScanView: View {
     @StateObject private var viewModel = ScanViewModel()
     @State private var showWeightInput = false
     @State private var arViewController: ARScanViewController?
+    /// Two-phase top+side progress (`.topSide` mode). Latch once each viewpoint is
+    /// seen so a quick sweep through both angles satisfies the gate.
+    @State private var sawTop = false
+    @State private var sawSide = false
 
+    var quality: ScanQuality = .quick
     var onFrameCaptured: ((CapturedFrame) -> Void)?
 
     var body: some View {
@@ -28,6 +33,11 @@ struct ScanView: View {
                     onTableDetected: { y in
                         viewModel.tableY = y
                     },
+                    onCameraForwardY: { fy in
+                        // Latch top (looking down) and side (looking across) views.
+                        if fy < -0.6 { sawTop = true }
+                        if fy > -0.35 { sawSide = true }
+                    },
                     controllerRef: $arViewController
                 )
                 .ignoresSafeArea()
@@ -47,6 +57,9 @@ struct ScanView: View {
                     scanState: viewModel.scanState,
                     depthQuality: viewModel.depthQuality,
                     tableDetected: viewModel.tableY != nil,
+                    quality: quality,
+                    sawTop: sawTop,
+                    sawSide: sawSide,
                     onCapture: {
                         viewModel.scanState = .processing
                         arViewController?.captureNow()
@@ -86,6 +99,7 @@ struct ARViewContainer: UIViewControllerRepresentable {
     var onCapture: (CapturedFrame) -> Void
     var onCloudUpdate: (PointCloud) -> Void
     var onTableDetected: (Float) -> Void
+    var onCameraForwardY: (Float) -> Void
     @Binding var controllerRef: ARScanViewController?
 
     func makeUIViewController(context: Context) -> ARScanViewController {
@@ -93,6 +107,7 @@ struct ARViewContainer: UIViewControllerRepresentable {
         vc.onCapture = onCapture
         vc.onPointCloudUpdate = onCloudUpdate
         vc.onTableDetected = onTableDetected
+        vc.onCameraForwardY = onCameraForwardY
         DispatchQueue.main.async { controllerRef = vc }
         return vc
     }
@@ -104,22 +119,45 @@ struct ScanControlsView: View {
     let scanState: ScanState
     let depthQuality: Float
     let tableDetected: Bool
+    var quality: ScanQuality = .quick
+    var sawTop: Bool = false
+    var sawSide: Bool = false
     let onCapture: () -> Void
 
     /// Minimum accumulated coverage before a capture is allowed. A too-sparse
-    /// cloud yields an under-measured footprint, so we make the user keep panning
-    /// until enough multi-view depth has accumulated.
-    private let minimumCoverage: Float = 0.4
+    /// cloud yields an under-measured footprint, so we require some depth first.
+    private var minimumCoverage: Float { quality.minimumCoverage }
+
+    /// `.topSide` also requires both viewpoints to have been seen; `.quick` gates
+    /// on coverage alone.
+    private var viewpointsSatisfied: Bool {
+        quality != .topSide || (sawTop && sawSide)
+    }
 
     private var isReady: Bool {
-        scanState == .scanning && tableDetected && depthQuality >= minimumCoverage
+        scanState == .scanning && tableDetected
+            && depthQuality >= minimumCoverage && viewpointsSatisfied
     }
 
     private var buttonTitle: String {
         if scanState == .processing { return "Processing…" }
         if !tableDetected { return "Finding table…" }
+        if quality == .topSide {
+            if !sawTop { return "① Aim straight down at the food" }
+            if !sawSide { return "② Now tilt to a side view" }
+            if depthQuality < minimumCoverage { return "Keep scanning…" }
+            return quality.captureHint
+        }
         if depthQuality < minimumCoverage { return "Keep scanning…" }
-        return "Capture Scan"
+        return quality.captureHint
+    }
+
+    /// Scanning-phase hint under the status pills.
+    private var scanHint: String {
+        guard quality == .topSide else { return quality.guidance }
+        if !sawTop { return "Step 1: hold the phone above the plate, looking straight down." }
+        if !sawSide { return "Step 2: lower the phone to scan the food from the side." }
+        return "Both views captured — tap to finish."
     }
 
     var body: some View {
@@ -137,10 +175,24 @@ struct ScanControlsView: View {
                     value: tableDetected ? "Locked" : "Searching",
                     active: tableDetected
                 )
+                if quality == .topSide {
+                    StatusPill(
+                        icon: "arrow.down.to.line",
+                        label: "Top",
+                        value: sawTop ? "Done" : "Needed",
+                        active: sawTop
+                    )
+                    StatusPill(
+                        icon: "arrow.right.to.line",
+                        label: "Side",
+                        value: sawSide ? "Done" : "Needed",
+                        active: sawSide
+                    )
+                }
             }
 
             if scanState == .scanning {
-                Text("Move slowly around the food to capture every side before capturing.")
+                Text(scanHint)
                     .font(.system(size: 12))
                     .foregroundColor(.secondary)
                     .multilineTextAlignment(.center)

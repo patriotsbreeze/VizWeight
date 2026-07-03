@@ -9,9 +9,10 @@ struct GeminiFoodItem: Decodable {
     let name: String
     let bbox: [Double]
     let isGranular: Bool?
+    let alternatives: [String]?
 
     private enum CodingKeys: String, CodingKey {
-        case name, bbox, isGranular = "is_granular"
+        case name, bbox, isGranular = "is_granular", alternatives
     }
 }
 
@@ -22,13 +23,14 @@ final class FoodIdentificationService {
     You are a precise food identification system. Analyze the food image and identify all distinct food items on the plate or in the bowl.
 
     For EACH food item you identify, return a JSON object with:
-    - "name": string, the specific food name. ALWAYS include the cooking/preparation state when discernible (e.g., "grilled chicken breast", "steamed white rice", "raw spinach", "fried egg"). Cooked and raw versions of the same food differ ~3x in calories, so state it.
+    - "name": string, your single best guess for the specific food name. ALWAYS include the cooking/preparation state when discernible (e.g., "grilled chicken breast", "steamed white rice", "raw spinach", "fried egg"). Cooked and raw versions of the same food differ ~3x in calories, so state it.
     - "bbox": array of 4 integers [y1, x1, y2, x2] representing the bounding box in coordinates from 0 to 1000
     - "is_granular": boolean, true for loose/granular/porous foods (rice, pasta, salad, beans, nuts), false for solid items (meat, cheese, bread)
+    - "alternatives": array of 2-3 strings, the next most likely food names for this same item (also with prep state), best guess first, EXCLUDING the one already in "name". These let the user correct a misidentification. If you are certain, still give the closest visually-plausible alternatives.
 
     Return ONLY a valid JSON object with a top-level "items" array containing each food item. No markdown, no explanation.
 
-    Example: {"items": [{"name": "grilled chicken breast", "bbox": [100, 200, 600, 700], "is_granular": false}, {"name": "steamed white rice", "bbox": [100, 700, 600, 950], "is_granular": true}]}
+    Example: {"items": [{"name": "grilled chicken breast", "bbox": [100, 200, 600, 700], "is_granular": false, "alternatives": ["grilled turkey breast", "roasted pork loin"]}, {"name": "steamed white rice", "bbox": [100, 700, 600, 950], "is_granular": true, "alternatives": ["cooked couscous", "steamed jasmine rice"]}]}
     """
 
     func identify(image: UIImage) async throws -> [FoodIdentification] {
@@ -122,7 +124,10 @@ final class FoodIdentificationService {
             return FoodIdentification(
                 name: item.name,
                 normalizedBoundingBox: bbox,
-                isGranular: item.isGranular ?? false
+                isGranular: item.isGranular ?? false,
+                alternatives: (item.alternatives ?? []).filter {
+                    $0.caseInsensitiveCompare(item.name) != .orderedSame
+                }
             )
         }
     }
@@ -133,13 +138,15 @@ final class FoodIdentificationService {
                 name: "grilled chicken breast",
                 normalizedBoundingBox: CGRect(x: 0.1, y: 0.1, width: 0.4, height: 0.8),
                 isGranular: false,
-                confidence: 0.9
+                confidence: 0.9,
+                alternatives: ["grilled turkey breast", "roasted pork loin"]
             ),
             FoodIdentification(
                 name: "white rice cooked",
                 normalizedBoundingBox: CGRect(x: 0.5, y: 0.1, width: 0.4, height: 0.8),
                 isGranular: true,
-                confidence: 0.9
+                confidence: 0.9,
+                alternatives: ["cooked couscous", "steamed quinoa"]
             )
         ]
     }

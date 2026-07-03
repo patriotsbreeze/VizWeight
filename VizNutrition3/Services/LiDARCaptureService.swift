@@ -7,6 +7,14 @@ protocol LiDARCaptureDelegate: AnyObject {
     func didCaptureFrame(_ frame: CapturedFrame)
     func didDetectTablePlane(at y: Float)
     func didFailWithError(_ error: Error)
+    /// Vertical component of the camera's forward (view) direction, in world space.
+    /// ≈ -1 looking straight down, ≈ 0 looking horizontally. Drives the two-phase
+    /// top/side capture guidance.
+    func didUpdateCameraForwardY(_ forwardY: Float)
+}
+
+extension LiDARCaptureDelegate {
+    func didUpdateCameraForwardY(_ forwardY: Float) {}
 }
 
 final class LiDARCaptureService: NSObject {
@@ -80,7 +88,12 @@ final class LiDARCaptureService: NSObject {
         accumulate(frameCloud.points)
         let cloud = PointCloud(points: Array(accumulator.values))
 
+        // Camera forward is -Z of its world transform; its Y component tells us
+        // whether the user is looking down (top view) or across (side view).
+        let forwardY = -frame.camera.transform.columns.2.y
+
         DispatchQueue.main.async {
+            self.delegate?.didUpdateCameraForwardY(forwardY)
             self.delegate?.didUpdatePointCloud(cloud)
 
             if forCapture {

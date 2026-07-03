@@ -17,6 +17,8 @@ struct ResultsView: View {
                     completeView
                 case .identifyingFoods:
                     LoadingView(message: "Identifying foods with AI…", icon: "brain.head.profile")
+                case .confirmingFoods:
+                    LoadingView(message: "Confirming items…", icon: "checklist")
                 case .computingVolumes:
                     LoadingView(message: "Computing 3D volumes…", icon: "cube.transparent")
                 case .awaitingWeight, .optimizing, .fetchingNutrition:
