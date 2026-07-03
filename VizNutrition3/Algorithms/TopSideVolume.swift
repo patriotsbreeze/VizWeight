@@ -15,12 +15,12 @@ import simd
 /// view gives the cross-slice width `w` and the side view gives the peak height
 /// `h` above the table. The perpendicular cross-section area is `fill · w · h`,
 /// where the fill coefficient is measured from the slice's height profile rather
-/// than assumed: `fill = clamp(mean_h / peak_h, π/4, 1)`. A rounded top gives
-/// `mean/peak ≈ π/4` (recovering the exact half-ellipse area for a dome); a flat
-/// top gives `≈ 1` (a rectangle), which a fixed π/4 would under-read by ~21%. The
-/// floor keeps a sparse/noisy slice from collapsing below the robust ellipse.
+/// than assumed: `fill = clamp(mean_h / peak_h, 0.5, 1)`. A flat top gives `≈ 1`
+/// (rectangle), a dome `≈ π/4` (half-ellipse), a cone `≈ 0.5` (triangle) — so one
+/// formula fits all three. The 0.5 floor only stops an under-sampled slice from
+/// collapsing; it sits below every common food profile.
 ///
-///     V = Σ  (fillᵢ · wᵢ · hᵢ) · Δu
+///     V = (mean over slices of  fillᵢ · wᵢ · hᵢ) · (axis length)
 ///
 /// This exploits exactly the two measurements that are trustworthy — footprint
 /// width (top) and height (side) — plus a data-driven cross-section fill, so it
@@ -73,42 +73,63 @@ final class TopSideVolume {
             buckets[idx].append(p)
         }
 
-        var areaSum = 0.0
-        var filled = 0
-        let ellipseCoef = Double.pi / 4.0   // half-ellipse fill (rounded food)
-        for slice in buckets where slice.count >= 2 {
-            let vs = slice.map { $0.v }
-            let width = Double((vs.max() ?? 0) - (vs.min() ?? 0))       // top view → horizontal extent
+        // Per-slice geometry: width (top footprint) and peak height (side).
+        struct Slab { let u: Double; let width: Double; let peak: Double; let meanH: Double; let count: Int }
+        var slabs: [Slab] = []
+        for (idx, slice) in buckets.enumerated() where slice.count >= 2 {
+            let vs = slice.map { Double($0.v) }.sorted()
+            // Footprint width from the top view. Discrete (voxelised) samples miss
+            // the true rim by up to one sample pitch across the slice, chronically
+            // under-reading width — badly on small curved items. Add back the
+            // median inter-sample gap (≈ the pitch) to recover the edge; this is a
+            // no-op for dense clouds where the gap → 0.
+            var width = (vs.last ?? 0) - (vs.first ?? 0)
+            if vs.count >= 3 {
+                var gaps: [Double] = []
+                for i in 1..<vs.count { let g = vs[i] - vs[i - 1]; if g > 1e-6 { gaps.append(g) } }
+                if !gaps.isEmpty { gaps.sort(); width += gaps[gaps.count / 2] }
+            }
             let hs = slice.map { $0.h }.sorted()
             // Robust top of the food in this slice (side view). 90th pct rejects a
             // stray high speckle while still tracking the true measured apex.
-            let height = Double(hs[min(hs.count - 1, Int(Double(hs.count - 1) * 0.9))])
-            guard width > 0, height > 0 else { continue }
+            let peak = Double(hs[min(hs.count - 1, Int(Double(hs.count - 1) * 0.9))])
+            guard width > 0, peak > 0 else { continue }
 
-            // Shape fill coefficient from the measured height profile across the
-            // slice. A fixed half-ellipse (π/4) is exact for a dome but reads a
-            // flat-topped item (bread slice, tofu block) ~21% low, because a box
-            // cross-section is a rectangle (coef 1), not an ellipse. The ratio of
-            // mean height to peak height IS the fill: ≈1 for a flat top, ≈π/4 for a
-            // hemispherical top. Floor it at π/4 so a sparse/noisy slice never
-            // collapses below the robust ellipse model.
             let meanH = Double(slice.reduce(Float(0)) { $0 + $1.h }) / Double(slice.count)
-            let fill = min(max(meanH / height, ellipseCoef), 1.0)
-
-            areaSum += fill * width * height
-            filled += 1
+            let uCenter = Double(uMin) + (Double(idx) + 0.5) * Double(du)
+            slabs.append(Slab(u: uCenter, width: width, peak: peak, meanH: meanH, count: slice.count))
         }
 
-        guard filled > 0 else { return 0 }
+        guard !slabs.isEmpty else { return 0 }
 
-        // Integrate as (mean cross-section area) × (total axis length). Empty
-        // buckets between filled ones are sampling gaps, not real zero-area
-        // regions, so summing area·Δu over only the populated slices would drop
-        // their span and under-read the volume by the empty-slice fraction. Using
-        // the mean area over the whole u-extent is robust to point density and
-        // stays exact for a box and a hemisphere.
-        let length = Double(uMax - uMin)
-        let volumeM3 = (areaSum / Double(filled)) * length
+        // Cross-section fill = mean_h / peak_h: the fraction of the w×h bounding box
+        // the solid occupies (≈1 flat top, ≈π/4 dome, ≈0.5 cone). It is a shape
+        // property that's ~constant along the axis, so estimate ONE value from the
+        // well-populated slabs — a sparse tip slab has too few height samples for a
+        // reliable ratio and would spuriously collapse to the floor, under-reading
+        // tapered shapes (an ellipsoid dropped ~15%). Point-weight the estimate,
+        // fall back to all slabs if none are dense, clamp to [0.5, 1].
+        let dense = slabs.filter { $0.count >= 6 }
+        let fillSource = dense.isEmpty ? slabs : dense
+        let sumMean = fillSource.reduce(0.0) { $0 + $1.meanH * Double($1.count) }
+        let sumPeak = fillSource.reduce(0.0) { $0 + $1.peak * Double($1.count) }
+        let fill = sumPeak > 0 ? min(max(sumMean / sumPeak, 0.5), 1.0) : Double.pi / 4
+
+        // Midpoint integration: each populated slice owns the u-span to the
+        // midpoints of its neighbours, ends extending to the cloud extent. This
+        // bridges empty slices (sampling gaps) without the bias of a plain
+        // mean-area×length, which under-reads shapes whose cross-section varies
+        // along the axis (an ellipsoid's near-zero tip slices would drag the mean
+        // down). Spans sum to the full length, so a constant-area box stays exact
+        // and a tapering ellipsoid/cone integrates correctly.
+        var volumeM3 = 0.0
+        for i in slabs.indices {
+            let lo = i == 0 ? Double(uMin) : (slabs[i - 1].u + slabs[i].u) / 2
+            let hi = i == slabs.count - 1 ? Double(uMax) : (slabs[i].u + slabs[i + 1].u) / 2
+            let area = fill * slabs[i].width * slabs[i].peak
+            volumeM3 += area * (hi - lo)
+        }
+        let filled = slabs.count
 
         let volumeCM3 = volumeM3 * 1_000_000  // m³ → cm³
         print("[Volume] topside: \(pts.count) pts, \(filled)/\(sliceCount) slices → \(String(format: "%.1f", volumeCM3)) cm³ (baseY \(String(format: "%.3f", baseY)))")
