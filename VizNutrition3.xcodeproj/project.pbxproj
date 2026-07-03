@@ -18,6 +18,7 @@
 		338C38D8C9750D9F944A55F1 /* HistoryViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 31184CCDCA680FA8D25FEF99 /* HistoryViewModel.swift */; };
 		378262774C1CDEA137746A5B /* FoodConfirmView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 654A79FF8DBE7DEC17E6162D /* FoodConfirmView.swift */; };
 		3C82FE8B77AFD787CD2D6EDE /* Shaders.metal in Sources */ = {isa = PBXBuildFile; fileRef = 323B61121133CBC16392203F /* Shaders.metal */; };
+		43E1B2503C0B5684952BD30D /* TopSideVolumeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E92B8B429D246B0C84E02FD4 /* TopSideVolumeTests.swift */; };
 		442FE335E0874B929BEE31C9 /* FoodDensityDatabase.json in Resources */ = {isa = PBXBuildFile; fileRef = CF78C1EEDCE1C7B6B304B4EE /* FoodDensityDatabase.json */; };
 		44BBCFFED7DF5D45A841A6B3 /* PointCloud.swift in Sources */ = {isa = PBXBuildFile; fileRef = 77376946135C11F46B50B186 /* PointCloud.swift */; };
 		49984CCB2843500C92D66B81 /* LiDARCaptureService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 55087E6DAC7C43DAB468EE72 /* LiDARCaptureService.swift */; };
@@ -57,6 +58,16 @@
 		F008212058A976DE3B834E4E /* AppState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E4CF18972D80D14A5A7A525 /* AppState.swift */; };
 /* End PBXBuildFile section */
 
+/* Begin PBXContainerItemProxy section */
+		57EE498D21790EB4E9ABE042 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 2254B80DD2DDE42E239B30E0 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = E134A61175C941D0BF59D643;
+			remoteInfo = VizNutrition3;
+		};
+/* End PBXContainerItemProxy section */
+
 /* Begin PBXFileReference section */
 		02B72731D4CF42FA232D730D /* VizNutrition3.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = VizNutrition3.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		0B436B641615928B37CB3116 /* FoodIdentificationService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FoodIdentificationService.swift; sourceTree = "<group>"; };
@@ -64,6 +75,7 @@
 		1B0310C8911A7BF8E0BAF233 /* ARScanViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ARScanViewController.swift; sourceTree = "<group>"; };
 		1C05D54707F4742FA852AADE /* ResultsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ResultsView.swift; sourceTree = "<group>"; };
 		259E63AD5C1A4C46DE3198FD /* APIConfig.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = APIConfig.swift; sourceTree = "<group>"; };
+		2799223376622ED73670D558 /* VizNutrition3Tests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = VizNutrition3Tests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		31184CCDCA680FA8D25FEF99 /* HistoryViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryViewModel.swift; sourceTree = "<group>"; };
 		31C7709117A2C65AAF9FEA61 /* HeightMapVolume.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HeightMapVolume.swift; sourceTree = "<group>"; };
 		323B61121133CBC16392203F /* Shaders.metal */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.metal; path = Shaders.metal; sourceTree = "<group>"; };
@@ -104,6 +116,7 @@
 		E0A2E6CD90901741FE8ED02D /* Metal.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Metal.framework; path = System/Library/Frameworks/Metal.framework; sourceTree = SDKROOT; };
 		E1FBFA357572AF64A9EE9894 /* ScanView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScanView.swift; sourceTree = "<group>"; };
 		E732436247B69FD4842E09B9 /* NutritionService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NutritionService.swift; sourceTree = "<group>"; };
+		E92B8B429D246B0C84E02FD4 /* TopSideVolumeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TopSideVolumeTests.swift; sourceTree = "<group>"; };
 		F2639E713FC5061F07793DBA /* WeightInputView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WeightInputView.swift; sourceTree = "<group>"; };
 		F3719CD5178E9ECE1D7E4484 /* MeshVolume.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeshVolume.swift; sourceTree = "<group>"; };
 		F71FC062C07EE555BC6376F4 /* ScanViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScanViewModel.swift; sourceTree = "<group>"; };
@@ -150,6 +163,7 @@
 			isa = PBXGroup;
 			children = (
 				57B08E9A7FC961E3C0A86888 /* VizNutrition3 */,
+				ED9189B8F94D4E0B83FD8F6A /* VizNutrition3Tests */,
 				E949833217CDBF8E4819651F /* Frameworks */,
 				33C7D3A747A2AB7CDBCE46BE /* Products */,
 			);
@@ -159,6 +173,7 @@
 			isa = PBXGroup;
 			children = (
 				02B72731D4CF42FA232D730D /* VizNutrition3.app */,
+				2799223376622ED73670D558 /* VizNutrition3Tests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -308,6 +323,14 @@
 			path = ViewModels;
 			sourceTree = "<group>";
 		};
+		ED9189B8F94D4E0B83FD8F6A /* VizNutrition3Tests */ = {
+			isa = PBXGroup;
+			children = (
+				E92B8B429D246B0C84E02FD4 /* TopSideVolumeTests.swift */,
+			);
+			path = VizNutrition3Tests;
+			sourceTree = "<group>";
+		};
 		F15462A3A7A0CB9D4E14883E /* Views */ = {
 			isa = PBXGroup;
 			children = (
@@ -324,6 +347,24 @@
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
+		7081914107C229382B15FEEC /* VizNutrition3Tests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 7FC5739F54BB1FFA7ED92D40 /* Build configuration list for PBXNativeTarget "VizNutrition3Tests" */;
+			buildPhases = (
+				EAE593701CF4D94522358537 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				AED1012D63AFB2510F1AE084 /* PBXTargetDependency */,
+			);
+			name = VizNutrition3Tests;
+			packageProductDependencies = (
+			);
+			productName = VizNutrition3Tests;
+			productReference = 2799223376622ED73670D558 /* VizNutrition3Tests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
 		E134A61175C941D0BF59D643 /* VizNutrition3 */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = 3799A52DE7EF7A9EC5F28BFD /* Build configuration list for PBXNativeTarget "VizNutrition3" */;
@@ -373,6 +414,7 @@
 			projectRoot = "";
 			targets = (
 				E134A61175C941D0BF59D643 /* VizNutrition3 */,
+				7081914107C229382B15FEEC /* VizNutrition3Tests */,
 			);
 		};
 /* End PBXProject section */
@@ -435,9 +477,44 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		EAE593701CF4D94522358537 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				43E1B2503C0B5684952BD30D /* TopSideVolumeTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
+/* Begin PBXTargetDependency section */
+		AED1012D63AFB2510F1AE084 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = E134A61175C941D0BF59D643 /* VizNutrition3 */;
+			targetProxy = 57EE498D21790EB4E9ABE042 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
 /* Begin XCBuildConfiguration section */
+		2AD81FE08F4966666CE01A61 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.patriotsbreeze.VizNutrition3Tests;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.9;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/VizNutrition3.app/VizNutrition3";
+			};
+			name = Debug;
+		};
 		5449CE395932087B980F0216 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -493,6 +570,25 @@
 				SWIFT_OPTIMIZATION_LEVEL = "-O";
 				SWIFT_VERSION = 5.9;
 				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		9B360677E4FC049E7B366D62 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.patriotsbreeze.VizNutrition3Tests;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.9;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/VizNutrition3.app/VizNutrition3";
 			};
 			name = Release;
 		};
@@ -611,6 +707,15 @@
 			buildConfigurations = (
 				FD618E11EDFD83BE0D5CB12E /* Debug */,
 				F933EDE2B933B889806FA622 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		7FC5739F54BB1FFA7ED92D40 /* Build configuration list for PBXNativeTarget "VizNutrition3Tests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				2AD81FE08F4966666CE01A61 /* Debug */,
+				9B360677E4FC049E7B366D62 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;
