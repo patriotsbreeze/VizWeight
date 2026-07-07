@@ -60,22 +60,30 @@ struct MealAnalyzer {
             imageSize: imageSize
         )
 
-        var volumeMap: [String: Double] = [:]
-        var densityMap: [String: DensityEntry?] = [:]
-        var debugMap: [String: String] = [:]
+        // Results are keyed by index, not food name: Gemini can return two items
+        // with the same name (e.g. two fried eggs), and name-keyed maps would
+        // collapse them into one volume entry.
+        var volumes = [Double](repeating: 0, count: segments.count)
+        var densities = [DensityEntry?](repeating: nil, count: segments.count)
+        var debugs = [String](repeating: "", count: segments.count)
+        var measured = [Bool](repeating: false, count: segments.count)
 
-        for segment in segments {
+        for (segIdx, segment) in segments.enumerated() {
             let name = segment.food.name
-            // Density priors: curated local DB → Aqua-Calc measured → USDA derived.
-            let entry: DensityEntry?
+            // Density priors: curated local DB → Aqua-Calc measured → USDA
+            // derived → category fallback. Never nil, so the optimizer always
+            // gets a real prior instead of a generic one.
+            let entry: DensityEntry
             if let local = densityDB.lookup(foodName: name) {
                 entry = local
             } else if let aqua = await densityDB.lookupFromAquaCalc(foodName: name) {
                 entry = aqua
+            } else if let usda = await densityDB.lookupFromUSDA(foodName: name) {
+                entry = usda
             } else {
-                entry = await densityDB.lookupFromUSDA(foodName: name)
+                entry = densityDB.fallbackEntry(for: name)
             }
-            densityMap[name] = entry
+            densities[segIdx] = entry
 
             // Drop plate rim / neighbouring-food points that fall inside the
             // rectangular bbox but aren't part of this item, then trim stray
@@ -111,14 +119,17 @@ struct MealAnalyzer {
             } else if let meshRes, meshRes.volumeCM3 > 0.5 {
                 volume = meshRes.volumeCM3
                 method = "mesh"
-            } else if entry?.algorithm == "chbs" || segment.food.isGranular {
+            } else if entry.algorithm == "chbs" || segment.food.isGranular {
                 volume = chbs.computeVolume(from: cleanCloud)
                 method = "hull"
             } else {
                 volume = heightMap.computeVolume(from: cleanCloud, baseY: tableY)
                 method = "heightmap"
             }
-            volumeMap[name] = max(volume, 0.1)
+            volumes[segIdx] = max(volume, 0.1)
+            // A segment with almost no LiDAR points, or one every estimator read
+            // as ~zero, was not actually measured — its "volume" is noise.
+            measured[segIdx] = cleanCloud.count >= 20 && volume > 0.5
 
             // Compact on-device diagnostic (no Xcode console when running
             // untethered): which estimator ran, the table base it integrated to,
@@ -130,13 +141,31 @@ struct MealAnalyzer {
                 // tethered Xcode console.
                 dbg += " · oh \(r.overhang ? "Y" : "N") fill \(String(format: "%.2f", r.fill)) asp \(String(format: "%.2f", r.aspect)) tall \(String(format: "%.2f", r.tallRatio))"
             }
-            debugMap[name] = dbg
+            debugs[segIdx] = dbg
         }
 
-        return identified.map { food in
-            let volume = volumeMap[food.name] ?? 1.0
-            let entry = densityMap[food.name] ?? densityDB.lookup(foodName: food.name)
-            return FoodComponentResult(food: food, volumeCM3: volume, densityEntry: entry, volumeDebug: debugMap[food.name] ?? "")
+        // An unmeasured item still sits on the plate and owns part of the scale
+        // weight. Leaving its volume at the 0.1 floor would starve it of mass and
+        // silently leak its calories into the other items, so substitute the mean
+        // measured volume as a rough stand-in and let the optimizer's inflated
+        // uncertainty (see ResultsViewModel) plus the UI flag do the honest work.
+        let measuredVolumes = zip(volumes, measured).filter { $0.1 }.map { $0.0 }
+        if !measuredVolumes.isEmpty {
+            let meanVolume = measuredVolumes.reduce(0, +) / Double(measuredVolumes.count)
+            for i in volumes.indices where !measured[i] {
+                volumes[i] = meanVolume
+                print("[Analyze] '\(segments[i].food.name)': volume not measured — substituting mean \(String(format: "%.1f", meanVolume)) cm³")
+            }
+        }
+
+        return identified.enumerated().map { i, food in
+            FoodComponentResult(
+                food: food,
+                volumeCM3: i < volumes.count ? volumes[i] : 1.0,
+                densityEntry: i < densities.count ? densities[i] : densityDB.fallbackEntry(for: food.name),
+                volumeDebug: i < debugs.count ? debugs[i] : "",
+                volumeMeasured: i < measured.count ? measured[i] : false
+            )
         }
     }
 }

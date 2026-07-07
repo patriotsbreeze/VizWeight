@@ -13,29 +13,18 @@ final class ResultsViewModel: ObservableObject {
     private let bayesianOptimizer = BayesianOptimizer()
     private let analyzer = MealAnalyzer()
 
-    /// Frame held between the identify and volume steps in the multi-view flow so
-    /// volumes can be computed against the user-corrected foods.
+    /// Frame held between the identify and volume steps so volumes can be
+    /// computed against the user-corrected foods.
     private var pendingFrame: CapturedFrame?
 
-    /// Quick flow: identify + compute volumes in one pass, no confirm step.
-    func analyze(frame: CapturedFrame) {
-        state = .identifyingFoods
+    /// Whether volume estimation should use the top+side estimator. Set by the
+    /// caller from the scan quality before `identify`.
+    var usesTopSide: Bool = false
 
-        Task {
-            do {
-                self.state = .computingVolumes
-                let components = try await analyzer.analyze(frame: frame)
-                self.foods = components.map { $0.food }
-                self.components = components
-                self.state = .awaitingWeight
-            } catch {
-                self.state = .error(error.localizedDescription)
-            }
-        }
-    }
-
-    /// Multi-view flow, step 1: identify foods and pause on `.confirmingFoods` so
-    /// the user can correct labels before volumes/nutrition are computed.
+    /// Step 1 (both quick and multi-view flows): identify foods and pause on
+    /// `.confirmingFoods` so the user can correct labels before volumes and
+    /// nutrition are computed. A misidentified food is the single largest
+    /// error source, so no flow skips this step.
     func identify(frame: CapturedFrame) {
         state = .identifyingFoods
         pendingFrame = frame
@@ -51,7 +40,7 @@ final class ResultsViewModel: ObservableObject {
         }
     }
 
-    /// Multi-view flow, step 2: compute volumes for the user-confirmed foods.
+    /// Step 2: compute volumes for the user-confirmed foods.
     func confirmFoods(_ corrected: [FoodIdentification]) {
         guard let frame = pendingFrame else {
             state = .error("The scan was lost before analysis.")
@@ -62,8 +51,7 @@ final class ResultsViewModel: ObservableObject {
 
         Task {
             do {
-                // Reached only via the multi-view (top+side) flow.
-                let components = try await analyzer.computeVolumes(frame: frame, foods: corrected, useTopSide: true)
+                let components = try await analyzer.computeVolumes(frame: frame, foods: corrected, useTopSide: usesTopSide)
                 self.components = components
                 self.state = .awaitingWeight
             } catch {
@@ -71,6 +59,19 @@ final class ResultsViewModel: ObservableObject {
             }
         }
     }
+
+    /// Nutrition profile used for mass the optimizer attributes to hidden added
+    /// fats (absorbed oil, dressing, butter). A midpoint between vinaigrette
+    /// (~450 kcal/100g) and pure oil (884 kcal/100g), since the split is unknown.
+    static let addedFatProfile = NutritionPer100g(
+        foodName: "added fats/oils",
+        calories: 600,
+        protein: 0,
+        carbohydrates: 2,
+        fat: 65,
+        fiber: 0,
+        isEstimate: true
+    )
 
     func calculateWithWeight(_ weightGrams: Double) {
         guard !components.isEmpty else { return }
@@ -80,13 +81,17 @@ final class ResultsViewModel: ObservableObject {
         Task {
             let inputs: [OptimizationInput] = components.map { comp in
                 let entry = comp.densityEntry
+                // An unmeasured volume is a stand-in (mean of the measured
+                // items) — triple its σ so the optimizer prefers flexing this
+                // item rather than distorting well-measured ones.
+                let baseSigma = entry?.variance ?? 0.15
                 return OptimizationInput(
                     foodName: comp.food.name,
                     volumeCM3: comp.volumeCM3,
                     densityPrior: entry?.density_mean ?? 0.9,
                     densityMin: entry?.density_min ?? 0.3,
-                    densityMax: entry?.density_max ?? 1.5,
-                    variance: entry?.variance ?? 0.15
+                    densityMax: entry?.density_max ?? 1.4,
+                    densitySigma: comp.volumeMeasured ? baseSigma : baseSigma * 3
                 )
             }
 
@@ -107,25 +112,53 @@ final class ResultsViewModel: ObservableObject {
                 do {
                     nutrition = try await nutritionService.fetchNutrition(for: food.name)
                 } catch {
+                    // Network/API failure: generic guess, explicitly flagged so
+                    // the UI never presents it as real data.
                     nutrition = NutritionPer100g(
                         foodName: food.name,
                         calories: 150,
                         protein: 10,
                         carbohydrates: 15,
                         fat: 5,
-                        fiber: 2
+                        fiber: 2,
+                        isEstimate: true
                     )
                 }
-
-                let macros = nutrition.scaled(toGrams: result.resolvedMassGrams)
-                totalMacros = totalMacros + macros
 
                 var comp = components[i]
                 comp.resolvedMassGrams = result.resolvedMassGrams
                 comp.adjustedDensity = result.adjustedDensity
                 comp.nutrition = nutrition
+                comp.volumeConfidenceLow = result.densityClamped || !comp.volumeMeasured
+
+                // Hidden-fat attribution. When the scale forces this item's
+                // density meaningfully above its prior, the physical reading is
+                // "same volume, more mass" — absorbed oil / dressing / butter,
+                // not a denser variant of the food. Model the item as
+                // food (V·ρ_prior) + added fat (V·Δρ), and count the added-fat
+                // grams at a fat-calorie profile instead of the food's own
+                // kcal/g (45 g of vinaigrette is ~270 kcal, not 9 kcal of
+                // "salad"). A ½σ deadband absorbs normal density variation, and
+                // attribution needs a real measured volume — with a stand-in
+                // volume the density delta is meaningless.
+                let sigma = inputs[i].densitySigma
+                let deltaRho = result.adjustedDensity - inputs[i].densityPrior
+                var hiddenFatGrams = 0.0
+                if comp.volumeMeasured {
+                    let hiddenRho = max(0, deltaRho - 0.5 * sigma)
+                    // Cap at half the item's mass: beyond that the "hidden
+                    // ingredient" story is less likely than a bad volume.
+                    hiddenFatGrams = min(hiddenRho * comp.volumeCM3, result.resolvedMassGrams * 0.5)
+                }
+                comp.hiddenFatGrams = hiddenFatGrams
+
+                let foodGrams = result.resolvedMassGrams - hiddenFatGrams
+                var macros = nutrition.scaled(toGrams: foodGrams)
+                if hiddenFatGrams > 0 {
+                    macros = macros + Self.addedFatProfile.scaled(toGrams: hiddenFatGrams)
+                }
                 comp.macros = macros
-                comp.volumeConfidenceLow = result.densityClamped
+                totalMacros = totalMacros + macros
                 resolvedComponents.append(comp)
             }
 
@@ -151,13 +184,20 @@ struct FoodComponentResult: Identifiable {
     var densityEntry: DensityEntry?
     /// Compact volume-estimator diagnostic for on-device inspection.
     var volumeDebug: String = ""
+    /// False when the scan produced too few points (or every estimator read ~0)
+    /// and `volumeCM3` is a stand-in, not a measurement.
+    var volumeMeasured: Bool = true
     var resolvedMassGrams: Double = 0
     var adjustedDensity: Double = 0
     var nutrition: NutritionPer100g? = nil
     var macros: MealMacros? = nil
     /// Set when the scanned volume implied an out-of-range density and was
-    /// clamped — the geometric volume for this item is low-confidence.
+    /// clamped, or the volume was never measured — this item's geometry is
+    /// low-confidence.
     var volumeConfidenceLow: Bool = false
+    /// Grams of this item's resolved mass attributed to hidden added fats
+    /// (absorbed oil, dressing, butter) and counted at a fat-calorie profile.
+    var hiddenFatGrams: Double = 0
 }
 
 enum ResultsState: Equatable {

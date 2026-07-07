@@ -46,13 +46,12 @@ struct HomeView: View {
                     capturedFrame = frame
                     showScanner = false
                     resultsVM.reset()
-                    if mealQuality.confirmsFoods {
-                        // Multi-view: identify → confirm → volumes → weight.
-                        resultsVM.identify(frame: frame)
-                    } else {
-                        resultsVM.analyze(frame: frame)
-                        showWeightInput = true
-                    }
+                    // Both flows: identify → confirm → volumes → weight. The
+                    // confirm step is never skipped — a misidentified food is
+                    // the largest single error source, and quick mode used to
+                    // send Gemini's guess straight to results.
+                    resultsVM.usesTopSide = mealQuality.usesTopSide
+                    resultsVM.identify(frame: frame)
                 })
                 .preferredColorScheme(.dark)
             }

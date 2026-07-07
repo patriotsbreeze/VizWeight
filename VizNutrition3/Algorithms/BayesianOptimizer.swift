@@ -6,7 +6,9 @@ struct OptimizationInput {
     let densityPrior: Double
     let densityMin: Double
     let densityMax: Double
-    let variance: Double
+    /// Standard deviation σ of the density prior in g/cm³ (NOT σ²). Matches
+    /// `DensityEntry.variance`; the optimizer squares it internally.
+    let densitySigma: Double
 }
 
 struct OptimizationResult {
@@ -77,9 +79,10 @@ final class BayesianOptimizer {
         }
 
         let n = inputs.count
-        // Effective prior variance per item; floor avoids a zero-weight denominator
-        // and lets even a confident item flex slightly under the hard constraint.
-        let sigma2 = inputs.map { max($0.variance, 1e-4) }
+        // Effective prior variance σ² per item (the stored value is σ). Floor
+        // avoids a zero-weight denominator and lets even a confident item flex
+        // slightly under the hard constraint.
+        let sigma2 = inputs.map { max($0.densitySigma * $0.densitySigma, 1e-6) }
         var density = inputs.map { $0.densityPrior }
         var pinned = [Bool](repeating: false, count: n)
 

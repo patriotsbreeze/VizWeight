@@ -80,7 +80,9 @@ final class NutritionService {
         guard let decoded = try? JSONDecoder().decode(USDASearchResponse.self, from: data),
               !decoded.foods.isEmpty else {
             print("[Nutrition] USDA returned no foods for '\(foodName)', using fallback")
-            return fallbackNutrition(for: foodName)
+            let fallback = fallbackNutrition(for: foodName)
+            cache[foodName.lowercased()] = fallback
+            return fallback
         }
 
         // Prefer Foundation > SR Legacy > Survey (FNDDS) > Branded — most accurate first
@@ -101,7 +103,8 @@ final class NutritionService {
         }!.element
 
         print("[Nutrition] Using '\(best.description)' (\(best.dataType ?? "?")) for '\(foodName)'")
-        let nutrition = extractNutrition(from: best, name: foodName)
+        var nutrition = extractNutrition(from: best, name: foodName)
+        nutrition.matchedDescription = best.description
 
         if nutrition.calories == 0 {
             print("[Nutrition] 0 kcal after parsing '\(best.description)' — using fallback")
@@ -114,7 +117,7 @@ final class NutritionService {
         return nutrition
     }
 
-    private enum PrepState { case cooked, raw, neutral }
+    enum PrepState { case cooked, raw, neutral }
 
     /// Cooked-state keywords Gemini emits or USDA uses in descriptions.
     private static let cookedKeywords = [
@@ -124,7 +127,8 @@ final class NutritionService {
     private static let rawKeywords = ["raw", "uncooked", "fresh", "dried"]
 
     /// Infers whether a food name refers to a cooked or raw item.
-    private func preparationIntent(of name: String) -> PrepState {
+    /// Internal (not private) so tests can exercise the ranking directly.
+    func preparationIntent(of name: String) -> PrepState {
         let lower = name.lowercased()
         if Self.cookedKeywords.contains(where: lower.contains) { return .cooked }
         if Self.rawKeywords.contains(where: lower.contains) { return .raw }
@@ -133,7 +137,7 @@ final class NutritionService {
 
     /// Penalty (lower = better) for a candidate description's prep state vs intent.
     /// A raw↔cooked mismatch is heavily penalised; a match is rewarded.
-    private func prepMismatchPenalty(want: PrepState, description: String) -> Int {
+    func prepMismatchPenalty(want: PrepState, description: String) -> Int {
         guard want != .neutral else { return 1 }
         let lower = description.lowercased()
         let descCooked = Self.cookedKeywords.contains(where: lower.contains)
@@ -153,7 +157,8 @@ final class NutritionService {
         }
     }
 
-    private func extractNutrition(from food: USDAFood, name: String) -> NutritionPer100g {
+    /// Internal (not private) so tests can verify kcal-vs-kJ selection.
+    func extractNutrition(from food: USDAFood, name: String) -> NutritionPer100g {
         var calories = 0.0
         var protein = 0.0
         var carbs = 0.0
@@ -202,37 +207,39 @@ final class NutritionService {
         )
     }
 
-    private func fallbackNutrition(for foodName: String) -> NutritionPer100g {
+    /// Hardcoded category guesses, always flagged `isEstimate` so the UI can
+    /// show the user this row is a guess, never silently passed off as data.
+    func fallbackNutrition(for foodName: String) -> NutritionPer100g {
         let lower = foodName.lowercased()
 
         if lower.contains("chicken") || lower.contains("turkey") {
-            return NutritionPer100g(foodName: foodName, calories: 165, protein: 31, carbohydrates: 0, fat: 3.6, fiber: 0)
+            return NutritionPer100g(foodName: foodName, calories: 165, protein: 31, carbohydrates: 0, fat: 3.6, fiber: 0, isEstimate: true)
         }
         if lower.contains("salmon") || lower.contains("fish") {
-            return NutritionPer100g(foodName: foodName, calories: 208, protein: 20, carbohydrates: 0, fat: 13, fiber: 0)
+            return NutritionPer100g(foodName: foodName, calories: 208, protein: 20, carbohydrates: 0, fat: 13, fiber: 0, isEstimate: true)
         }
         if lower.contains("beef") || lower.contains("steak") {
-            return NutritionPer100g(foodName: foodName, calories: 250, protein: 26, carbohydrates: 0, fat: 15, fiber: 0)
+            return NutritionPer100g(foodName: foodName, calories: 250, protein: 26, carbohydrates: 0, fat: 15, fiber: 0, isEstimate: true)
         }
         if lower.contains("rice") {
-            return NutritionPer100g(foodName: foodName, calories: 130, protein: 2.7, carbohydrates: 28, fat: 0.3, fiber: 0.4)
+            return NutritionPer100g(foodName: foodName, calories: 130, protein: 2.7, carbohydrates: 28, fat: 0.3, fiber: 0.4, isEstimate: true)
         }
         if lower.contains("pasta") || lower.contains("noodle") {
-            return NutritionPer100g(foodName: foodName, calories: 158, protein: 5.8, carbohydrates: 31, fat: 0.9, fiber: 1.8)
+            return NutritionPer100g(foodName: foodName, calories: 158, protein: 5.8, carbohydrates: 31, fat: 0.9, fiber: 1.8, isEstimate: true)
         }
         if lower.contains("salad") || lower.contains("lettuce") || lower.contains("green") {
-            return NutritionPer100g(foodName: foodName, calories: 20, protein: 1.5, carbohydrates: 3, fat: 0.3, fiber: 2)
+            return NutritionPer100g(foodName: foodName, calories: 20, protein: 1.5, carbohydrates: 3, fat: 0.3, fiber: 2, isEstimate: true)
         }
         if lower.contains("potato") {
-            return NutritionPer100g(foodName: foodName, calories: 93, protein: 2, carbohydrates: 21, fat: 0.1, fiber: 2.1)
+            return NutritionPer100g(foodName: foodName, calories: 93, protein: 2, carbohydrates: 21, fat: 0.1, fiber: 2.1, isEstimate: true)
         }
         if lower.contains("bread") {
-            return NutritionPer100g(foodName: foodName, calories: 265, protein: 9, carbohydrates: 49, fat: 3.2, fiber: 2.7)
+            return NutritionPer100g(foodName: foodName, calories: 265, protein: 9, carbohydrates: 49, fat: 3.2, fiber: 2.7, isEstimate: true)
         }
         if lower.contains("egg") {
-            return NutritionPer100g(foodName: foodName, calories: 155, protein: 13, carbohydrates: 1.1, fat: 11, fiber: 0)
+            return NutritionPer100g(foodName: foodName, calories: 155, protein: 13, carbohydrates: 1.1, fat: 11, fiber: 0, isEstimate: true)
         }
-        return NutritionPer100g(foodName: foodName, calories: 150, protein: 8, carbohydrates: 18, fat: 5, fiber: 2)
+        return NutritionPer100g(foodName: foodName, calories: 150, protein: 8, carbohydrates: 18, fat: 5, fiber: 2, isEstimate: true)
     }
 }
 

@@ -8,6 +8,14 @@ struct NutritionPer100g {
     var fat: Double
     var fiber: Double
     var fdcId: Int?
+    /// True when this profile is a hardcoded category guess (USDA lookup failed
+    /// or returned nothing usable) rather than real database data. Surfaced in
+    /// the UI so a guessed profile is never mistaken for a measured one.
+    var isEstimate: Bool
+    /// The USDA food description this profile was matched to (e.g. "Chicken,
+    /// broilers or fryers, breast, meat only, cooked, roasted"). Shown in the UI
+    /// so the user can catch a wrong match.
+    var matchedDescription: String?
 
     init(
         foodName: String,
@@ -16,7 +24,9 @@ struct NutritionPer100g {
         carbohydrates: Double,
         fat: Double,
         fiber: Double,
-        fdcId: Int? = nil
+        fdcId: Int? = nil,
+        isEstimate: Bool = false,
+        matchedDescription: String? = nil
     ) {
         self.foodName = foodName
         self.calories = calories
@@ -25,6 +35,8 @@ struct NutritionPer100g {
         self.fat = fat
         self.fiber = fiber
         self.fdcId = fdcId
+        self.isEstimate = isEstimate
+        self.matchedDescription = matchedDescription
     }
 
     func scaled(toGrams grams: Double) -> MealMacros {
@@ -64,6 +76,11 @@ struct DensityEntry: Codable {
     let density_mean: Double
     let density_min: Double
     let density_max: Double
+    /// Standard deviation σ of the density prior in g/cm³ — despite the name,
+    /// this is NOT σ². (JSON field name kept for compatibility with
+    /// FoodDensityDatabase.json.) The DB values read as σ: chicken breast
+    /// mean 1.02 ± 0.02 with a [0.96, 1.08] band ≈ ±3σ; salad 0.25 ± 0.18 with
+    /// a [0.10, 0.65] band. Consumers needing variance must square it.
     let variance: Double
     let algorithm: String
     var aliases: [String]?

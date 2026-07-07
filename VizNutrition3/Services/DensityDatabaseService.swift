@@ -44,8 +44,10 @@ final class DensityDatabaseService {
     static let shared = DensityDatabaseService()
 
     private var entries: [DensityEntry] = []
-    private var usdaCache: [String: DensityEntry] = [:]
-    private var aquaCalcCache: [String: DensityEntry] = [:]
+    // Inner optional caches misses too, so a food that has no remote density
+    // isn't re-queried over the network on every scan.
+    private var usdaCache: [String: DensityEntry?] = [:]
+    private var aquaCalcCache: [String: DensityEntry?] = [:]
     private let session = URLSession.shared
 
     private static let cupML = 236.588
@@ -54,6 +56,11 @@ final class DensityDatabaseService {
 
     private init() {
         loadDatabase()
+    }
+
+    /// Test-only: build a service over a fixed entry list (no bundle, no network).
+    init(testEntries: [DensityEntry]) {
+        entries = testEntries
     }
 
     private func loadDatabase() {
@@ -131,6 +138,7 @@ final class DensityDatabaseService {
     }
 
     /// Builds a density prior around a single measured/derived density (g/cm³).
+    /// σ = 8% of the mean, consistent with the ±15% (≈ ±2σ) min/max band.
     private func makeEntry(name: String, density: Double) -> DensityEntry {
         DensityEntry(
             name: name,
@@ -150,14 +158,17 @@ final class DensityDatabaseService {
 
         guard let slug = await searchAquaCalc(foodName: foodName) else {
             print("[Density] Aqua-Calc search miss for '\(foodName)'")
+            aquaCalcCache[key] = DensityEntry?.none
             return nil
         }
         guard let density = await fetchAquaCalcDensity(slug: slug) else {
             print("[Density] Aqua-Calc no density for slug '\(slug)'")
+            aquaCalcCache[key] = DensityEntry?.none
             return nil
         }
         guard isPlausibleFoodDensity(density) else {
             print("[Density] Aqua-Calc implausible \(String(format: "%.3f", density)) g/cm³ for '\(foodName)' — rejected")
+            aquaCalcCache[key] = DensityEntry?.none
             return nil
         }
 
@@ -222,15 +233,18 @@ final class DensityDatabaseService {
 
         guard let fdcId = await searchUSDA(foodName: foodName) else {
             print("[Density] USDA search miss for '\(foodName)'")
+            usdaCache[key] = DensityEntry?.none
             return nil
         }
 
         guard let density = await fetchDensity(fdcId: fdcId, foodName: foodName) else {
             print("[Density] No volumetric portion for fdcId \(fdcId) '\(foodName)'")
+            usdaCache[key] = DensityEntry?.none
             return nil
         }
         guard isPlausibleFoodDensity(density) else {
             print("[Density] USDA implausible \(String(format: "%.3f", density)) g/cm³ for '\(foodName)' — rejected")
+            usdaCache[key] = DensityEntry?.none
             return nil
         }
 
@@ -284,7 +298,10 @@ final class DensityDatabaseService {
         return nil
     }
 
-    private func fallbackEntry(for name: String) -> DensityEntry {
+    /// Category-keyword prior used when the local DB and both remote sources
+    /// miss. Wide bounds and a large σ tell the optimizer this item's density
+    /// is mostly unknown, so it absorbs weight discrepancy first.
+    func fallbackEntry(for name: String) -> DensityEntry {
         let lower = name.lowercased()
         if lower.contains("salad") || lower.contains("green") || lower.contains("leaf") {
             return DensityEntry(name: name, density_mean: 0.25, density_min: 0.10, density_max: 0.65, variance: 0.18, algorithm: "chbs")

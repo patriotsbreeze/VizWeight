@@ -189,6 +189,14 @@ struct IngredientRow: View {
                             .font(.caption)
                             .foregroundColor(.secondary)
                     }
+                    // Show which USDA food this was matched to so a wrong match
+                    // (skin-on vs skinless, raw vs cooked) is catchable at a glance.
+                    if let matched = component.nutrition?.matchedDescription {
+                        Text("USDA: \(matched)")
+                            .font(.system(size: 10))
+                            .foregroundColor(.secondary.opacity(0.8))
+                            .lineLimit(2)
+                    }
                 }
                 Spacer()
                 if let macros = component.macros {
@@ -201,6 +209,30 @@ struct IngredientRow: View {
                             .foregroundColor(.secondary)
                     }
                 }
+            }
+
+            if component.hiddenFatGrams >= 2 {
+                ConfidenceBadge(
+                    icon: "drop.fill",
+                    text: "Includes ~\(Int(component.hiddenFatGrams))g added fats/oils (weight above expected density)",
+                    color: .vizAmber
+                )
+            }
+            if component.nutrition?.isEstimate == true {
+                ConfidenceBadge(
+                    icon: "questionmark.circle.fill",
+                    text: "Nutrition estimated — no database match",
+                    color: .orange
+                )
+            }
+            if component.volumeConfidenceLow {
+                ConfidenceBadge(
+                    icon: "exclamationmark.triangle.fill",
+                    text: component.volumeMeasured
+                        ? "Scan low confidence — volume implied implausible density"
+                        : "Volume not measured — using estimate; rescan for accuracy",
+                    color: .orange
+                )
             }
 
             if let macros = component.macros {
@@ -225,6 +257,29 @@ struct IngredientRow: View {
         .padding(12)
         .background(Color.vizBackground)
         .cornerRadius(12)
+    }
+}
+
+/// Small inline caveat row shown under an ingredient when part of its result is
+/// a guess (estimated nutrition, unmeasured volume, attributed hidden fats).
+struct ConfidenceBadge: View {
+    let icon: String
+    let text: String
+    let color: Color
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: icon)
+                .font(.system(size: 10))
+            Text(text)
+                .font(.system(size: 10))
+                .multilineTextAlignment(.leading)
+        }
+        .foregroundColor(color)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .background(color.opacity(0.1))
+        .cornerRadius(6)
     }
 }
 

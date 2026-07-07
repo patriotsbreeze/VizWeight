@@ -65,7 +65,8 @@ final class ConsumedViewModel: ObservableObject {
 
     func setBeforeFrame(_ frame: CapturedFrame) {
         beforeFrame = frame
-        guard quality.confirmsFoods else { step = .weighBefore; return }
+        // Every flow confirms foods — a misidentified item is the largest
+        // single error source, so quick mode no longer skips the check.
         identify(frame: frame, into: .before)
     }
 
@@ -81,7 +82,6 @@ final class ConsumedViewModel: ObservableObject {
 
     func setAfterFrame(_ frame: CapturedFrame) {
         afterFrame = frame
-        guard quality.confirmsFoods else { step = .weighAfter; return }
         identify(frame: frame, into: .after)
     }
 
@@ -149,12 +149,14 @@ final class ConsumedViewModel: ObservableObject {
 
         Task {
             do {
-                // Use the user-confirmed foods when the multi-view flow captured
-                // them; otherwise identify from scratch (quick flow).
-                // Confirmed foods only exist in the top+side (precise) flow.
+                // Use the user-confirmed foods when captured; otherwise identify
+                // from scratch. The estimator choice follows the scan quality —
+                // the top+side estimator is only valid on a two-view cloud, so a
+                // quick single-view scan must not route through it.
+                let useTopSide = self.quality.usesTopSide
                 let before: [FoodComponentResult]
                 if let beforeFoods {
-                    before = try await analyzer.computeVolumes(frame: beforeFrame, foods: beforeFoods, useTopSide: true)
+                    before = try await analyzer.computeVolumes(frame: beforeFrame, foods: beforeFoods, useTopSide: useTopSide)
                 } else {
                     before = try await analyzer.analyze(frame: beforeFrame)
                 }
@@ -168,7 +170,7 @@ final class ConsumedViewModel: ObservableObject {
                 let afterResult: [FoodComponentResult]?
                 if let afterFrame {
                     if let afterFoods {
-                        afterResult = try? await analyzer.computeVolumes(frame: afterFrame, foods: afterFoods, useTopSide: true)
+                        afterResult = try? await analyzer.computeVolumes(frame: afterFrame, foods: afterFoods, useTopSide: useTopSide)
                     } else {
                         afterResult = try? await analyzer.analyze(frame: afterFrame)
                     }
@@ -280,6 +282,7 @@ final class ConsumedViewModel: ObservableObject {
 
     private func nutrition(for name: String) async -> NutritionPer100g {
         if let n = try? await nutritionService.fetchNutrition(for: name) { return n }
-        return NutritionPer100g(foodName: name, calories: 150, protein: 8, carbohydrates: 18, fat: 5, fiber: 2)
+        // Flagged as an estimate so downstream UI never shows it as real data.
+        return NutritionPer100g(foodName: name, calories: 150, protein: 8, carbohydrates: 18, fat: 5, fiber: 2, isEstimate: true)
     }
 }
