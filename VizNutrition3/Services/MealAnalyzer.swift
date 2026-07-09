@@ -53,7 +53,7 @@ struct MealAnalyzer {
         // Pipeline version marker — bump when segmentation/volume logic changes
         // so a device log proves which build produced it.
         let (bbMin, bbMax) = frame.pointCloud.boundingBox
-        print("[Analyze] pipeline v6 · cloud \(frame.pointCloud.count) pts, Y range [\(String(format: "%.3f", bbMin.y)), \(String(format: "%.3f", bbMax.y))], tableY \(tableY.map { String(format: "%.3f", $0) } ?? "nil"), aboveTable \(foodCloud.count) pts")
+        print("[Analyze] pipeline v7 · cloud \(frame.pointCloud.count) pts, Y range [\(String(format: "%.3f", bbMin.y)), \(String(format: "%.3f", bbMax.y))], tableY \(tableY.map { String(format: "%.3f", $0) } ?? "nil"), aboveTable \(foodCloud.count) pts")
 
         let segments = processor.buildSegments(
             from: foodCloud,
@@ -133,33 +133,47 @@ struct MealAnalyzer {
             // Better to leave residual junk than to eat the food.
             let initialMinY = cleanCloud.points.map { $0.position.y }.min() ?? 0
             let maxCutY = initialMinY + 0.022
+            // Where to integrate DOWN TO after shedding. A detector-found sheet
+            // is a real flat surface the food rests on (a plate) → the base
+            // rises to it. A blind cut removes misregistered junk strips around
+            // TABLE-resting food → the food's true base is still the table, and
+            // raising the base to the cut was silently discarding the fruit's
+            // bottom 15–25 mm (mango read −45% from exactly this).
+            var detectorBaseY: Float? = nil
             for _ in 0..<4 {
                 let extentBefore = horizontalExtent(cleanCloud)
-                var cutCandidates: [Float] = []
+                // (cutY, cameFromDetector)
+                var cutCandidates: [(Float, Bool)] = []
                 if let detected = processor.detectSegmentSheetY(cleanCloud), detected <= maxCutY {
-                    cutCandidates.append(detected)
+                    cutCandidates.append((detected, true))
                 }
                 let segYs = cleanCloud.points.map { $0.position.y }
                 if let segMinY = segYs.min(), let segMaxY = segYs.max(), segMaxY - segMinY > 0.045 {
                     for depth in [Float(0.010), 0.015, 0.020] where segMinY + depth <= maxCutY {
-                        cutCandidates.append(segMinY + depth)
+                        cutCandidates.append((segMinY + depth, false))
                     }
                 }
                 var accepted = false
-                for cutY in cutCandidates {
+                for (cutY, fromDetector) in cutCandidates {
                     let shed = cleanCloud.keepingAbove(planeY: cutY, tolerance: 0.002).largestCluster()
                     let extentAfter = horizontalExtent(shed)
                     let enoughLeft = shed.count >= max(30, cleanCloud.count / 4)
                     let footprintShrank = extentBefore > 0 && extentAfter <= 0.85 * extentBefore
                     if enoughLeft && footprintShrank {
-                        print("[Analyze] '\(name)': shed sheet at \(String(format: "%.3f", cutY)) — \(cleanCloud.count) → \(shed.count) pts, extent \(String(format: "%.2f", extentBefore)) → \(String(format: "%.2f", extentAfter)) m")
+                        print("[Analyze] '\(name)': shed \(fromDetector ? "plate" : "junk") at \(String(format: "%.3f", cutY)) — \(cleanCloud.count) → \(shed.count) pts, extent \(String(format: "%.2f", extentBefore)) → \(String(format: "%.2f", extentAfter)) m")
                         cleanCloud = shed
-                        segmentBaseY = max(segmentBaseY ?? cutY, cutY)
+                        if fromDetector { detectorBaseY = max(detectorBaseY ?? cutY, cutY) }
                         accepted = true
                         break
                     }
                 }
                 if !accepted { break }
+            }
+            // Plate found → integrate to the plate top. Only junk shed → the
+            // food still rests on the table; keep the table as the base so its
+            // bottom slab isn't discarded.
+            if let plateY = detectorBaseY {
+                segmentBaseY = max(segmentBaseY ?? plateY, plateY)
             }
             print("[Analyze] '\(name)': bbox subset \(segment.pointCloud.count) pts → cluster \(clustered.count) → trimmed \(cleanCloud.count) pts")
 
