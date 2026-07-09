@@ -32,12 +32,19 @@ struct PointCloud {
         // Points whose projection lands inside the detector's 2D box. This is a
         // view frustum, so it also contains whatever sits *behind* the food along
         // the same rays (table, far wall) — culled by depth banding below.
+        //
+        // Orientation MUST be .landscapeRight: the image sent to the detector is
+        // the raw sensor pixel buffer (landscape, no rotation applied), so its
+        // bounding boxes live in sensor coordinates. Projecting with .portrait
+        // into that landscape viewport rotates the coords — boxes then select a
+        // wrong diagonal slice of the cloud (a real scan segmented a 6000-point
+        // table strip as "peach" and only 300 of 80k points as "mango").
         var inBox: [ColoredPoint] = []
         var distances: [Float] = []
         let t = camera.transform.columns.3
         let camPos = SIMD3<Float>(t.x, t.y, t.z)
         for p in points {
-            let projected = camera.projectPoint(p.position, orientation: .portrait, viewportSize: imageSize)
+            let projected = camera.projectPoint(p.position, orientation: .landscapeRight, viewportSize: imageSize)
             let nx = projected.x / imageSize.width
             let ny = projected.y / imageSize.height
             if normalizedRect.contains(CGPoint(x: CGFloat(nx), y: CGFloat(ny))) {

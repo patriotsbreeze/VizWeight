@@ -90,23 +90,56 @@ struct MealAnalyzer {
             // points sitting far above the food's bulk (hand, taller neighbour)
             // that would otherwise inflate the measured top and every volume.
             let clustered = segment.pointCloud.largestCluster()
-            let cleanCloud = tableY.map { clustered.trimmingTopOutliers(baseY: $0) } ?? clustered
+            var cleanCloud = tableY.map { clustered.trimmingTopOutliers(baseY: $0) } ?? clustered
+
+            // Shed a table/plate sheet the segment is resting on. The global
+            // table cut removes the table's modal plane, but a tilted table (or
+            // a plate above it) leaves a flat strip that stays 8-connected to
+            // the food, stretches the footprint, and inflates the volume. If a
+            // flat layer sits at the segment's bottom, cut below it and
+            // integrate from that surface instead.
+            //
+            // Two guards decide whether the cut was RIGHT, not just possible:
+            // - enough points must survive (a flat-topped food's top face also
+            //   reads as a flat layer; cutting it would gut the segment), and
+            // - the horizontal footprint must shrink meaningfully — that's the
+            //   entire purpose of the cut. A dome losing its base ring shrinks
+            //   only a few percent, a shed table strip shrinks a lot, so this
+            //   cleanly separates "cut into the food" from "removed the table".
+            func horizontalExtent(_ c: PointCloud) -> Float {
+                let (mn, mx) = c.boundingBox
+                return max(mx.x - mn.x, mx.z - mn.z)
+            }
+            var segmentBaseY = tableY
+            if let sheetY = processor.detectSegmentSheetY(cleanCloud) {
+                let shed = cleanCloud.keepingAbove(planeY: sheetY, tolerance: 0.002).largestCluster()
+                let extentBefore = horizontalExtent(cleanCloud)
+                let extentAfter = horizontalExtent(shed)
+                let enoughLeft = shed.count >= max(30, cleanCloud.count / 4)
+                let footprintShrank = extentBefore > 0 && extentAfter <= 0.85 * extentBefore
+                if enoughLeft && footprintShrank {
+                    print("[Analyze] '\(name)': shed sheet at \(String(format: "%.3f", sheetY)) — \(cleanCloud.count) → \(shed.count) pts, extent \(String(format: "%.2f", extentBefore)) → \(String(format: "%.2f", extentAfter)) m")
+                    cleanCloud = shed
+                    segmentBaseY = max(segmentBaseY ?? sheetY, sheetY)
+                }
+            }
             print("[Analyze] '\(name)': bbox subset \(segment.pointCloud.count) pts → cluster \(clustered.count) → trimmed \(cleanCloud.count) pts")
 
             // Mesh volume is shape-agnostic and preferred whenever ARKit produced
             // a reconstruction; it measures the real surface rather than assuming
-            // a prism (height map) or spheroid (ellipsoid fit). Needs a table
-            // plane to integrate down to. Falls back to the point-cloud
-            // estimators when the mesh hasn't covered the item (returns 0).
-            let meshRes = tableY.map {
+            // a prism (height map) or spheroid (ellipsoid fit). Integrates down
+            // to the segment's own base (plate surface when one was shed,
+            // otherwise the table). Falls back to the point-cloud estimators
+            // when the mesh hasn't covered the item (returns 0).
+            let meshRes = segmentBaseY.map {
                 meshVolume.computeVolume(triangles: frame.meshTriangles, footprint: cleanCloud, baseY: $0)
             }
 
             // Top+side capture: prefer the elliptical-slice estimator, which uses
             // the reliably-measured footprint width (top view) and height (side
-            // view) instead of a shape assumption. Needs a table plane to measure
+            // view) instead of a shape assumption. Needs a base plane to measure
             // height from; falls back to the generic chain when degenerate.
-            let topSideRes = (useTopSide ? tableY : nil).map {
+            let topSideRes = (useTopSide ? segmentBaseY : nil).map {
                 topSide.computeVolume(from: cleanCloud, baseY: $0)
             }
             let topSideCM3 = topSideRes?.volumeCM3 ?? 0
@@ -116,14 +149,17 @@ struct MealAnalyzer {
             if useTopSide && topSideCM3 > 0.5 {
                 volume = topSideCM3
                 method = "topside"
-            } else if let meshRes, meshRes.volumeCM3 > 0.5 {
+            } else if let meshRes, meshRes.volumeCM3 > 0.5, meshRes.triangleCount >= 150 {
+                // Require real mesh support: ARKit meshes fruit-sized objects
+                // poorly, and a few dozen triangles produce garbage volumes
+                // (39 tris read a 425 cm³ mango as 26 cm³ on a real scan).
                 volume = meshRes.volumeCM3
                 method = "mesh"
             } else if entry.algorithm == "chbs" || segment.food.isGranular {
                 volume = chbs.computeVolume(from: cleanCloud)
                 method = "hull"
             } else {
-                volume = heightMap.computeVolume(from: cleanCloud, baseY: tableY)
+                volume = heightMap.computeVolume(from: cleanCloud, baseY: segmentBaseY)
                 method = "heightmap"
             }
             volumes[segIdx] = max(volume, 0.1)
@@ -134,7 +170,7 @@ struct MealAnalyzer {
             // Compact on-device diagnostic (no Xcode console when running
             // untethered): which estimator ran, the table base it integrated to,
             // the measured food top, and how much mesh was available.
-            let baseStr = tableY.map { String(format: "%.3f", $0) } ?? "nil"
+            let baseStr = segmentBaseY.map { String(format: "%.3f", $0) } ?? "nil"
             var dbg = "\(method) · base \(baseStr) · top \(String(format: "%.1f", meshRes?.topCM ?? 0))cm · \(meshRes?.triangleCount ?? 0)/\(frame.meshTriangles.count) tris · \(frame.meshAnchorCount) anch · \(cleanCloud.count) pts"
             if method == "topside", let r = topSideRes {
                 // Surface the overhang decision so it's visible in-app without a

@@ -24,6 +24,7 @@
 		442FE335E0874B929BEE31C9 /* FoodDensityDatabase.json in Resources */ = {isa = PBXBuildFile; fileRef = CF78C1EEDCE1C7B6B304B4EE /* FoodDensityDatabase.json */; };
 		44BBCFFED7DF5D45A841A6B3 /* PointCloud.swift in Sources */ = {isa = PBXBuildFile; fileRef = 77376946135C11F46B50B186 /* PointCloud.swift */; };
 		49984CCB2843500C92D66B81 /* LiDARCaptureService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 55087E6DAC7C43DAB468EE72 /* LiDARCaptureService.swift */; };
+		503F2680028644275DD8A9AB /* PointCloudProcessorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5840AED475288FE712301F01 /* PointCloudProcessorTests.swift */; };
 		50F05E006523B09A022015D3 /* CoreML.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = CCB6A0B343C0ECE7020B9320 /* CoreML.framework */; };
 		51053936CF217AEECB894ABD /* ResultsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C05D54707F4742FA852AADE /* ResultsView.swift */; };
 		5B6A0182C9CE73C2DEEAB69A /* HeightMapVolume.swift in Sources */ = {isa = PBXBuildFile; fileRef = 31C7709117A2C65AAF9FEA61 /* HeightMapVolume.swift */; };
@@ -94,6 +95,7 @@
 		52D04DAD4372D23136E41CA0 /* MacroRingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacroRingView.swift; sourceTree = "<group>"; };
 		532A822FDFA81B2C4EF4431A /* ConsumedViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConsumedViewModel.swift; sourceTree = "<group>"; };
 		55087E6DAC7C43DAB468EE72 /* LiDARCaptureService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiDARCaptureService.swift; sourceTree = "<group>"; };
+		5840AED475288FE712301F01 /* PointCloudProcessorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PointCloudProcessorTests.swift; sourceTree = "<group>"; };
 		5884223637530B7E4DFD3957 /* Vision.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Vision.framework; path = System/Library/Frameworks/Vision.framework; sourceTree = SDKROOT; };
 		5A7E7BC72A24A4A6D1EEDD19 /* ConsumedResultsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConsumedResultsView.swift; sourceTree = "<group>"; };
 		5EF9C39445383C96FF79D975 /* DensityLookupTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DensityLookupTests.swift; sourceTree = "<group>"; };
@@ -335,6 +337,7 @@
 				B55C659B9674941552E1B9B7 /* BayesianOptimizerTests.swift */,
 				5EF9C39445383C96FF79D975 /* DensityLookupTests.swift */,
 				C411D21E2CC5BA1D8BA2525C /* NutritionParsingTests.swift */,
+				5840AED475288FE712301F01 /* PointCloudProcessorTests.swift */,
 				E92B8B429D246B0C84E02FD4 /* TopSideVolumeTests.swift */,
 			);
 			path = VizNutrition3Tests;
@@ -493,6 +496,7 @@
 				99DFEEB705204BC26BB4B177 /* BayesianOptimizerTests.swift in Sources */,
 				2D8E0829B96EBD8CF64C3C5D /* DensityLookupTests.swift in Sources */,
 				2C98AAD2F76276834235BA53 /* NutritionParsingTests.swift in Sources */,
+				503F2680028644275DD8A9AB /* PointCloudProcessorTests.swift in Sources */,
 				43E1B2503C0B5684952BD30D /* TopSideVolumeTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
