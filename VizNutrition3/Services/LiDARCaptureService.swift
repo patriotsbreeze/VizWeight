@@ -92,19 +92,28 @@ final class LiDARCaptureService: NSObject {
         // whether the user is looking down (top view) or across (side view).
         let forwardY = -frame.camera.transform.columns.2.y
 
+        // Everything needed from the ARFrame is extracted HERE, before the main
+        // dispatch. The closure below must not reference `frame`: a closure
+        // captures a variable if it appears anywhere in the body (even a branch
+        // that doesn't run), and queued closures each retaining an ARFrame is
+        // exactly the "delegate is retaining N ARFrames" starvation that made
+        // ARKit throttle the camera and degrade tracking mid-scan.
+        var captured: CapturedFrame? = nil
+        if forCapture {
+            let image = pixelBufferToUIImage(frame.capturedImage)
+            // Union the capture-instant anchors with everything collected over
+            // the scan, so a late or dropped frame.anchors can't lose the mesh.
+            var anchorsByID: [UUID: ARMeshAnchor] = meshAnchors
+            for case let m as ARMeshAnchor in frame.anchors { anchorsByID[m.identifier] = m }
+            let meshAnchorList = Array(anchorsByID.values)
+            let mesh = Self.extractMeshTriangles(from: meshAnchorList)
+            captured = CapturedFrame(pointCloud: cloud, rgbImage: image, camera: frame.camera, meshTriangles: mesh, meshAnchorCount: meshAnchorList.count)
+        }
+
         DispatchQueue.main.async {
             self.delegate?.didUpdateCameraForwardY(forwardY)
             self.delegate?.didUpdatePointCloud(cloud)
-
-            if forCapture {
-                let image = self.pixelBufferToUIImage(frame.capturedImage)
-                // Union the capture-instant anchors with everything collected over
-                // the scan, so a late or dropped frame.anchors can't lose the mesh.
-                var anchorsByID: [UUID: ARMeshAnchor] = self.meshAnchors
-                for case let m as ARMeshAnchor in frame.anchors { anchorsByID[m.identifier] = m }
-                let meshAnchorList = Array(anchorsByID.values)
-                let mesh = Self.extractMeshTriangles(from: meshAnchorList)
-                let captured = CapturedFrame(pointCloud: cloud, rgbImage: image, camera: frame.camera, meshTriangles: mesh, meshAnchorCount: meshAnchorList.count)
+            if let captured {
                 self.delegate?.didCaptureFrame(captured)
             }
         }
@@ -305,6 +314,14 @@ private struct VoxelKey: Hashable {
 extension LiDARCaptureService: ARSessionDelegate {
     func session(_ session: ARSession, didUpdate frame: ARFrame) {
         guard isCapturing else { return }
+        // Only accumulate while world tracking is nominal. Before VIO
+        // initializes (and during relocalization) ARKit's world frame drifts, so
+        // points from those frames land in wrong world coordinates — merging
+        // them smears the cloud along the camera path, elongating the footprint
+        // and corrupting every volume estimate. The scan-coverage gate keeps the
+        // capture button locked until enough good frames accumulate, so this
+        // just makes the user wait out the first second of initialization.
+        guard case .normal = frame.camera.trackingState else { return }
         // Accumulate every 3rd frame (~7 Hz): dense enough to build coverage as the
         // user pans, light enough to keep the scanning UI responsive.
         frameCounter += 1

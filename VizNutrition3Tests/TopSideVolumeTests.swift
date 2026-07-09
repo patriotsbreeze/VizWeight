@@ -215,4 +215,30 @@ final class TopSideVolumeTests: XCTestCase {
         XCTAssertGreaterThan(got, expectedCM3 * 0.88,
                              "box volume collapsed toward the π/4 ellipse value")
     }
+
+    /// A few misregistered points (SLAM drift between the top and side views)
+    /// stretched along the axis must not multiply the measured extent. A real
+    /// scan read a round peach at aspect 0.40 this way, blocking the spheroid
+    /// overhang model and halving its volume.
+    func testStrayOutlierPointsDoNotStretchAxisExtent() {
+        // Tilted box so grid columns spread across slices like a real scan's
+        // irregular sampling (an axis-aligned synthetic grid aliases against the
+        // slice boundaries when the strays nudge the PCA angle).
+        let a: Float = 0.10, b: Float = 0.08, h: Float = 0.04
+        var pts = tiltedBoxCloud(a: a, b: b, h: h, deg: 35).points
+        for i in 0..<4 {
+            pts.append(ColoredPoint(
+                position: SIMD3<Float>(0.18 + Float(i) * 0.002, 0.005, 0),
+                color: .zero
+            ))
+        }
+        let result = estimator.computeVolume(from: PointCloud(points: pts), baseY: 0)
+        let expectedCM3 = Double(a * b * h) * 1_000_000  // 320 cm³
+        XCTAssertEqual(result.volumeCM3, expectedCM3, accuracy: expectedCM3 * 0.15,
+                       "outliers stretched the extent: got \(result.volumeCM3) cm³")
+        XCTAssertGreaterThan(result.aspect, 0.7,
+                             "outliers must not corrupt the footprint aspect ratio")
+        XCTAssertFalse(result.overhang,
+                       "stray low points must not fabricate a narrow base / overhang")
+    }
 }

@@ -91,6 +91,52 @@ final class NutritionParsingTests: XCTestCase {
         XCTAssertLessThan(unspecified, mismatch)
     }
 
+    // MARK: - Candidate selection (head-noun requirement)
+
+    private func stubFood(_ id: Int, _ description: String, _ dataType: String) throws -> USDAFood {
+        try decodeFood("""
+        {"fdcId": \(id), "description": "\(description)", "dataType": "\(dataType)", "foodNutrients": []}
+        """)
+    }
+
+    func testMangoNeverMatchesOnions() throws {
+        // Real-scan regression: USDA search for "raw yellow mango" returned
+        // "Onions, yellow, raw" (Foundation) above "Mangos, raw" (SR Legacy);
+        // prep-state + dataType ranking picked the onions. Head noun must win.
+        let foods = [
+            try stubFood(1, "Onions, yellow, raw", "Foundation"),
+            try stubFood(2, "Mangos, raw", "SR Legacy")
+        ]
+        let best = service.selectBestFood(from: foods, for: "raw yellow mango")
+        XCTAssertEqual(best?.fdcId, 2)
+    }
+
+    func testNoHeadNounMatchReturnsNilForFallback() throws {
+        // If USDA returns only unrelated foods, selection must return nil so
+        // the caller uses the flagged fallback instead of a confidently wrong food.
+        let foods = [
+            try stubFood(1, "Onions, yellow, raw", "Foundation"),
+            try stubFood(2, "Peppers, sweet, yellow, raw", "Foundation")
+        ]
+        XCTAssertNil(service.selectBestFood(from: foods, for: "raw yellow mango"))
+    }
+
+    func testHeadNounExtraction() {
+        XCTAssertEqual(NutritionService.headNouns(of: "raw yellow mango"), ["mango"])
+        XCTAssertEqual(NutritionService.headNouns(of: "grilled chicken breast"), ["breast", "chicken"])
+        // A pure-modifier name keeps its literal token (orange the fruit).
+        XCTAssertEqual(NutritionService.headNouns(of: "orange"), ["orange"])
+    }
+
+    func testPrepStateStillRanksAmongHeadNounMatches() throws {
+        let foods = [
+            try stubFood(1, "Chicken, breast, raw", "Foundation"),
+            try stubFood(2, "Chicken, breast, roasted", "SR Legacy")
+        ]
+        let best = service.selectBestFood(from: foods, for: "grilled chicken breast")
+        XCTAssertEqual(best?.fdcId, 2, "cooked intent must beat raw even across dataType priority")
+    }
+
     // MARK: - Fallback flagging
 
     func testFallbackNutritionIsAlwaysFlaggedAsEstimate() {

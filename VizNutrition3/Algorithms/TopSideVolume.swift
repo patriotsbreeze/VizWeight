@@ -68,14 +68,37 @@ final class TopSideVolume {
         }
 
         let zero = Result(volumeCM3: 0, overhang: false, fill: 0, aspect: 0, tallRatio: 0)
-        let us = proj.map { $0.u }
+
+        // Horizontal outlier rejection (median ± 4·MAD per axis). Misregistered
+        // points (SLAM drift between the top and side views) or a neighbouring
+        // sliver surviving the cluster pass sit far from the food's bulk along
+        // u/v and stretch the raw extent — corrupting the aspect ratio (a real
+        // round peach read 0.40 and missed the spheroid model), the tall ratio,
+        // and the end spans of the integral. MAD scales with the food itself:
+        // for any roughly uniform footprint 4·MAD ≳ the full extent, so a clean
+        // cloud (box, taper, sphere) loses nothing — unlike a fixed percentile
+        // trim, which shaved real tips off tapered shapes.
+        func medianMAD(_ values: [Float]) -> (median: Float, mad: Float) {
+            let sorted = values.sorted()
+            let m = sorted[sorted.count / 2]
+            let devs = sorted.map { abs($0 - m) }.sorted()
+            return (m, devs[devs.count / 2])
+        }
+        let (uMed, uMAD) = medianMAD(proj.map { $0.u })
+        let (vMed, vMAD) = medianMAD(proj.map { $0.v })
+        let uTol = max(4 * uMAD, 0.005)  // never tighter than 5 mm
+        let vTol = max(4 * vMAD, 0.005)
+        let inliers = proj.filter { abs($0.u - uMed) <= uTol && abs($0.v - vMed) <= vTol }
+        let cleaned = inliers.count >= 8 ? inliers : proj
+
+        let us = cleaned.map { $0.u }
         guard let uMin = us.min(), let uMax = us.max(), uMax > uMin else { return zero }
         let du = (uMax - uMin) / Float(sliceCount)
         guard du > 0 else { return zero }
 
         // Bucket points into slices along u.
         var buckets = [[P]](repeating: [], count: sliceCount)
-        for p in proj {
+        for p in cleaned {
             var idx = Int((p.u - uMin) / du)
             if idx >= sliceCount { idx = sliceCount - 1 }
             if idx < 0 { idx = 0 }
@@ -112,7 +135,7 @@ final class TopSideVolume {
         guard !slabs.isEmpty else { return zero }
 
         let maxWidth = slabs.map { $0.width }.max() ?? 0   // widest cross-slice (≈ equator)
-        let maxPeak = Double(proj.map { $0.h }.max() ?? 0)
+        let maxPeak = Double(cleaned.map { $0.h }.max() ?? 0)
         let length = Double(uMax - uMin)
 
         // Cross-section fill = mean_h / peak_h: the fraction of the w×h bounding box
@@ -159,13 +182,22 @@ final class TopSideVolume {
         let layerCount = 12
         var layerMinV = [Double](repeating: .greatestFiniteMagnitude, count: layerCount)
         var layerMaxV = [Double](repeating: -.greatestFiniteMagnitude, count: layerCount)
-        for p in proj {
+        var layerN = [Int](repeating: 0, count: layerCount)
+        for p in cleaned {
             var li = Int((Double(p.h) / maxPeak) * Double(layerCount))
             li = min(max(li, 0), layerCount - 1)
             layerMinV[li] = min(layerMinV[li], Double(p.v))
             layerMaxV[li] = max(layerMaxV[li], Double(p.v))
+            layerN[li] += 1
         }
-        let layerW = (0..<layerCount).map { layerMaxV[$0] > layerMinV[$0] ? layerMaxV[$0] - layerMinV[$0] : 0 }
+        // A layer only counts if it has real point support: a handful of noise /
+        // misregistered points near the table otherwise fabricates a "narrow
+        // base" and flips a flat item into the spheroid overhang model.
+        let minLayerSupport = max(3, pts.count / 100)
+        let layerW = (0..<layerCount).map {
+            layerN[$0] >= minLayerSupport && layerMaxV[$0] > layerMinV[$0]
+                ? layerMaxV[$0] - layerMinV[$0] : 0
+        }
         let maxLayerW = layerW.max() ?? 0
         let widestIdx = layerW.firstIndex(of: maxLayerW) ?? 0
         let widestFrac = (Double(widestIdx) + 0.5) / Double(layerCount)
@@ -182,7 +214,9 @@ final class TopSideVolume {
         // test and stays on the accurate slice integration.
         let minFootprint = min(length, maxWidth)
         let tall = minFootprint > 0 && maxPeak >= 0.6 * minFootprint
-        let domeTop = fill >= 0.68 && fill <= 0.90
+        // Dome band lower bound 0.64: a real scanned peach measured fill 0.66
+        // and must qualify; the synthetic cone measures ≈0.61 and must not.
+        let domeTop = fill >= 0.64 && fill <= 0.90
         let aspect = length > 0 ? maxWidth / length : 0
         let roundFootprint = aspect >= 0.7 && aspect <= 1.0 / 0.7
         let roundedSolid = tall && domeTop && roundFootprint

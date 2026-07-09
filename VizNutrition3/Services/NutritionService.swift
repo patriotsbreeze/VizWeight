@@ -85,22 +85,17 @@ final class NutritionService {
             return fallback
         }
 
-        // Prefer Foundation > SR Legacy > Survey (FNDDS) > Branded — most accurate first
-        let priority = ["Foundation", "SR Legacy", "Survey (FNDDS)", "Branded Food"]
-        // Primary sort key: prep-state match (raw vs cooked) — picking a raw entry
-        // for a cooked food (or vice versa) is a ~3× calorie error. Secondary: dataType.
-        let wantState = preparationIntent(of: foodName)
-        // Score each candidate; USDA returns by relevance, so its original index is
-        // the final tiebreak to keep the most query-relevant food on ties.
-        let best = decoded.foods.enumerated().min { a, b in
-            let aPenalty = prepMismatchPenalty(want: wantState, description: a.element.description)
-            let bPenalty = prepMismatchPenalty(want: wantState, description: b.element.description)
-            if aPenalty != bPenalty { return aPenalty < bPenalty }
-            let ai = priority.firstIndex(of: a.element.dataType ?? "") ?? 99
-            let bi = priority.firstIndex(of: b.element.dataType ?? "") ?? 99
-            if ai != bi { return ai < bi }
-            return a.offset < b.offset
-        }!.element
+        guard let best = selectBestFood(from: decoded.foods, for: foodName) else {
+            // No candidate even mentions the food's head noun — a real scan
+            // matched "raw yellow mango" to "Onions, yellow, raw" because the
+            // modifier tokens ("yellow", "raw") plus dataType priority outvoted
+            // relevance. A flagged category guess is more honest than a
+            // confidently wrong food.
+            print("[Nutrition] No USDA candidate contains head noun of '\(foodName)' — using fallback")
+            let fallback = fallbackNutrition(for: foodName)
+            cache[foodName.lowercased()] = fallback
+            return fallback
+        }
 
         print("[Nutrition] Using '\(best.description)' (\(best.dataType ?? "?")) for '\(foodName)'")
         var nutrition = extractNutrition(from: best, name: foodName)
@@ -118,6 +113,66 @@ final class NutritionService {
     }
 
     enum PrepState { case cooked, raw, neutral }
+
+    /// Preparation/state and colour words excluded when picking a food name's
+    /// head noun. Colours matter: "raw yellow mango" must never accept
+    /// "Onions, yellow, raw" on the strength of "yellow" alone.
+    private static let modifierWords: Set<String> = [
+        "raw", "fresh", "cooked", "steamed", "grilled", "fried", "roasted",
+        "boiled", "baked", "sliced", "diced", "chopped", "whole", "peeled",
+        "yellow", "red", "green", "white", "brown", "black", "orange", "purple"
+    ]
+
+    /// Head nouns of an English food compound: the last non-modifier word is
+    /// the head ("raw yellow MANGO"), plus the one before it so two-noun
+    /// compounds ("CHICKEN BREAST") accept descriptions mentioning either.
+    static func headNouns(of name: String) -> [String] {
+        let all = name.lowercased()
+            .components(separatedBy: CharacterSet.alphanumerics.inverted)
+            .filter { !$0.isEmpty }
+        let content = all.filter { !modifierWords.contains($0) }
+        // A name that is ONLY modifier words ("orange" the fruit) keeps its
+        // literal tokens rather than filtering itself to nothing.
+        let tokens = content.isEmpty ? all : content
+        return Array(tokens.suffix(2)).reversed()
+    }
+
+    /// Picks the best USDA candidate for a query, or nil when no candidate's
+    /// description contains the query's head noun — meaning USDA returned only
+    /// unrelated foods and any pick would be confidently wrong.
+    /// Ranking: head-noun presence ≫ prep-state match ≫ dataType ≫ USDA relevance.
+    func selectBestFood(from foods: [USDAFood], for foodName: String) -> USDAFood? {
+        guard !foods.isEmpty else { return nil }
+        // Prefer Foundation > SR Legacy > Survey (FNDDS) > Branded — most accurate first
+        let priority = ["Foundation", "SR Legacy", "Survey (FNDDS)", "Branded Food"]
+        let wantState = preparationIntent(of: foodName)
+        let heads = Self.headNouns(of: foodName)
+
+        // 0 = description contains the primary head noun, 1 = contains the
+        // secondary, 2 = neither. Substring containment so "Mangos" matches "mango".
+        func headPenalty(_ description: String) -> Int {
+            let lower = description.lowercased()
+            for (i, head) in heads.enumerated() where lower.contains(head) { return i }
+            return 2
+        }
+
+        let best = foods.enumerated().min { a, b in
+            let aHead = headPenalty(a.element.description)
+            let bHead = headPenalty(b.element.description)
+            if aHead != bHead { return aHead < bHead }
+            // Prep-state match (raw vs cooked) next — a mismatch is a ~3× calorie error.
+            let aPenalty = prepMismatchPenalty(want: wantState, description: a.element.description)
+            let bPenalty = prepMismatchPenalty(want: wantState, description: b.element.description)
+            if aPenalty != bPenalty { return aPenalty < bPenalty }
+            let ai = priority.firstIndex(of: a.element.dataType ?? "") ?? 99
+            let bi = priority.firstIndex(of: b.element.dataType ?? "") ?? 99
+            if ai != bi { return ai < bi }
+            // USDA returns by relevance, so original index is the final tiebreak.
+            return a.offset < b.offset
+        }!.element
+
+        return headPenalty(best.description) < 2 ? best : nil
+    }
 
     /// Cooked-state keywords Gemini emits or USDA uses in descriptions.
     private static let cookedKeywords = [
