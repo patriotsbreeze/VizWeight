@@ -71,16 +71,31 @@ final class FoodIdentificationService {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONSerialization.data(withJSONObject: requestBody)
 
-        let (data, response) = try await session.data(for: request)
-        let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+        // One retry on transient failures (5xx "high demand", request timeout) —
+        // a real scan died mid-flow on a momentary Gemini 503.
+        let maxAttempts = 2
+        for attempt in 1...maxAttempts {
+            do {
+                let (data, response) = try await session.data(for: request)
+                let code = (response as? HTTPURLResponse)?.statusCode ?? 0
 
-        guard code == 200 else {
-            let body = String(data: data, encoding: .utf8) ?? "(no body)"
-            print("[FoodID] Gemini \(code): \(body)")
-            throw FoodIDError.apiError(statusCode: code, body: body)
+                if code == 200 {
+                    return try parseGeminiResponse(data)
+                }
+                let body = String(data: data, encoding: .utf8) ?? "(no body)"
+                print("[FoodID] Gemini \(code): \(body)")
+                if code >= 500, attempt < maxAttempts {
+                    try? await Task.sleep(nanoseconds: 2_000_000_000)
+                    print("[FoodID] retrying after \(code)…")
+                    continue
+                }
+                throw FoodIDError.apiError(statusCode: code, body: body)
+            } catch let error as URLError where error.code == .timedOut && attempt < maxAttempts {
+                print("[FoodID] request timed out — retrying…")
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+            }
         }
-
-        return try parseGeminiResponse(data)
+        throw FoodIDError.apiError(statusCode: 0, body: "retries exhausted")
     }
 
     private func parseGeminiResponse(_ data: Data) throws -> [FoodIdentification] {

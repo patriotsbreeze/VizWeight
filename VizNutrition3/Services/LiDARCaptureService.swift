@@ -24,6 +24,18 @@ final class LiDARCaptureService: NSObject {
     private var isCapturing = false
     private var detectedPlaneY: Float? = nil
 
+    /// All frame/anchor processing and every mutation of `accumulator`,
+    /// `meshAnchors`, and `detectedPlaneY` happens on this serial queue — NOT on
+    /// ARKit's delegate queue. Unprojecting a depth map and copying a growing
+    /// (up to 300k-point) accumulator each frame blocked the delegate thread,
+    /// which made ARKit queue frames internally ("delegate is retaining N
+    /// ARFrames") and throttle the camera as the scan grew.
+    private let processingQueue = DispatchQueue(label: "com.viznutrition.lidar-processing", qos: .userInitiated)
+    /// Admits one in-flight frame; when processing lags, new frames are DROPPED
+    /// (not queued) so the delegate thread never blocks and stale frames never
+    /// pile up holding camera buffers.
+    private let processingGate = DispatchSemaphore(value: 1)
+
     /// Multi-view accumulation. A single depth frame only sees the top and the
     /// camera-facing side of an object, so its cloud is a thin one-sided shell
     /// that collapses every volume estimate. ARKit reports each frame's points in
@@ -62,9 +74,12 @@ final class LiDARCaptureService: NSObject {
         print("[Mesh] startSession: external=\(externalSession != nil), config.sceneReconstruction=\(config.sceneReconstruction == .mesh ? "mesh" : "none"), supportsMesh=\(ARWorldTrackingConfiguration.supportsSceneReconstruction(.mesh))")
 
         // Fresh scan: discard any cloud accumulated from a previous session.
-        accumulator.removeAll(keepingCapacity: true)
-        meshAnchors.removeAll(keepingCapacity: true)
-        detectedPlaneY = nil
+        // On the processing queue so it serializes with in-flight frames.
+        processingQueue.async {
+            self.accumulator.removeAll(keepingCapacity: true)
+            self.meshAnchors.removeAll(keepingCapacity: true)
+            self.detectedPlaneY = nil
+        }
         frameCounter = 0
     }
 
@@ -77,8 +92,11 @@ final class LiDARCaptureService: NSObject {
         guard let frame = session?.currentFrame else { return }
         let meshNow = frame.anchors.filter { $0 is ARMeshAnchor }.count
         let planesNow = frame.anchors.filter { $0 is ARPlaneAnchor }.count
-        print("[Mesh] capture: supportsMesh=\(ARWorldTrackingConfiguration.supportsSceneReconstruction(.mesh)), currentFrame anchors total=\(frame.anchors.count) mesh=\(meshNow) plane=\(planesNow), collected meshAnchors=\(meshAnchors.count)")
-        processFrame(frame, forCapture: true)
+        print("[Mesh] capture: supportsMesh=\(ARWorldTrackingConfiguration.supportsSceneReconstruction(.mesh)), currentFrame anchors total=\(frame.anchors.count) mesh=\(meshNow) plane=\(planesNow)")
+        // Captures are never dropped — they queue behind any in-flight frame.
+        processingQueue.async {
+            self.processFrame(frame, forCapture: true)
+        }
     }
 
     private func processFrame(_ frame: ARFrame, forCapture: Bool) {
@@ -325,32 +343,43 @@ extension LiDARCaptureService: ARSessionDelegate {
         // Accumulate every 3rd frame (~7 Hz): dense enough to build coverage as the
         // user pans, light enough to keep the scanning UI responsive.
         frameCounter += 1
-        if frameCounter % 3 == 0 {
-            processFrame(frame, forCapture: false)
+        guard frameCounter % 3 == 0 else { return }
+        // Hand off to the processing queue; drop the frame when the previous
+        // one is still being processed so the delegate thread never blocks.
+        guard processingGate.wait(timeout: .now()) == .success else { return }
+        processingQueue.async {
+            self.processFrame(frame, forCapture: false)
+            self.processingGate.signal()
         }
     }
 
     func session(_ session: ARSession, didAdd anchors: [ARAnchor]) {
-        collectMeshAnchors(anchors)
-        for anchor in anchors {
-            guard let planeAnchor = anchor as? ARPlaneAnchor,
-                  planeAnchor.alignment == .horizontal else { continue }
-            let planeY = planeAnchor.transform.columns.3.y
-            if detectedPlaneY == nil {
-                detectedPlaneY = planeY
-                DispatchQueue.main.async {
-                    self.delegate?.didDetectTablePlane(at: planeY)
+        processingQueue.async {
+            self.collectMeshAnchors(anchors)
+            for anchor in anchors {
+                guard let planeAnchor = anchor as? ARPlaneAnchor,
+                      planeAnchor.alignment == .horizontal else { continue }
+                let planeY = planeAnchor.transform.columns.3.y
+                if self.detectedPlaneY == nil {
+                    self.detectedPlaneY = planeY
+                    DispatchQueue.main.async {
+                        self.delegate?.didDetectTablePlane(at: planeY)
+                    }
                 }
             }
         }
     }
 
     func session(_ session: ARSession, didUpdate anchors: [ARAnchor]) {
-        collectMeshAnchors(anchors)
+        processingQueue.async {
+            self.collectMeshAnchors(anchors)
+        }
     }
 
     func session(_ session: ARSession, didRemove anchors: [ARAnchor]) {
-        for case let m as ARMeshAnchor in anchors { meshAnchors[m.identifier] = nil }
+        processingQueue.async {
+            for case let m as ARMeshAnchor in anchors { self.meshAnchors[m.identifier] = nil }
+        }
     }
 
     private func collectMeshAnchors(_ anchors: [ARAnchor]) {

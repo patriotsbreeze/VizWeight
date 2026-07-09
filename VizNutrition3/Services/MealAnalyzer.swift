@@ -50,8 +50,10 @@ struct MealAnalyzer {
                 .keepingBelow(planeY: $0 + maxFoodHeight)
         } ?? frame.pointCloud
 
+        // Pipeline version marker — bump when segmentation/volume logic changes
+        // so a device log proves which build produced it.
         let (bbMin, bbMax) = frame.pointCloud.boundingBox
-        print("[Analyze] cloud \(frame.pointCloud.count) pts, Y range [\(String(format: "%.3f", bbMin.y)), \(String(format: "%.3f", bbMax.y))], tableY \(tableY.map { String(format: "%.3f", $0) } ?? "nil"), aboveTable \(foodCloud.count) pts")
+        print("[Analyze] pipeline v4 · cloud \(frame.pointCloud.count) pts, Y range [\(String(format: "%.3f", bbMin.y)), \(String(format: "%.3f", bbMax.y))], tableY \(tableY.map { String(format: "%.3f", $0) } ?? "nil"), aboveTable \(foodCloud.count) pts")
 
         let segments = processor.buildSegments(
             from: foodCloud,
@@ -111,16 +113,36 @@ struct MealAnalyzer {
                 return max(mx.x - mn.x, mx.z - mn.z)
             }
             var segmentBaseY = tableY
-            if let sheetY = processor.detectSegmentSheetY(cleanCloud) {
-                let shed = cleanCloud.keepingAbove(planeY: sheetY, tolerance: 0.002).largestCluster()
-                let extentBefore = horizontalExtent(cleanCloud)
+
+            // Candidate cut heights: the flatness detector's sheet, then blind
+            // cuts at 10/15 mm above the segment base (a tilted table spreads
+            // its strip past the detector's 6 mm window, so the detector alone
+            // can miss). Blind cuts are safe because acceptance is geometric,
+            // not threshold-tuned: the footprint must shrink ≥15%. Shaving the
+            // base off any normal food barely moves its footprint (a sphere's
+            // equator, a box's walls, a cone's slope), so those cuts self-revert;
+            // only when a wide flat strip actually left the footprint does a cut
+            // stick.
+            var cutCandidates: [Float] = []
+            if let detected = processor.detectSegmentSheetY(cleanCloud) {
+                cutCandidates.append(detected)
+            }
+            let segYs = cleanCloud.points.map { $0.position.y }
+            if let segMinY = segYs.min(), let segMaxY = segYs.max(), segMaxY - segMinY > 0.045 {
+                cutCandidates.append(segMinY + 0.010)
+                cutCandidates.append(segMinY + 0.015)
+            }
+            let extentBefore = horizontalExtent(cleanCloud)
+            for cutY in cutCandidates {
+                let shed = cleanCloud.keepingAbove(planeY: cutY, tolerance: 0.002).largestCluster()
                 let extentAfter = horizontalExtent(shed)
                 let enoughLeft = shed.count >= max(30, cleanCloud.count / 4)
                 let footprintShrank = extentBefore > 0 && extentAfter <= 0.85 * extentBefore
                 if enoughLeft && footprintShrank {
-                    print("[Analyze] '\(name)': shed sheet at \(String(format: "%.3f", sheetY)) — \(cleanCloud.count) → \(shed.count) pts, extent \(String(format: "%.2f", extentBefore)) → \(String(format: "%.2f", extentAfter)) m")
+                    print("[Analyze] '\(name)': shed sheet at \(String(format: "%.3f", cutY)) — \(cleanCloud.count) → \(shed.count) pts, extent \(String(format: "%.2f", extentBefore)) → \(String(format: "%.2f", extentAfter)) m")
                     cleanCloud = shed
-                    segmentBaseY = max(segmentBaseY ?? sheetY, sheetY)
+                    segmentBaseY = max(segmentBaseY ?? cutY, cutY)
+                    break
                 }
             }
             print("[Analyze] '\(name)': bbox subset \(segment.pointCloud.count) pts → cluster \(clustered.count) → trimmed \(cleanCloud.count) pts")
