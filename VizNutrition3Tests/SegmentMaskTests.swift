@@ -31,4 +31,26 @@ final class SegmentMaskTests: XCTestCase {
         XCTAssertFalse(mask.contains(nx: 0.6, ny: 1.0))
         XCTAssertFalse(mask.contains(nx: 1.5, ny: -2))
     }
+
+    // MARK: - Pixel ownership (shared Vision instance split across bboxes)
+
+    func testOverlapPixelGoesToNearestBoxCentre() {
+        // Two side-by-side boxes overlapping in the middle; a pixel in the
+        // overlap must belong to exactly the closer box.
+        let left = CGRect(x: 0.10, y: 0.30, width: 0.40, height: 0.40)   // centre x 0.30
+        let right = CGRect(x: 0.40, y: 0.30, width: 0.40, height: 0.40)  // centre x 0.60
+        let rects = [left, right]
+        XCTAssertEqual(FoodMaskService.nearestOwner(nx: 0.42, ny: 0.5, rects: rects, eligible: [true, true]), 0)
+        XCTAssertEqual(FoodMaskService.nearestOwner(nx: 0.48, ny: 0.5, rects: rects, eligible: [true, true]), 1)
+    }
+
+    func testIneligibleFoodNeverOwns() {
+        let box = CGRect(x: 0.1, y: 0.1, width: 0.8, height: 0.8)
+        XCTAssertNil(FoodMaskService.nearestOwner(nx: 0.5, ny: 0.5, rects: [box], eligible: [false]))
+    }
+
+    func testPixelOutsideAllBoxesIsUnowned() {
+        let box = CGRect(x: 0.1, y: 0.1, width: 0.3, height: 0.3)
+        XCTAssertNil(FoodMaskService.nearestOwner(nx: 0.9, ny: 0.9, rects: [box], eligible: [true]))
+    }
 }

@@ -54,7 +54,7 @@ struct MealAnalyzer {
         // Pipeline version marker — bump when segmentation/volume logic changes
         // so a device log proves which build produced it.
         let (bbMin, bbMax) = frame.pointCloud.boundingBox
-        print("[Analyze] pipeline v8 · cloud \(frame.pointCloud.count) pts, Y range [\(String(format: "%.3f", bbMin.y)), \(String(format: "%.3f", bbMax.y))], tableY \(tableY.map { String(format: "%.3f", $0) } ?? "nil"), aboveTable \(foodCloud.count) pts")
+        print("[Analyze] pipeline v9 · cloud \(frame.pointCloud.count) pts, Y range [\(String(format: "%.3f", bbMin.y)), \(String(format: "%.3f", bbMax.y))], tableY \(tableY.map { String(format: "%.3f", $0) } ?? "nil"), aboveTable \(foodCloud.count) pts")
 
         // Pixel-accurate subject masks (on-device Vision). Where available they
         // replace the rectangular bbox for segmentation, so table/plate pixels

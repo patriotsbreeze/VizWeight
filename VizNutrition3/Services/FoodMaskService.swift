@@ -88,42 +88,68 @@ final class FoodMaskService {
             chosenPerFood.append(Set(counts.filter { $0.value * 100 >= sampled * 8 }.map(\.key)))
         }
 
+        // Every mask pixel gets exactly ONE owner. Vision often lifts two
+        // touching foods as a single instance; both bboxes then claim it, and
+        // simple bbox-cropping both leaks the neighbour's half into an
+        // overlapping box AND double-counts the overlap zone (a real scan put
+        // a mango slice into the peach segment this way — peach read 2.6×).
+        // A pixel eligible for several foods goes to the nearest bbox centre
+        // in bbox-scaled coordinates.
+        let rects: [CGRect] = foods.map { $0.normalizedBoundingBox.insetBy(dx: -0.03, dy: -0.03) }
+        var datas = [[Bool]](repeating: [Bool](repeating: false, count: mw * mh), count: foods.count)
+        var setCounts = [Int](repeating: 0, count: foods.count)
+
+        for y in 0..<mh {
+            let ny = CGFloat(y) / CGFloat(mh)
+            for x in 0..<mw {
+                let label = labels[y * bytesPerRow + x]
+                guard label != 0 else { continue }
+                let nx = CGFloat(x) / CGFloat(mw)
+                if let owner = Self.nearestOwner(
+                    nx: nx, ny: ny, rects: rects,
+                    eligible: chosenPerFood.map { $0.contains(label) }
+                ) {
+                    datas[owner][y * mw + x] = true
+                    setCounts[owner] += 1
+                }
+            }
+        }
+
         var result: [SegmentMask?] = []
         for (i, food) in foods.enumerated() {
-            let keep = chosenPerFood[i]
-            guard !keep.isEmpty else {
+            guard !chosenPerFood[i].isEmpty else {
                 print("[Mask] '\(food.name)': no instance overlap — bbox fallback")
                 result.append(nil)
                 continue
             }
-            // When Vision merged neighbouring foods into one instance, both
-            // boxes claim it — crop each strictly to its own bbox so the
-            // neighbour's half doesn't leak in. Otherwise pad slightly, since
-            // detector boxes are often a hair tight on the subject.
             let shared = chosenPerFood.enumerated().contains {
-                $0.offset != i && !$0.element.isDisjoint(with: keep)
+                $0.offset != i && !$0.element.isDisjoint(with: chosenPerFood[i])
             }
-            let pad: CGFloat = shared ? 0 : 0.03
-            let r = food.normalizedBoundingBox.insetBy(dx: -pad, dy: -pad)
-
-            var data = [Bool](repeating: false, count: mw * mh)
-            var setCount = 0
-            for y in 0..<mh {
-                let ny = CGFloat(y) / CGFloat(mh)
-                guard ny >= r.minY, ny <= r.maxY else { continue }
-                for x in 0..<mw {
-                    let label = labels[y * bytesPerRow + x]
-                    guard label != 0, keep.contains(label) else { continue }
-                    let nx = CGFloat(x) / CGFloat(mw)
-                    if nx >= r.minX, nx <= r.maxX {
-                        data[y * mw + x] = true
-                        setCount += 1
-                    }
-                }
-            }
-            print("[Mask] '\(food.name)': \(keep.count) instance(s), \(setCount) px of \(mw)×\(mh)\(shared ? " (shared instance, bbox-cropped)" : "")")
-            result.append(setCount > 50 ? SegmentMask(width: mw, height: mh, data: data, pixelCount: setCount) : nil)
+            print("[Mask] '\(food.name)': \(chosenPerFood[i].count) instance(s), \(setCounts[i]) px of \(mw)×\(mh)\(shared ? " (shared instance, ownership-split)" : "")")
+            result.append(setCounts[i] > 50 ? SegmentMask(width: mw, height: mh, data: datas[i], pixelCount: setCounts[i]) : nil)
         }
         return result
+    }
+
+    /// Which food owns a mask pixel. A food is a candidate when the pixel's
+    /// instance was chosen for it AND the pixel lies inside its (padded) bbox;
+    /// among candidates, the nearest bbox centre wins, with distances scaled
+    /// by each bbox's half-size so a small box isn't swallowed by a large
+    /// neighbour. Internal (not private) for unit testing.
+    static func nearestOwner(nx: CGFloat, ny: CGFloat, rects: [CGRect], eligible: [Bool]) -> Int? {
+        var best = -1
+        var bestDistance = CGFloat.infinity
+        for i in rects.indices where eligible[i] {
+            let r = rects[i]
+            guard nx >= r.minX, nx <= r.maxX, ny >= r.minY, ny <= r.maxY else { continue }
+            let dx = (nx - r.midX) / max(r.width / 2, 0.001)
+            let dy = (ny - r.midY) / max(r.height / 2, 0.001)
+            let distance = dx * dx + dy * dy
+            if distance < bestDistance {
+                bestDistance = distance
+                best = i
+            }
+        }
+        return best >= 0 ? best : nil
     }
 }
