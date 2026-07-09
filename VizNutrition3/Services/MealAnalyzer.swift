@@ -10,6 +10,7 @@ struct MealAnalyzer {
     private let chbs = ConvexHullBySlices()
     private let meshVolume = MeshVolume()
     private let topSide = TopSideVolume()
+    private let maskService = FoodMaskService()
 
     /// Identifies foods in the frame and computes a geometric volume (cm³) for each.
     /// Returns one `FoodComponentResult` per identified food (mass/nutrition unresolved).
@@ -53,13 +54,19 @@ struct MealAnalyzer {
         // Pipeline version marker — bump when segmentation/volume logic changes
         // so a device log proves which build produced it.
         let (bbMin, bbMax) = frame.pointCloud.boundingBox
-        print("[Analyze] pipeline v7 · cloud \(frame.pointCloud.count) pts, Y range [\(String(format: "%.3f", bbMin.y)), \(String(format: "%.3f", bbMax.y))], tableY \(tableY.map { String(format: "%.3f", $0) } ?? "nil"), aboveTable \(foodCloud.count) pts")
+        print("[Analyze] pipeline v8 · cloud \(frame.pointCloud.count) pts, Y range [\(String(format: "%.3f", bbMin.y)), \(String(format: "%.3f", bbMax.y))], tableY \(tableY.map { String(format: "%.3f", $0) } ?? "nil"), aboveTable \(foodCloud.count) pts")
+
+        // Pixel-accurate subject masks (on-device Vision). Where available they
+        // replace the rectangular bbox for segmentation, so table/plate pixels
+        // never enter a segment; nil entries fall back to the bbox.
+        let masks = maskService.masks(for: frame.rgbImage, foods: identified)
 
         let segments = processor.buildSegments(
             from: foodCloud,
             foods: identified,
             camera: frame.camera,
-            imageSize: imageSize
+            imageSize: imageSize,
+            masks: masks
         )
 
         // Results are keyed by index, not food name: Gemini can return two items
@@ -160,9 +167,18 @@ struct MealAnalyzer {
                     let enoughLeft = shed.count >= max(30, cleanCloud.count / 4)
                     let footprintShrank = extentBefore > 0 && extentAfter <= 0.85 * extentBefore
                     if enoughLeft && footprintShrank {
-                        print("[Analyze] '\(name)': shed \(fromDetector ? "plate" : "junk") at \(String(format: "%.3f", cutY)) — \(cleanCloud.count) → \(shed.count) pts, extent \(String(format: "%.2f", extentBefore)) → \(String(format: "%.2f", extentAfter)) m")
+                        // A cut only counts as a PLATE (raising the integration
+                        // base) when the sheet sits clearly above the table —
+                        // plate thickness + rim is ≥ ~1.5 cm. The flatness
+                        // detector also fires on misregistration strips hugging
+                        // the table (a real scan called an 11 mm-high strip a
+                        // "plate" and discarded the mango's bottom slab); those
+                        // must shed as junk with the base staying on the table.
+                        let heightAboveTable = tableY.map { cutY - $0 } ?? 0
+                        let isPlate = fromDetector && heightAboveTable > 0.015
+                        print("[Analyze] '\(name)': shed \(isPlate ? "plate" : "junk") at \(String(format: "%.3f", cutY)) (+\(String(format: "%.0f", heightAboveTable * 1000)) mm) — \(cleanCloud.count) → \(shed.count) pts, extent \(String(format: "%.2f", extentBefore)) → \(String(format: "%.2f", extentAfter)) m")
                         cleanCloud = shed
-                        if fromDetector { detectorBaseY = max(detectorBaseY ?? cutY, cutY) }
+                        if isPlate { detectorBaseY = max(detectorBaseY ?? cutY, cutY) }
                         accepted = true
                         break
                     }
@@ -175,7 +191,8 @@ struct MealAnalyzer {
             if let plateY = detectorBaseY {
                 segmentBaseY = max(segmentBaseY ?? plateY, plateY)
             }
-            print("[Analyze] '\(name)': bbox subset \(segment.pointCloud.count) pts → cluster \(clustered.count) → trimmed \(cleanCloud.count) pts")
+            let usedMask = segIdx < masks.count && masks[segIdx] != nil
+            print("[Analyze] '\(name)': \(usedMask ? "mask" : "bbox") subset \(segment.pointCloud.count) pts → cluster \(clustered.count) → trimmed \(cleanCloud.count) pts")
 
             // Mesh volume is shape-agnostic and preferred whenever ARKit produced
             // a reconstruction; it measures the real surface rather than assuming
@@ -223,7 +240,7 @@ struct MealAnalyzer {
             // untethered): which estimator ran, the table base it integrated to,
             // the measured food top, and how much mesh was available.
             let baseStr = segmentBaseY.map { String(format: "%.3f", $0) } ?? "nil"
-            var dbg = "\(method) · base \(baseStr) · top \(String(format: "%.1f", meshRes?.topCM ?? 0))cm · \(meshRes?.triangleCount ?? 0)/\(frame.meshTriangles.count) tris · \(frame.meshAnchorCount) anch · \(cleanCloud.count) pts"
+            var dbg = "\(method) · \(usedMask ? "mask" : "bbox") · base \(baseStr) · top \(String(format: "%.1f", meshRes?.topCM ?? 0))cm · \(meshRes?.triangleCount ?? 0)/\(frame.meshTriangles.count) tris · \(frame.meshAnchorCount) anch · \(cleanCloud.count) pts"
             if method == "topside", let r = topSideRes {
                 // Surface the overhang decision so it's visible in-app without a
                 // tethered Xcode console.

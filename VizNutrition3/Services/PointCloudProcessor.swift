@@ -8,13 +8,15 @@ final class PointCloudProcessor {
         from cloud: PointCloud,
         foods: [FoodIdentification],
         camera: ARCamera?,
-        imageSize: CGSize
+        imageSize: CGSize,
+        masks: [SegmentMask?] = []
     ) -> [FoodSegment] {
-        foods.map { food in
+        foods.enumerated().map { i, food in
             let subset = cloud.subset(
                 within: food.normalizedBoundingBox,
                 imageSize: imageSize,
-                camera: camera
+                camera: camera,
+                mask: i < masks.count ? masks[i] : nil
             )
             return FoodSegment(food: food, pointCloud: subset)
         }

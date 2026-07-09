@@ -24,7 +24,11 @@ struct PointCloud {
         return (minP, maxP)
     }
 
-    func subset(within normalizedRect: CGRect, imageSize: CGSize, camera: ARCamera?) -> PointCloud {
+    /// Points whose image projection falls inside the detector's region. With a
+    /// `mask`, membership is per-pixel (subject-lifted silhouette) — table and
+    /// plate pixels inside the rectangular bbox never enter the segment. Without
+    /// one, falls back to the rectangle.
+    func subset(within normalizedRect: CGRect, imageSize: CGSize, camera: ARCamera?, mask: SegmentMask? = nil) -> PointCloud {
         guard let camera else {
             return self
         }
@@ -47,7 +51,13 @@ struct PointCloud {
             let projected = camera.projectPoint(p.position, orientation: .landscapeRight, viewportSize: imageSize)
             let nx = projected.x / imageSize.width
             let ny = projected.y / imageSize.height
-            if normalizedRect.contains(CGPoint(x: CGFloat(nx), y: CGFloat(ny))) {
+            let inside: Bool
+            if let mask {
+                inside = mask.contains(nx: nx, ny: ny)
+            } else {
+                inside = normalizedRect.contains(CGPoint(x: nx, y: ny))
+            }
+            if inside {
                 inBox.append(p)
                 distances.append(simd_distance(p.position, camPos))
             }
