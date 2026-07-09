@@ -60,9 +60,12 @@ struct PointCloud {
         // Depth banding: the food is the nearest surface filling the box. Keep a
         // shallow band in front and drop everything deeper (background captured
         // through the same frustum), so a wall behind the item can't balloon it.
+        // 0.20 m: single food items span well under this; the old 0.30 m band
+        // admitted a large table swath behind the food from oblique views,
+        // which segment cleanup then had to fight point by point.
         let sorted = distances.sorted()
         let nearDistance = sorted[max(0, Int(Double(sorted.count) * 0.05))]
-        let depthBand: Float = 0.30
+        let depthBand: Float = 0.20
         let filteredPoints = zip(inBox, distances)
             .filter { $0.1 <= nearDistance + depthBand }
             .map { $0.0 }

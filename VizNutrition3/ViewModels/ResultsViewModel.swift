@@ -42,6 +42,17 @@ final class ResultsViewModel: ObservableObject {
 
     /// Step 2: compute volumes for the user-confirmed foods.
     func confirmFoods(_ corrected: [FoodIdentification]) {
+        // Valid from the confirm step, or from awaiting-weight when the user
+        // re-opens the list to correct a label (volumes then recompute against
+        // the corrected foods). Blocked while a compute is already in flight —
+        // a double-tap / re-presented sheet was running the pipeline twice.
+        switch state {
+        case .confirmingFoods, .awaitingWeight:
+            break
+        default:
+            print("[Results] confirmFoods ignored in state \(state)")
+            return
+        }
         guard let frame = pendingFrame else {
             state = .error("The scan was lost before analysis.")
             return
@@ -144,7 +155,13 @@ final class ResultsViewModel: ObservableObject {
                 let sigma = inputs[i].densitySigma
                 let deltaRho = result.adjustedDensity - inputs[i].densityPrior
                 var hiddenFatGrams = 0.0
-                if comp.volumeMeasured {
+                // Attribution requires a TRUSTWORTHY volume: measured, and the
+                // resolved density inside the food's plausible band. When the
+                // optimizer had to clamp/rescale (scan under-read the volume so
+                // the scale weight implied an impossible density), the density
+                // delta measures scan error, not oil — attributing it poured
+                // hundreds of phantom "added fat" kcal onto plain fruit.
+                if comp.volumeMeasured && !result.densityClamped {
                     let hiddenRho = max(0, deltaRho - 0.5 * sigma)
                     // Cap at half the item's mass: beyond that the "hidden
                     // ingredient" story is less likely than a bad volume.

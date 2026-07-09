@@ -53,7 +53,7 @@ struct MealAnalyzer {
         // Pipeline version marker — bump when segmentation/volume logic changes
         // so a device log proves which build produced it.
         let (bbMin, bbMax) = frame.pointCloud.boundingBox
-        print("[Analyze] pipeline v4 · cloud \(frame.pointCloud.count) pts, Y range [\(String(format: "%.3f", bbMin.y)), \(String(format: "%.3f", bbMax.y))], tableY \(tableY.map { String(format: "%.3f", $0) } ?? "nil"), aboveTable \(foodCloud.count) pts")
+        print("[Analyze] pipeline v5 · cloud \(frame.pointCloud.count) pts, Y range [\(String(format: "%.3f", bbMin.y)), \(String(format: "%.3f", bbMax.y))], tableY \(tableY.map { String(format: "%.3f", $0) } ?? "nil"), aboveTable \(foodCloud.count) pts")
 
         let segments = processor.buildSegments(
             from: foodCloud,
@@ -114,36 +114,52 @@ struct MealAnalyzer {
             }
             var segmentBaseY = tableY
 
-            // Candidate cut heights: the flatness detector's sheet, then blind
-            // cuts at 10/15 mm above the segment base (a tilted table spreads
-            // its strip past the detector's 6 mm window, so the detector alone
-            // can miss). Blind cuts are safe because acceptance is geometric,
-            // not threshold-tuned: the footprint must shrink ≥15%. Shaving the
-            // base off any normal food barely moves its footprint (a sphere's
-            // equator, a box's walls, a cone's slope), so those cuts self-revert;
-            // only when a wide flat strip actually left the footprint does a cut
-            // stick.
-            var cutCandidates: [Float] = []
-            if let detected = processor.detectSegmentSheetY(cleanCloud) {
-                cutCandidates.append(detected)
-            }
-            let segYs = cleanCloud.points.map { $0.position.y }
-            if let segMinY = segYs.min(), let segMaxY = segYs.max(), segMaxY - segMinY > 0.045 {
-                cutCandidates.append(segMinY + 0.010)
-                cutCandidates.append(segMinY + 0.015)
-            }
-            let extentBefore = horizontalExtent(cleanCloud)
-            for cutY in cutCandidates {
-                let shed = cleanCloud.keepingAbove(planeY: cutY, tolerance: 0.002).largestCluster()
-                let extentAfter = horizontalExtent(shed)
-                let enoughLeft = shed.count >= max(30, cleanCloud.count / 4)
-                let footprintShrank = extentBefore > 0 && extentAfter <= 0.85 * extentBefore
-                if enoughLeft && footprintShrank {
-                    print("[Analyze] '\(name)': shed sheet at \(String(format: "%.3f", cutY)) — \(cleanCloud.count) → \(shed.count) pts, extent \(String(format: "%.2f", extentBefore)) → \(String(format: "%.2f", extentAfter)) m")
-                    cleanCloud = shed
-                    segmentBaseY = max(segmentBaseY ?? cutY, cutY)
-                    break
+            // Iteratively shed table/plate strips. Candidate cut heights per
+            // pass: the flatness detector's sheet, then blind cuts 10/15/20 mm
+            // above the segment's current base (a tilted table spreads its strip
+            // past the detector's 6 mm window, and a strip can sit ~2 cm above
+            // the table's modal plane — a real scan had one at 21 mm the single
+            // 10/15 mm cuts never reached). Blind cuts are safe because
+            // acceptance is geometric, not threshold-tuned: the footprint must
+            // shrink ≥15%. Shaving the base off any normal food barely moves its
+            // footprint (a sphere's equator, a box's walls, a cone's slope), so
+            // those cuts self-revert — and the same guard terminates the loop
+            // the first pass nothing shrinks, so iteration cannot eat the food.
+            // Hard ceiling on how deep shedding may cut, measured from the
+            // segment's ORIGINAL base. A real table/plate strip sits within
+            // ~2 cm of the base; on a smeared scan (junk at many heights) the
+            // extent guard alone kept approving pass after pass and stacked
+            // cuts 3–5 cm up — integrating a 7 cm peach from its shoulders.
+            // Better to leave residual junk than to eat the food.
+            let initialMinY = cleanCloud.points.map { $0.position.y }.min() ?? 0
+            let maxCutY = initialMinY + 0.022
+            for _ in 0..<4 {
+                let extentBefore = horizontalExtent(cleanCloud)
+                var cutCandidates: [Float] = []
+                if let detected = processor.detectSegmentSheetY(cleanCloud), detected <= maxCutY {
+                    cutCandidates.append(detected)
                 }
+                let segYs = cleanCloud.points.map { $0.position.y }
+                if let segMinY = segYs.min(), let segMaxY = segYs.max(), segMaxY - segMinY > 0.045 {
+                    for depth in [Float(0.010), 0.015, 0.020] where segMinY + depth <= maxCutY {
+                        cutCandidates.append(segMinY + depth)
+                    }
+                }
+                var accepted = false
+                for cutY in cutCandidates {
+                    let shed = cleanCloud.keepingAbove(planeY: cutY, tolerance: 0.002).largestCluster()
+                    let extentAfter = horizontalExtent(shed)
+                    let enoughLeft = shed.count >= max(30, cleanCloud.count / 4)
+                    let footprintShrank = extentBefore > 0 && extentAfter <= 0.85 * extentBefore
+                    if enoughLeft && footprintShrank {
+                        print("[Analyze] '\(name)': shed sheet at \(String(format: "%.3f", cutY)) — \(cleanCloud.count) → \(shed.count) pts, extent \(String(format: "%.2f", extentBefore)) → \(String(format: "%.2f", extentAfter)) m")
+                        cleanCloud = shed
+                        segmentBaseY = max(segmentBaseY ?? cutY, cutY)
+                        accepted = true
+                        break
+                    }
+                }
+                if !accepted { break }
             }
             print("[Analyze] '\(name)': bbox subset \(segment.pointCloud.count) pts → cluster \(clustered.count) → trimmed \(cleanCloud.count) pts")
 

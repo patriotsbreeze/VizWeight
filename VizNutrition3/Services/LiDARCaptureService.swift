@@ -79,6 +79,7 @@ final class LiDARCaptureService: NSObject {
             self.accumulator.removeAll(keepingCapacity: true)
             self.meshAnchors.removeAll(keepingCapacity: true)
             self.detectedPlaneY = nil
+            self.processedFrameCount = 0
         }
         frameCounter = 0
     }
@@ -99,11 +100,24 @@ final class LiDARCaptureService: NSObject {
         }
     }
 
+    private var processedFrameCount = 0
+
     private func processFrame(_ frame: ARFrame, forCapture: Bool) {
         guard let depthData = frame.smoothedSceneDepth ?? frame.sceneDepth else { return }
 
         let frameCloud = buildPointCloud(from: frame, depthData: depthData)
         accumulate(frameCloud.points)
+        processedFrameCount += 1
+        // Building the preview cloud copies the whole accumulator (up to 300k
+        // points) and ships it to the main thread for the Metal view. At ~7 Hz
+        // that pressure stalls the main thread during UI transitions; ~2 Hz is
+        // indistinguishable to the eye. Captures always get a fresh cloud.
+        let wantPreview = forCapture || processedFrameCount % 3 == 0
+        guard wantPreview else {
+            let forwardY = -frame.camera.transform.columns.2.y
+            DispatchQueue.main.async { self.delegate?.didUpdateCameraForwardY(forwardY) }
+            return
+        }
         let cloud = PointCloud(points: Array(accumulator.values))
 
         // Camera forward is -Z of its world transform; its Y component tells us
