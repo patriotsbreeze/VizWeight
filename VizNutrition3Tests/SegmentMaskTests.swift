@@ -73,4 +73,40 @@ final class SegmentMaskTests: XCTestCase {
         let out = FoodMaskService.dilated(data, width: 3, height: 3)
         XCTAssertEqual(out.filter { $0 }.count, 4)  // corner + its 3 in-bounds neighbours
     }
+
+    // MARK: - Label-map derived masks
+
+    /// 30×30 grid: instance 1 fills a 10×15 block on the left, instance 2 an
+    /// equal block on the right (each >100 px after dilation, the service's
+    /// minimum useful mask size).
+    private var labelMap: FoodMaskService.LabelMap {
+        var labels = [UInt8](repeating: 0, count: 900)
+        for y in 5..<20 {
+            for x in 2..<12 { labels[y * 30 + x] = 1 }
+            for x in 18..<28 { labels[y * 30 + x] = 2 }
+        }
+        return FoodMaskService.LabelMap(labels: labels, width: 30, height: 30)
+    }
+
+    func testUnionMaskCoversAllInstances() throws {
+        let union = try XCTUnwrap(FoodMaskService.unionMask(from: labelMap))
+        XCTAssertTrue(union.contains(nx: 0.25, ny: 0.4))   // inside instance 1
+        XCTAssertTrue(union.contains(nx: 0.75, ny: 0.4))   // inside instance 2
+        XCTAssertFalse(union.contains(nx: 0.5, ny: 0.03))  // background, far from both
+    }
+
+    func testInstanceMaskExcludesOtherInstance() throws {
+        let one = try XCTUnwrap(FoodMaskService.instanceMask(from: labelMap, label: 1))
+        XCTAssertTrue(one.contains(nx: 0.25, ny: 0.4))
+        XCTAssertFalse(one.contains(nx: 0.75, ny: 0.4),
+                       "instance mask must exclude the neighbouring instance")
+        XCTAssertNil(FoodMaskService.instanceMask(from: labelMap, label: 0))
+    }
+
+    func testLabelLookupMatchesGrid() {
+        XCTAssertEqual(labelMap.label(nx: 0.25, ny: 0.4), 1)
+        XCTAssertEqual(labelMap.label(nx: 0.75, ny: 0.4), 2)
+        XCTAssertEqual(labelMap.label(nx: 0.5, ny: 0.4), 0)   // gap between blocks
+        XCTAssertEqual(labelMap.label(nx: 1.2, ny: 0.4), 0)   // out of range safe
+    }
 }

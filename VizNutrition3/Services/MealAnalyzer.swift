@@ -56,7 +56,7 @@ struct MealAnalyzer {
         // Pipeline version marker — bump when segmentation/volume logic changes
         // so a device log proves which build produced it.
         let (bbMin, bbMax) = frame.pointCloud.boundingBox
-        print("[Analyze] pipeline v10 · cloud \(frame.pointCloud.count) pts, Y range [\(String(format: "%.3f", bbMin.y)), \(String(format: "%.3f", bbMax.y))], tableY \(tableY.map { String(format: "%.3f", $0) } ?? "nil"), aboveTable \(foodCloud.count) pts")
+        print("[Analyze] pipeline v11 · cloud \(frame.pointCloud.count) pts, Y range [\(String(format: "%.3f", bbMin.y)), \(String(format: "%.3f", bbMax.y))], tableY \(tableY.map { String(format: "%.3f", $0) } ?? "nil"), aboveTable \(foodCloud.count) pts")
 
         // Pixel-accurate subject masks (on-device Vision). Where available they
         // replace the rectangular bbox for segmentation, so table/plate pixels
@@ -222,6 +222,30 @@ struct MealAnalyzer {
             if let plateY = detectorBaseY {
                 segmentBaseY = max(segmentBaseY ?? plateY, plateY)
             }
+
+            // Per-food instance refinement. The union carve keeps anything
+            // inside ANY subject's silhouette — a neighbouring food, or shell
+            // points between two foods, survive it. Identify WHICH Vision
+            // instance this food is in each keyframe (project its own points
+            // and vote on the label underneath), then carve against that
+            // single instance's silhouette. When Vision merged neighbours into
+            // one instance the vote returns that shared label and this is a
+            // no-op — never worse than the union.
+            if !keyframeMaps.isEmpty, cleanCloud.count >= 60 {
+                var refineViews: [CarveView] = []
+                for km in keyframeMaps {
+                    guard let label = Self.dominantLabel(of: cleanCloud, in: km.map, camera: km.camera, imageSize: km.imageSize),
+                          let m = FoodMaskService.instanceMask(from: km.map, label: label) else { continue }
+                    refineViews.append(CarveView(mask: m, camera: km.camera, imageSize: km.imageSize))
+                }
+                if !refineViews.isEmpty {
+                    let refined = cleanCloud.carved(by: refineViews).largestCluster()
+                    if refined.count != cleanCloud.count, refined.count >= 30 {
+                        print("[Analyze] '\(name)': instance-refined \(cleanCloud.count) → \(refined.count) pts (\(refineViews.count) views)")
+                        cleanCloud = refined
+                    }
+                }
+            }
             let usedMask = segIdx < masks.count && masks[segIdx] != nil
             print("[Analyze] '\(name)': \(usedMask ? "mask" : "bbox") subset \(segment.pointCloud.count) pts → cluster \(clustered.count) → trimmed \(cleanCloud.count) pts")
 
@@ -294,7 +318,56 @@ struct MealAnalyzer {
             }
         }
 
-        return identified.enumerated().map { i, food in
+        return buildResults(identified: identified, volumes: volumes, densities: densities, debugs: debugs, measured: measured)
+    }
+
+    /// Votes on which Vision instance a segment IS in a given view: project a
+    /// sample of the segment's points into the view and take the majority
+    /// nonzero label under them. Requires enough visible samples and a clear
+    /// majority (≥30%), else nil (that view then refines nothing).
+    private static func dominantLabel(
+        of cloud: PointCloud,
+        in map: FoodMaskService.LabelMap,
+        camera: ARCamera,
+        imageSize: CGSize
+    ) -> UInt8? {
+        let pts = cloud.points
+        guard !pts.isEmpty else { return nil }
+        let t = camera.transform.columns.3
+        let camPos = SIMD3<Float>(t.x, t.y, t.z)
+        let c2 = camera.transform.columns.2
+        let forward = -SIMD3<Float>(c2.x, c2.y, c2.z)
+
+        var counts: [UInt8: Int] = [:]
+        var visible = 0
+        let step = max(1, pts.count / 150)
+        var i = 0
+        while i < pts.count {
+            let p = pts[i]
+            i += step
+            guard simd_dot(p.position - camPos, forward) > 0.05 else { continue }
+            let projected = camera.projectPoint(p.position, orientation: .landscapeRight, viewportSize: imageSize)
+            let nx = projected.x / imageSize.width
+            let ny = projected.y / imageSize.height
+            guard nx >= 0, nx < 1, ny >= 0, ny < 1 else { continue }
+            visible += 1
+            let label = map.label(nx: nx, ny: ny)
+            if label != 0 { counts[label, default: 0] += 1 }
+        }
+        guard visible >= 20,
+              let best = counts.max(by: { $0.value < $1.value }),
+              best.value * 10 >= visible * 3 else { return nil }
+        return best.key
+    }
+
+    private func buildResults(
+        identified: [FoodIdentification],
+        volumes: [Double],
+        densities: [DensityEntry?],
+        debugs: [String],
+        measured: [Bool]
+    ) -> [FoodComponentResult] {
+        identified.enumerated().map { i, food in
             FoodComponentResult(
                 food: food,
                 volumeCM3: i < volumes.count ? volumes[i] : 1.0,
