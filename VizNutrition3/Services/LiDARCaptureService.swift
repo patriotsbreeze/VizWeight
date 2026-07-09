@@ -210,10 +210,12 @@ final class LiDARCaptureService: NSObject {
         for row in Swift.stride(from: 0, to: height, by: step) {
             for col in Swift.stride(from: 0, to: width, by: step) {
                 let d = depthAt(row * width + col)
-                // Close-range working volume only: food is scanned at arm's length,
-                // so clip distant returns (walls/floor metres away) that would
-                // otherwise flood the accumulated cloud and pollute segmentation.
-                guard d > 0.05 && d < 1.2 else { continue }
+                // Close-range working volume only: food is scanned at arm's
+                // length (≤ ~0.5 m). The old 1.2 m clip admitted the floor and
+                // half the room; on a real scan that background filled the
+                // 300k-voxel accumulator before the food was even framed, so
+                // food points were dropped and one item segmented to 0 points.
+                guard d > 0.05 && d < 0.8 else { continue }
 
                 let scaleX = Float(imageWidth) / Float(width)
                 let scaleY = Float(imageHeight) / Float(height)

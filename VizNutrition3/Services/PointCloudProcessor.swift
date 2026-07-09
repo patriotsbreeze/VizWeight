@@ -71,15 +71,22 @@ final class PointCloudProcessor {
         return nil
     }
 
-    /// Estimates the table/plate surface height as the mode of a Y histogram.
-    /// The flat surface food rests on is the broadest horizontal region in a
-    /// food-on-plate scan, so it dominates a single Y bin. Returns nil for empty
-    /// or degenerate clouds.
+    /// Estimates the table/plate surface height as the mode of a Y histogram,
+    /// considering ONLY surfaces near the top of the scene. The table the food
+    /// sits on is within ~0.4 m of the food's top; a visible floor ~0.7–1 m
+    /// below otherwise wins the global histogram (a real scan locked onto the
+    /// floor at −1.14 and measured every fruit's height from it). The scene top
+    /// is the 99th-percentile Y so one noise flier can't drag the window up
+    /// past the table. Returns nil for empty or degenerate clouds.
     func detectTablePlaneY(_ cloud: PointCloud, binSize: Float = 0.003) -> Float? {
         guard cloud.points.count >= 10 else { return nil }
 
+        let ys = cloud.points.map { $0.position.y }.sorted()
+        let topY = ys[Int(Double(ys.count - 1) * 0.99)]
+        let floorCutoff = topY - 0.40
+
         var bins: [Int: Int] = [:]
-        for p in cloud.points {
+        for p in cloud.points where p.position.y >= floorCutoff {
             bins[Int(floor(p.position.y / binSize)), default: 0] += 1
         }
         guard let (bin, _) = bins.max(by: { $0.value < $1.value }) else { return nil }

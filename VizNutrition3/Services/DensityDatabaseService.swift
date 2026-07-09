@@ -5,6 +5,7 @@ private struct USDASearchResult: Decodable {
     struct USDASearchItem: Decodable {
         let fdcId: Int
         let dataType: String?
+        let description: String?
     }
 }
 
@@ -195,11 +196,20 @@ final class DensityDatabaseService {
               let result = try? JSONDecoder().decode(AquaCalcSearchResult.self, from: data),
               !result.items.isEmpty else { return nil }
 
+        // Head-noun gate: the candidate must mention the food's head noun, not
+        // just share a modifier. "Yellow mango" matched a yellow-MUSTARD UPC on
+        // the strength of "yellow" alone and got mustard's density (real scan).
+        let heads = NutritionService.headNouns(of: foodName)
+        let candidates = result.items.filter { item in
+            let n = item.name.lowercased()
+            return heads.contains(where: { n.contains($0) })
+        }
+        guard !candidates.isEmpty else { return nil }
+
         let tokens = foodName.lowercased().split(separator: " ").map(String.init)
-        let best = result.items.max { a, b in
+        let best = candidates.max { a, b in
             score(a, tokens: tokens) < score(b, tokens: tokens)
         }
-        // Require at least one token match to avoid attaching a wrong-food density.
         guard let best, score(best, tokens: tokens).0 > 0 else { return nil }
         return best.slug
     }
@@ -265,8 +275,15 @@ final class DensityDatabaseService {
         guard let url = comps.url,
               let (data, _) = try? await session.data(from: url),
               let result = try? JSONDecoder().decode(USDASearchResult.self, from: data),
-              let first = result.foods.first else { return nil }
-        return first.fdcId
+              !result.foods.isEmpty else { return nil }
+        // Head-noun gate (same as Aqua-Calc): never derive a density from a
+        // food that only shares a modifier word with the query.
+        let heads = NutritionService.headNouns(of: foodName)
+        let first = result.foods.first { item in
+            let d = (item.description ?? "").lowercased()
+            return heads.contains(where: { d.contains($0) })
+        }
+        return first?.fdcId
     }
 
     private func fetchDensity(fdcId: Int, foodName: String) async -> Double? {

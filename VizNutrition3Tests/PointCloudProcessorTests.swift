@@ -96,6 +96,22 @@ final class PointCloudProcessorTests: XCTestCase {
         XCTAssertNil(processor.detectSegmentSheetY(PointCloud(points: pts)))
     }
 
+    func testTableDetectionIgnoresFloor() {
+        // Scene: dome on a table at y = -0.30, floor at y = -1.10 with MORE
+        // points than the table. The global histogram mode would pick the
+        // floor (a real scan locked onto -1.14); detection must stay on the
+        // table because the floor is far below the scene top.
+        var pts = domePoints(r: 0.035, baseY: -0.30)
+        pts += sheetPoints(rInner: 0.04, rOuter: 0.15, y: -0.30)   // table
+        pts += sheetPoints(rInner: 0, rOuter: 0.30, y: -1.10)      // floor (larger)
+        let tableY = processor.detectTablePlaneY(PointCloud(points: pts))
+        XCTAssertNotNil(tableY)
+        if let tableY {
+            XCTAssertEqual(tableY, -0.30, accuracy: 0.01,
+                           "must lock onto the table, not the floor below")
+        }
+    }
+
     func testFlatTopFoodTriggersDetectionButCallerGuardHolds() {
         // A scan of a flat-topped food is one dominant thin layer — detection
         // fires (it cannot distinguish this from a plate), and the caller-side
