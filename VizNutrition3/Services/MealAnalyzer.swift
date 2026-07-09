@@ -1,5 +1,7 @@
 import Foundation
 import CoreGraphics
+import ARKit
+import simd
 
 /// Shared identify → segment → per-item volume pipeline.
 /// Used by both the single-meal `ResultsViewModel` and the before/after `ConsumedViewModel`.
@@ -54,12 +56,36 @@ struct MealAnalyzer {
         // Pipeline version marker — bump when segmentation/volume logic changes
         // so a device log proves which build produced it.
         let (bbMin, bbMax) = frame.pointCloud.boundingBox
-        print("[Analyze] pipeline v9 · cloud \(frame.pointCloud.count) pts, Y range [\(String(format: "%.3f", bbMin.y)), \(String(format: "%.3f", bbMax.y))], tableY \(tableY.map { String(format: "%.3f", $0) } ?? "nil"), aboveTable \(foodCloud.count) pts")
+        print("[Analyze] pipeline v10 · cloud \(frame.pointCloud.count) pts, Y range [\(String(format: "%.3f", bbMin.y)), \(String(format: "%.3f", bbMax.y))], tableY \(tableY.map { String(format: "%.3f", $0) } ?? "nil"), aboveTable \(foodCloud.count) pts")
 
         // Pixel-accurate subject masks (on-device Vision). Where available they
         // replace the rectangular bbox for segmentation, so table/plate pixels
         // never enter a segment; nil entries fall back to the bbox.
         let masks = maskService.masks(for: frame.rgbImage, foods: identified)
+
+        // Visual-hull carving constraints from the secondary keyframes: a point
+        // must sit inside the foreground silhouette of every view that sees it.
+        // The capture view's own mask already constrains one angle; these add
+        // the others, which is what removes the misregistration shell that a
+        // single silhouette cannot. One Vision run per keyframe produces the
+        // label grid; the union mask carves generically first, and the same
+        // grid later provides per-food instance masks for refinement.
+        struct KeyframeMap {
+            let map: FoodMaskService.LabelMap
+            let camera: ARCamera
+            let imageSize: CGSize
+        }
+        let keyframeMaps: [KeyframeMap] = frame.keyframes.compactMap { kf in
+            guard let m = maskService.labelMap(for: kf.image) else { return nil }
+            return KeyframeMap(map: m, camera: kf.camera, imageSize: kf.imageSize)
+        }
+        let carveViews: [CarveView] = keyframeMaps.compactMap { km in
+            guard let fg = FoodMaskService.unionMask(from: km.map) else { return nil }
+            return CarveView(mask: fg, camera: km.camera, imageSize: km.imageSize)
+        }
+        if !frame.keyframes.isEmpty {
+            print("[Carve] \(carveViews.count)/\(frame.keyframes.count) keyframe(s) yielded foreground masks")
+        }
 
         let segments = processor.buildSegments(
             from: foodCloud,
@@ -94,11 +120,16 @@ struct MealAnalyzer {
             }
             densities[segIdx] = entry
 
-            // Drop plate rim / neighbouring-food points that fall inside the
-            // rectangular bbox but aren't part of this item, then trim stray
-            // points sitting far above the food's bulk (hand, taller neighbour)
-            // that would otherwise inflate the measured top and every volume.
-            let clustered = segment.pointCloud.largestCluster()
+            // Carve against the secondary views first, then drop plate rim /
+            // neighbouring-food points that fall inside the region but aren't
+            // part of this item, then trim stray points sitting far above the
+            // food's bulk (hand, taller neighbour) that would otherwise inflate
+            // the measured top and every volume.
+            let carvedCloud = segment.pointCloud.carved(by: carveViews)
+            if carvedCloud.count != segment.pointCloud.count {
+                print("[Analyze] '\(name)': carved \(segment.pointCloud.count) → \(carvedCloud.count) pts (\(carveViews.count) views)")
+            }
+            let clustered = carvedCloud.largestCluster()
             var cleanCloud = tableY.map { clustered.trimmingTopOutliers(baseY: $0) } ?? clustered
 
             // Shed a table/plate sheet the segment is resting on. The global

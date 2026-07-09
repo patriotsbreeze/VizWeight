@@ -82,6 +82,41 @@ struct PointCloud {
         return PointCloud(points: filteredPoints, captureTime: captureTime)
     }
 
+    /// Visual-hull carving: keeps only points that fall inside the foreground
+    /// silhouette of EVERY view that can see them. A misregistered shell point
+    /// (SLAM drift between the top and side passes) projects inside the food's
+    /// silhouette from the view it was captured in, but from a second angle it
+    /// lands on background — so two silhouettes remove what one cannot. Points
+    /// a view can't see (outside its frame, or behind the camera) are not
+    /// judged by that view. If carving would gut the cloud (one bad Vision
+    /// mask), the original is returned untouched.
+    func carved(by views: [CarveView]) -> PointCloud {
+        guard !views.isEmpty, points.count >= 30 else { return self }
+
+        let kept = points.filter { p in
+            for view in views {
+                // Skip views the point is behind.
+                let t = view.camera.transform.columns.3
+                let camPos = SIMD3<Float>(t.x, t.y, t.z)
+                let c2 = view.camera.transform.columns.2
+                let forward = -SIMD3<Float>(c2.x, c2.y, c2.z)
+                guard simd_dot(p.position - camPos, forward) > 0.05 else { continue }
+
+                let projected = view.camera.projectPoint(p.position, orientation: .landscapeRight, viewportSize: view.imageSize)
+                let nx = projected.x / view.imageSize.width
+                let ny = projected.y / view.imageSize.height
+                guard nx >= 0, nx < 1, ny >= 0, ny < 1 else { continue }  // not visible
+
+                if !view.mask.contains(nx: nx, ny: ny) { return false }
+            }
+            return true
+        }
+
+        // Safety: a single bad mask must not delete the segment.
+        guard kept.count >= max(30, points.count / 10) else { return self }
+        return PointCloud(points: kept, captureTime: captureTime)
+    }
+
     func removingPlane(at planeY: Float, tolerance: Float = 0.005) -> PointCloud {
         let filtered = points.filter { abs($0.position.y - planeY) > tolerance }
         return PointCloud(points: filtered, captureTime: captureTime)
@@ -183,6 +218,23 @@ struct ColoredPoint {
     }
 }
 
+/// A secondary viewpoint snapshot (image + camera pose) captured mid-scan,
+/// used for visual-hull carving: a real food point must fall inside the
+/// foreground silhouette from EVERY view that sees it, while a misregistered
+/// shell point survives one silhouette but not two from different angles.
+struct ViewKeyframe {
+    let image: UIImage
+    let camera: ARCamera
+    let imageSize: CGSize
+}
+
+/// One view's carving constraint: dilated foreground mask + the camera that saw it.
+struct CarveView {
+    let mask: SegmentMask
+    let camera: ARCamera
+    let imageSize: CGSize
+}
+
 struct CapturedFrame {
     let pointCloud: PointCloud
     let rgbImage: UIImage
@@ -195,13 +247,16 @@ struct CapturedFrame {
     /// Number of ARMeshAnchors present at capture — diagnostic for whether scene
     /// reconstruction is actually producing mesh.
     let meshAnchorCount: Int
+    /// Secondary viewpoints (typically one top-down, one side) for carving.
+    let keyframes: [ViewKeyframe]
 
-    init(pointCloud: PointCloud, rgbImage: UIImage, camera: ARCamera? = nil, meshTriangles: [MeshTriangle] = [], meshAnchorCount: Int = 0) {
+    init(pointCloud: PointCloud, rgbImage: UIImage, camera: ARCamera? = nil, meshTriangles: [MeshTriangle] = [], meshAnchorCount: Int = 0, keyframes: [ViewKeyframe] = []) {
         self.pointCloud = pointCloud
         self.rgbImage = rgbImage
         self.camera = camera
         self.meshTriangles = meshTriangles
         self.meshAnchorCount = meshAnchorCount
+        self.keyframes = keyframes
         self.timestamp = Date()
     }
 }

@@ -131,6 +131,92 @@ final class FoodMaskService {
         return result
     }
 
+    /// Instance-label grid for one image (one Vision run): each cell holds a
+    /// foreground instance index, 0 = background. Row-major, compacted.
+    struct LabelMap {
+        let labels: [UInt8]
+        let width: Int
+        let height: Int
+
+        func label(nx: CGFloat, ny: CGFloat) -> UInt8 {
+            guard nx >= 0, nx < 1, ny >= 0, ny < 1 else { return 0 }
+            return labels[Int(ny * CGFloat(height)) * width + Int(nx * CGFloat(width))]
+        }
+    }
+
+    /// Runs Vision subject lifting once and returns the raw label grid, from
+    /// which both the union-foreground mask and per-instance masks derive.
+    func labelMap(for image: UIImage) -> LabelMap? {
+        guard #available(iOS 17.0, *), let cgImage = image.cgImage else { return nil }
+
+        let request = VNGenerateForegroundInstanceMaskRequest()
+        let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
+        guard (try? handler.perform([request])) != nil,
+              let observation = request.results?.first,
+              !observation.allInstances.isEmpty else { return nil }
+
+        let maskBuffer = observation.instanceMask
+        CVPixelBufferLockBaseAddress(maskBuffer, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(maskBuffer, .readOnly) }
+        let mw = CVPixelBufferGetWidth(maskBuffer)
+        let mh = CVPixelBufferGetHeight(maskBuffer)
+        let bytesPerRow = CVPixelBufferGetBytesPerRow(maskBuffer)
+        guard mw > 0, mh > 0, let base = CVPixelBufferGetBaseAddress(maskBuffer) else { return nil }
+        let raw = base.bindMemory(to: UInt8.self, capacity: bytesPerRow * mh)
+
+        var labels = [UInt8](repeating: 0, count: mw * mh)
+        for y in 0..<mh {
+            for x in 0..<mw {
+                labels[y * mw + x] = raw[y * bytesPerRow + x]
+            }
+        }
+        return LabelMap(labels: labels, width: mw, height: mh)
+    }
+
+    /// Union of ALL foreground instances, dilated one pixel — the generic
+    /// carving constraint for a view. Dilation absorbs LiDAR noise (~4 mm) and
+    /// mask-edge tightness so real silhouette-edge points aren't carved off.
+    static func unionMask(from map: LabelMap) -> SegmentMask? {
+        mask(from: map) { $0 != 0 }
+    }
+
+    /// Single instance's silhouette, dilated — the per-food carving constraint
+    /// once the food's instance in a view is known.
+    static func instanceMask(from map: LabelMap, label: UInt8) -> SegmentMask? {
+        guard label != 0 else { return nil }
+        return mask(from: map) { $0 == label }
+    }
+
+    private static func mask(from map: LabelMap, where predicate: (UInt8) -> Bool) -> SegmentMask? {
+        var data = [Bool](repeating: false, count: map.width * map.height)
+        for i in map.labels.indices where predicate(map.labels[i]) {
+            data[i] = true
+        }
+        let grown = dilated(data, width: map.width, height: map.height)
+        let count = grown.lazy.filter { $0 }.count
+        guard count > 100 else { return nil }
+        return SegmentMask(width: map.width, height: map.height, data: grown, pixelCount: count)
+    }
+
+    /// One-pixel 8-neighbour morphological dilation. Internal for testing.
+    static func dilated(_ data: [Bool], width: Int, height: Int) -> [Bool] {
+        var out = data
+        for y in 0..<height {
+            for x in 0..<width where !data[y * width + x] {
+                neighbours: for dy in -1...1 {
+                    for dx in -1...1 {
+                        let nx = x + dx, ny = y + dy
+                        if nx >= 0, nx < width, ny >= 0, ny < height, data[ny * width + nx] {
+                            out[y * width + x] = true
+                            break neighbours
+                        }
+                    }
+                }
+            }
+        }
+        return out
+    }
+
     /// Which food owns a mask pixel. A food is a candidate when the pixel's
     /// instance was chosen for it AND the pixel lies inside its (padded) bbox;
     /// among candidates, the nearest bbox centre wins, with distances scaled

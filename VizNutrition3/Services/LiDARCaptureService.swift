@@ -52,6 +52,15 @@ final class LiDARCaptureService: NSObject {
     /// only the capture-instant frame) yields the densest, most complete mesh.
     private var meshAnchors: [UUID: ARMeshAnchor] = [:]
 
+    /// Secondary viewpoints for visual-hull carving: the latest top-down and
+    /// side snapshots, refreshed sparingly (image conversion isn't free).
+    /// Later snapshots replace earlier ones — tracking is better by then.
+    private var topKeyframe: ViewKeyframe?
+    private var sideKeyframe: ViewKeyframe?
+    private var lastTopKeyframeAt = -1000
+    private var lastSideKeyframeAt = -1000
+    private let keyframeRefreshInterval = 20  // processed frames (~7 s at ~3 Hz)
+
     var isLiDARSupported: Bool {
         ARWorldTrackingConfiguration.supportsSceneReconstruction(.mesh)
     }
@@ -80,6 +89,10 @@ final class LiDARCaptureService: NSObject {
             self.meshAnchors.removeAll(keepingCapacity: true)
             self.detectedPlaneY = nil
             self.processedFrameCount = 0
+            self.topKeyframe = nil
+            self.sideKeyframe = nil
+            self.lastTopKeyframeAt = -1000
+            self.lastSideKeyframeAt = -1000
         }
         frameCounter = 0
     }
@@ -108,6 +121,21 @@ final class LiDARCaptureService: NSObject {
         let frameCloud = buildPointCloud(from: frame, depthData: depthData)
         accumulate(frameCloud.points)
         processedFrameCount += 1
+
+        // Keyframes for visual-hull carving. Camera forward's Y component
+        // classifies the viewpoint: ≤ -0.75 is looking nearly straight down
+        // (top view), (-0.45, 0.1] is a shallow side view. Refresh sparingly —
+        // converting the pixel buffer to UIImage costs ~10–20 ms.
+        let fwdY = -frame.camera.transform.columns.2.y
+        if fwdY <= -0.75, processedFrameCount - lastTopKeyframeAt >= keyframeRefreshInterval {
+            let image = pixelBufferToUIImage(frame.capturedImage)
+            topKeyframe = ViewKeyframe(image: image, camera: frame.camera, imageSize: image.size)
+            lastTopKeyframeAt = processedFrameCount
+        } else if fwdY > -0.45, fwdY <= 0.1, processedFrameCount - lastSideKeyframeAt >= keyframeRefreshInterval {
+            let image = pixelBufferToUIImage(frame.capturedImage)
+            sideKeyframe = ViewKeyframe(image: image, camera: frame.camera, imageSize: image.size)
+            lastSideKeyframeAt = processedFrameCount
+        }
         // Building the preview cloud copies the whole accumulator (up to 300k
         // points) and ships it to the main thread for the Metal view. At ~7 Hz
         // that pressure stalls the main thread during UI transitions; ~2 Hz is
@@ -139,7 +167,9 @@ final class LiDARCaptureService: NSObject {
             for case let m as ARMeshAnchor in frame.anchors { anchorsByID[m.identifier] = m }
             let meshAnchorList = Array(anchorsByID.values)
             let mesh = Self.extractMeshTriangles(from: meshAnchorList)
-            captured = CapturedFrame(pointCloud: cloud, rgbImage: image, camera: frame.camera, meshTriangles: mesh, meshAnchorCount: meshAnchorList.count)
+            let keyframes = [topKeyframe, sideKeyframe].compactMap { $0 }
+            print("[Carve] capture with \(keyframes.count) keyframe(s) (top \(topKeyframe != nil ? "✓" : "–"), side \(sideKeyframe != nil ? "✓" : "–"))")
+            captured = CapturedFrame(pointCloud: cloud, rgbImage: image, camera: frame.camera, meshTriangles: mesh, meshAnchorCount: meshAnchorList.count, keyframes: keyframes)
         }
 
         DispatchQueue.main.async {

@@ -53,4 +53,24 @@ final class SegmentMaskTests: XCTestCase {
         let box = CGRect(x: 0.1, y: 0.1, width: 0.3, height: 0.3)
         XCTAssertNil(FoodMaskService.nearestOwner(nx: 0.9, ny: 0.9, rects: [box], eligible: [true]))
     }
+
+    // MARK: - Dilation (carving edge tolerance)
+
+    func testDilationGrowsByOnePixel() {
+        // Single set pixel at (2,2) of 5×5 → its 8 neighbours become set.
+        var data = [Bool](repeating: false, count: 25)
+        data[2 * 5 + 2] = true
+        let out = FoodMaskService.dilated(data, width: 5, height: 5)
+        XCTAssertEqual(out.filter { $0 }.count, 9)
+        XCTAssertTrue(out[1 * 5 + 1])   // diagonal neighbour
+        XCTAssertTrue(out[2 * 5 + 3])   // side neighbour
+        XCTAssertFalse(out[0 * 5 + 0])  // two steps away untouched
+    }
+
+    func testDilationAtImageEdgeIsSafe() {
+        var data = [Bool](repeating: false, count: 9)
+        data[0] = true  // corner pixel of 3×3
+        let out = FoodMaskService.dilated(data, width: 3, height: 3)
+        XCTAssertEqual(out.filter { $0 }.count, 4)  // corner + its 3 in-bounds neighbours
+    }
 }
