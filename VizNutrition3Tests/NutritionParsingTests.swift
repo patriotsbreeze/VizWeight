@@ -137,6 +137,33 @@ final class NutritionParsingTests: XCTestCase {
         XCTAssertEqual(best?.fdcId, 2, "cooked intent must beat raw even across dataType priority")
     }
 
+    // MARK: - CoFID local fallback tier
+
+    private var cofidService: NutritionService {
+        NutritionService(testCoFIDEntries: [
+            CoFIDEntry(name: "Mango, flesh only, raw", kcal: 62, protein: 0.7, carbs: 14.1, fat: 0.2, fiber: 1.7),
+            CoFIDEntry(name: "Onions, raw", kcal: 38, protein: 1.2, carbs: 7.9, fat: 0.2, fiber: 1.7),
+            CoFIDEntry(name: "Chicken, breast, grilled", kcal: 148, protein: 32, carbs: 0, fat: 2.2, fiber: 0),
+            CoFIDEntry(name: "Chicken, breast, raw", kcal: 106, protein: 24, carbs: 0, fat: 1.1, fiber: 0)
+        ])
+    }
+
+    func testCoFIDMatchesHeadNoun() throws {
+        let n = try XCTUnwrap(cofidService.lookupCoFID(foodName: "raw yellow mango"))
+        XCTAssertEqual(n.calories, 62, accuracy: 1e-9)
+        XCTAssertFalse(n.isEstimate, "CoFID is real lab data, not a guess")
+        XCTAssertEqual(n.matchedDescription, "CoFID: Mango, flesh only, raw")
+    }
+
+    func testCoFIDPrefersMatchingPrepState() throws {
+        let n = try XCTUnwrap(cofidService.lookupCoFID(foodName: "grilled chicken breast"))
+        XCTAssertEqual(n.calories, 148, accuracy: 1e-9, "must pick grilled, not raw")
+    }
+
+    func testCoFIDReturnsNilWithoutHeadNounMatch() {
+        XCTAssertNil(cofidService.lookupCoFID(foodName: "chocolate cake"))
+    }
+
     // MARK: - Fallback flagging
 
     func testFallbackNutritionIsAlwaysFlaggedAsEstimate() {

@@ -48,9 +48,71 @@ struct USDANutrient: Decodable {
     }
 }
 
+/// One row of the bundled CoFID (McCance & Widdowson 2021) extraction.
+struct CoFIDEntry: Decodable {
+    let name: String
+    let kcal: Double
+    let protein: Double
+    let carbs: Double
+    let fat: Double
+    let fiber: Double
+}
+
 final class NutritionService {
     private let session = URLSession.shared
     private var cache: [String: NutritionPer100g] = [:]
+
+    /// CoFID lab-analyzed nutrition (~2,850 foods), bundled — the offline
+    /// fallback tier between USDA and the hardcoded category guesses. Real
+    /// measured data, so matches are NOT flagged as estimates.
+    private lazy var cofidEntries: [CoFIDEntry] = {
+        guard let url = Bundle.main.url(forResource: "CoFIDNutrition", withExtension: "json"),
+              let data = try? Data(contentsOf: url),
+              let rows = try? JSONDecoder().decode([CoFIDEntry].self, from: data) else { return [] }
+        print("[Nutrition] loaded \(rows.count) CoFID entries")
+        return rows
+    }()
+
+    init() {}
+
+    /// Test-only: fixed CoFID list, no bundle.
+    init(testCoFIDEntries: [CoFIDEntry]) {
+        cofidEntries = testCoFIDEntries
+    }
+
+    /// Local CoFID match: head noun required, then prep-state fit, then token
+    /// overlap. Nil when nothing mentions the food's head noun.
+    func lookupCoFID(foodName: String) -> NutritionPer100g? {
+        let heads = Self.headNouns(of: foodName)
+        guard !heads.isEmpty else { return nil }
+        let wantState = preparationIntent(of: foodName)
+        let queryTokens = Set(foodName.lowercased()
+            .components(separatedBy: CharacterSet.alphanumerics.inverted)
+            .filter { !$0.isEmpty })
+
+        var best: (entry: CoFIDEntry, score: Int)? = nil
+        for entry in cofidEntries {
+            let lower = entry.name.lowercased()
+            guard heads.contains(where: { lower.contains($0) }) else { continue }
+            let overlap = queryTokens.filter { lower.contains($0) }.count
+            let prep = prepMismatchPenalty(want: wantState, description: entry.name)
+            let score = overlap * 10 - prep * 15
+            if best == nil || score > best!.score {
+                best = (entry, score)
+            }
+        }
+        guard let match = best?.entry else { return nil }
+        print("[Nutrition] CoFID matched '\(match.name)' for '\(foodName)'")
+        return NutritionPer100g(
+            foodName: foodName,
+            calories: match.kcal,
+            protein: match.protein,
+            carbohydrates: match.carbs,
+            fat: match.fat,
+            fiber: match.fiber,
+            matchedDescription: "CoFID: \(match.name)"
+        )
+    }
 
     func fetchNutrition(for foodName: String) async throws -> NutritionPer100g {
         if let cached = cache[foodName.lowercased()] {
@@ -69,18 +131,34 @@ final class NutritionService {
             throw NutritionError.invalidURL
         }
 
-        let (data, response) = try await session.data(from: url)
+        // Offline / API failure → bundled CoFID before giving up: real lab
+        // data beats both an error and a hardcoded guess.
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await session.data(from: url)
+        } catch {
+            if let cofid = lookupCoFID(foodName: foodName) {
+                cache[foodName.lowercased()] = cofid
+                return cofid
+            }
+            throw error
+        }
 
         guard let httpResponse = response as? HTTPURLResponse,
               httpResponse.statusCode == 200 else {
             let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+            if let cofid = lookupCoFID(foodName: foodName) {
+                cache[foodName.lowercased()] = cofid
+                return cofid
+            }
             throw NutritionError.apiError(statusCode: code)
         }
 
         guard let decoded = try? JSONDecoder().decode(USDASearchResponse.self, from: data),
               !decoded.foods.isEmpty else {
-            print("[Nutrition] USDA returned no foods for '\(foodName)', using fallback")
-            let fallback = fallbackNutrition(for: foodName)
+            print("[Nutrition] USDA returned no foods for '\(foodName)' — trying CoFID")
+            let fallback = lookupCoFID(foodName: foodName) ?? fallbackNutrition(for: foodName)
             cache[foodName.lowercased()] = fallback
             return fallback
         }
@@ -89,10 +167,10 @@ final class NutritionService {
             // No candidate even mentions the food's head noun — a real scan
             // matched "raw yellow mango" to "Onions, yellow, raw" because the
             // modifier tokens ("yellow", "raw") plus dataType priority outvoted
-            // relevance. A flagged category guess is more honest than a
-            // confidently wrong food.
-            print("[Nutrition] No USDA candidate contains head noun of '\(foodName)' — using fallback")
-            let fallback = fallbackNutrition(for: foodName)
+            // relevance. CoFID (real data) beats a flagged category guess,
+            // which beats a confidently wrong food.
+            print("[Nutrition] No USDA candidate contains head noun of '\(foodName)' — trying CoFID")
+            let fallback = lookupCoFID(foodName: foodName) ?? fallbackNutrition(for: foodName)
             cache[foodName.lowercased()] = fallback
             return fallback
         }

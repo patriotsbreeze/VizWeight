@@ -105,12 +105,14 @@ struct MealAnalyzer {
 
         for (segIdx, segment) in segments.enumerated() {
             let name = segment.food.name
-            // Density priors: curated local DB → Aqua-Calc measured → USDA
-            // derived → category fallback. Never nil, so the optimizer always
-            // gets a real prior instead of a generic one.
+            // Density priors: curated local DB → FAO/INFOODS local (offline,
+            // 622 measured densities) → Aqua-Calc → USDA → category fallback.
+            // Never nil, so the optimizer always gets a real prior.
             let entry: DensityEntry
             if let local = densityDB.lookup(foodName: name) {
                 entry = local
+            } else if let fao = densityDB.lookupFAO(foodName: name) {
+                entry = fao
             } else if let aqua = await densityDB.lookupFromAquaCalc(foodName: name) {
                 entry = aqua
             } else if let usda = await densityDB.lookupFromUSDA(foodName: name) {

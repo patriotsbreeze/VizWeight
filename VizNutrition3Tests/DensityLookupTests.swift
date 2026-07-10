@@ -51,6 +51,23 @@ final class DensityLookupTests: XCTestCase {
         XCTAssertNil(service.lookup(foodName: "chocolate lava cake"))
     }
 
+    // MARK: - FAO/INFOODS local tier
+
+    func testFAOTierMatchesAndRequiresHeadNoun() {
+        let svc = DensityDatabaseService(
+            testEntries: [],
+            testFAOEntries: [
+                entry("Watermelon, raw", mean: 0.60),
+                entry("Mustard, yellow, prepared", mean: 1.01)
+            ]
+        )
+        XCTAssertEqual(svc.lookupFAO(foodName: "raw watermelon")?.name, "Watermelon, raw")
+        // "yellow mango" shares only the modifier "yellow" with mustard — must miss.
+        XCTAssertNil(svc.lookupFAO(foodName: "yellow mango"))
+        // Curated list stays empty → main lookup misses too.
+        XCTAssertNil(svc.lookup(foodName: "raw watermelon"))
+    }
+
     func testFallbackEntryCategories() {
         let salad = service.fallbackEntry(for: "caesar salad")
         XCTAssertEqual(salad.density_mean, 0.25, accuracy: 1e-9)

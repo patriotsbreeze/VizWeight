@@ -41,10 +41,19 @@ private struct AquaCalcDensityResult: Decodable {
     }
 }
 
+/// One row of the bundled FAO/INFOODS density extraction (name + g/mL).
+private struct FAODensityRow: Decodable {
+    let name: String
+    let density: Double
+}
+
 final class DensityDatabaseService {
     static let shared = DensityDatabaseService()
 
     private var entries: [DensityEntry] = []
+    /// FAO/INFOODS Density Database v2.0 (622 measured densities), bundled as
+    /// JSON — the offline tier between the curated list and the network APIs.
+    private var faoEntries: [DensityEntry] = []
     // Inner optional caches misses too, so a food that has no remote density
     // isn't re-queried over the network on every scan.
     private var usdaCache: [String: DensityEntry?] = [:]
@@ -59,19 +68,26 @@ final class DensityDatabaseService {
         loadDatabase()
     }
 
-    /// Test-only: build a service over a fixed entry list (no bundle, no network).
-    init(testEntries: [DensityEntry]) {
+    /// Test-only: build a service over fixed entry lists (no bundle, no network).
+    init(testEntries: [DensityEntry], testFAOEntries: [DensityEntry] = []) {
         entries = testEntries
+        faoEntries = testFAOEntries
     }
 
     private func loadDatabase() {
-        guard let url = Bundle.main.url(forResource: "FoodDensityDatabase", withExtension: "json"),
-              let data = try? Data(contentsOf: url),
-              let decoded = try? JSONDecoder().decode([DensityEntry].self, from: data)
-        else {
-            return
+        if let url = Bundle.main.url(forResource: "FoodDensityDatabase", withExtension: "json"),
+           let data = try? Data(contentsOf: url),
+           let decoded = try? JSONDecoder().decode([DensityEntry].self, from: data) {
+            entries = decoded
         }
-        entries = decoded
+        if let url = Bundle.main.url(forResource: "FAODensityDatabase", withExtension: "json"),
+           let data = try? Data(contentsOf: url),
+           let rows = try? JSONDecoder().decode([FAODensityRow].self, from: data) {
+            faoEntries = rows
+                .filter { isPlausibleFoodDensity($0.density) }
+                .map { makeEntry(name: $0.name, density: $0.density) }
+            print("[Density] loaded \(faoEntries.count) FAO/INFOODS entries")
+        }
     }
 
     /// Preparation/state words that describe *how* a food is cooked rather than
@@ -96,8 +112,21 @@ final class DensityDatabaseService {
     /// non-state word ("grape TOMATO", "white RICE cooked"), so a head-noun hit
     /// is weighted above incidental modifier matches.
     func lookup(foodName: String) -> DensityEntry? {
+        match(foodName, in: entries)
+    }
+
+    /// Second local tier: FAO/INFOODS measured densities. A head-noun hit is
+    /// REQUIRED here (unlike the curated list, whose aliases are hand-vetted):
+    /// 622 machine-extracted names contain plenty of modifier-word collisions.
+    func lookupFAO(foodName: String) -> DensityEntry? {
+        guard let hit = match(foodName, in: faoEntries, requireHeadNoun: true) else { return nil }
+        print("[Density] FAO/INFOODS \(String(format: "%.3f", hit.density_mean)) g/cm³ for '\(foodName)' via '\(hit.name)'")
+        return hit
+    }
+
+    private func match(_ foodName: String, in list: [DensityEntry], requireHeadNoun: Bool = false) -> DensityEntry? {
         let lower = foodName.lowercased()
-        if let direct = entries.first(where: { $0.name.lowercased() == lower }) {
+        if let direct = list.first(where: { $0.name.lowercased() == lower }) {
             return direct
         }
 
@@ -108,7 +137,7 @@ final class DensityDatabaseService {
         var bestEntry: DensityEntry?
         var bestScore = 0
         var bestLength = 0
-        for entry in entries {
+        for entry in list {
             let terms: [String] = [entry.name] + (entry.aliases ?? [])
             for term in terms {
                 let termTokens = Set(tokenize(term))
@@ -118,6 +147,7 @@ final class DensityDatabaseService {
                 // Head-noun match dominates; ties break on more shared tokens,
                 // then on the more specific (longer) term.
                 let headHit = (head != nil && termTokens.contains(head!))
+                if requireHeadNoun && !headHit { continue }
                 let score = (headHit ? 100 : 0) + overlap
                 let length = term.count
                 let better = score > bestScore || (score == bestScore && length > bestLength)

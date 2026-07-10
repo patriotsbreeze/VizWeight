@@ -25,3 +25,6 @@ fastlane/report.xml
 fastlane/Preview.html
 fastlane/screenshots
 fastlane/test_output
+
+# Raw source datasets (converted to bundled JSON via scripts/convert_*.py — do not ship)
+datasets/
