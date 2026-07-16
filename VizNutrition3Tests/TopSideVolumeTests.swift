@@ -485,4 +485,25 @@ final class ScanQualityBandTests: XCTestCase {
         XCTAssertFalse(ScanQuality.quick.requiresTwoViews)
         XCTAssertTrue(ScanQuality.topSide.requiresTwoViews)
     }
+
+    /// `.photoOnly` must be capture-identical to `.topOblique` — only the
+    /// weight step differs.
+    func testPhotoOnlyMirrorsTopObliqueGeometry() {
+        XCTAssertEqual(ScanQuality.photoOnly.keyframeBands, ScanQuality.topOblique.keyframeBands)
+        XCTAssertEqual(ScanQuality.photoOnly.latchBands, ScanQuality.topOblique.latchBands)
+        XCTAssertEqual(ScanQuality.photoOnly.minimumCoverage, ScanQuality.topOblique.minimumCoverage)
+    }
+
+    func testPhotoOnlyFlowFlags() {
+        XCTAssertTrue(ScanQuality.photoOnly.requiresTwoViews)
+        XCTAssertTrue(ScanQuality.photoOnly.usesTopSide)
+        XCTAssertTrue(ScanQuality.photoOnly.confirmsFoods)
+        XCTAssertFalse(ScanQuality.photoOnly.requiresWeight)
+    }
+
+    func testRequiresWeightDefaultsTrueForScaleModes() {
+        XCTAssertTrue(ScanQuality.quick.requiresWeight)
+        XCTAssertTrue(ScanQuality.topSide.requiresWeight)
+        XCTAssertTrue(ScanQuality.topOblique.requiresWeight)
+    }
 }

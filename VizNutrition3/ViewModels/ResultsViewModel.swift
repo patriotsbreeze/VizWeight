@@ -119,22 +119,7 @@ final class ResultsViewModel: ObservableObject {
             for (i, result) in results.enumerated() {
                 guard i < components.count else { continue }
                 let food = components[i].food
-                let nutrition: NutritionPer100g
-                do {
-                    nutrition = try await nutritionService.fetchNutrition(for: food.name)
-                } catch {
-                    // Network/API failure: generic guess, explicitly flagged so
-                    // the UI never presents it as real data.
-                    nutrition = NutritionPer100g(
-                        foodName: food.name,
-                        calories: 150,
-                        protein: 10,
-                        carbohydrates: 15,
-                        fat: 5,
-                        fiber: 2,
-                        isEstimate: true
-                    )
-                }
+                let nutrition = await fetchNutritionOrEstimate(for: food.name)
 
                 var comp = components[i]
                 comp.resolvedMassGrams = result.resolvedMassGrams
@@ -182,6 +167,60 @@ final class ResultsViewModel: ObservableObject {
             self.components = resolvedComponents
             self.totalMacros = totalMacros
             self.state = .complete
+        }
+    }
+
+    /// Photo-only flow (no scale): skip the Bayesian optimizer entirely — its
+    /// hard sum constraint needs a weight — and take each item at its density
+    /// prior: mass = ρ_mean × V. No hidden-fat attribution (that signal is the
+    /// scale forcing density above the prior; here Δρ ≡ 0 by construction).
+    /// `scaleWeightGrams` stays 0 so the UI knows no scale anchored the result.
+    func calculateWithoutWeight() {
+        guard case .awaitingWeight = state, !components.isEmpty else { return }
+        state = .fetchingNutrition
+
+        Task {
+            var resolvedComponents: [FoodComponentResult] = []
+            var totalMacros = MealMacros.zero
+
+            for var comp in components {
+                let rho = comp.densityEntry?.density_mean ?? 0.9
+                comp.resolvedMassGrams = comp.volumeCM3 * rho
+                comp.adjustedDensity = rho
+                // No optimizer → no density-clamp signal; confidence is purely
+                // whether the volume was actually measured.
+                comp.volumeConfidenceLow = !comp.volumeMeasured
+                comp.hiddenFatGrams = 0
+
+                let nutrition = await fetchNutritionOrEstimate(for: comp.food.name)
+                comp.nutrition = nutrition
+                let macros = nutrition.scaled(toGrams: comp.resolvedMassGrams)
+                comp.macros = macros
+                totalMacros = totalMacros + macros
+                resolvedComponents.append(comp)
+            }
+
+            self.components = resolvedComponents
+            self.totalMacros = totalMacros
+            self.state = .complete
+        }
+    }
+
+    /// USDA fetch with the generic flagged-estimate fallback on network/API
+    /// failure, so the UI never presents the guess as real data.
+    private func fetchNutritionOrEstimate(for name: String) async -> NutritionPer100g {
+        do {
+            return try await nutritionService.fetchNutrition(for: name)
+        } catch {
+            return NutritionPer100g(
+                foodName: name,
+                calories: 150,
+                protein: 10,
+                carbohydrates: 15,
+                fat: 5,
+                fiber: 2,
+                isEstimate: true
+            )
         }
     }
 

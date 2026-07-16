@@ -77,6 +77,15 @@ struct ResultsView: View {
                         .font(.caption)
                         .foregroundColor(.secondary)
                 }
+            } else {
+                // Photo-only flow: no scale anchored the masses.
+                HStack {
+                    Image(systemName: "camera.viewfinder")
+                        .foregroundColor(.secondary)
+                    Text("Estimated from scan volume — no scale weight")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
             }
         }
         .padding(20)

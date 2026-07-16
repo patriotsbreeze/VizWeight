@@ -4,7 +4,7 @@ import Foundation
 ///
 /// `fwdY = -sin(pitch below horizontal)`: -1.0 is looking straight down,
 /// -0.707 is a 45° oblique view, 0 is looking horizontally across the table.
-struct ViewpointBands {
+struct ViewpointBands: Equatable {
     /// fwdY at or below this classifies as the primary (top) view.
     let topMax: Float
     /// secondaryMin < fwdY <= secondaryMax classifies as the secondary view
@@ -31,14 +31,25 @@ struct ViewpointBands {
 ///   viewpoint is a 45° oblique view instead of a near-horizontal side view.
 ///   Same estimator and carving pipeline — only the guided view geometry differs,
 ///   so the two modes can be compared head-to-head.
+/// - `.photoOnly` is `.topOblique` without the scale: same top + 45° guided
+///   capture, but the weight sheet is skipped and each item's mass comes from
+///   its density-prior mean × measured volume. Fastest flow, lower accuracy —
+///   nothing anchors the total mass.
 enum ScanQuality: Equatable {
     case quick
     case topSide
     case topOblique
+    case photoOnly
 
     /// Two-phase guided capture: gates on both viewpoint latches before capture.
     var requiresTwoViews: Bool {
-        self == .topSide || self == .topOblique
+        self == .topSide || self == .topOblique || self == .photoOnly
+    }
+
+    /// Whether the flow pauses for a scale-weight entry after volumes.
+    /// `.photoOnly` skips the scale: mass = density-prior mean × volume.
+    var requiresWeight: Bool {
+        self != .photoOnly
     }
 
     /// Minimum accumulated coverage before capture is allowed. The guided modes
@@ -47,7 +58,7 @@ enum ScanQuality: Equatable {
     var minimumCoverage: Float {
         switch self {
         case .quick: return 0.4
-        case .topSide, .topOblique: return 0.3
+        case .topSide, .topOblique, .photoOnly: return 0.3
         }
     }
 
@@ -69,7 +80,7 @@ enum ScanQuality: Equatable {
         switch self {
         case .quick, .topSide:
             return ViewpointBands(topMax: -0.75, secondaryMin: -0.45, secondaryMax: 0.1)
-        case .topOblique:
+        case .topOblique, .photoOnly:
             return ViewpointBands(topMax: -0.90, secondaryMin: -0.82, secondaryMax: -0.60)
         }
     }
@@ -83,7 +94,7 @@ enum ScanQuality: Equatable {
         switch self {
         case .quick, .topSide:
             return ViewpointBands(topMax: -0.6, secondaryMin: -0.35, secondaryMax: 1.0)
-        case .topOblique:
+        case .topOblique, .photoOnly:
             return keyframeBands
         }
     }
@@ -96,7 +107,7 @@ enum ScanQuality: Equatable {
             return "Point at the food and hold steady, then capture."
         case .topSide:
             return "Scan the top, then tilt down to the side."
-        case .topOblique:
+        case .topOblique, .photoOnly:
             return "Scan straight down, then tilt to 45°."
         }
     }
@@ -105,7 +116,7 @@ enum ScanQuality: Equatable {
         switch self {
         case .quick: return "Capture Scan"
         case .topSide: return "Capture Top + Side"
-        case .topOblique: return "Capture Top + 45°"
+        case .topOblique, .photoOnly: return "Capture Top + 45°"
         }
     }
 
@@ -118,7 +129,7 @@ enum ScanQuality: Equatable {
     var stepTwoPrompt: String {
         switch self {
         case .quick, .topSide: return "② Now tilt to a side view"
-        case .topOblique: return "② Now tilt back to a 45° angle"
+        case .topOblique, .photoOnly: return "② Now tilt back to a 45° angle"
         }
     }
 
@@ -132,7 +143,7 @@ enum ScanQuality: Equatable {
         switch self {
         case .quick, .topSide:
             return "Step 2: lower the phone to scan the food from the side."
-        case .topOblique:
+        case .topOblique, .photoOnly:
             return "Step 2: tilt the phone to about 45° and keep the food in frame."
         }
     }
@@ -141,14 +152,14 @@ enum ScanQuality: Equatable {
     var secondaryPillLabel: String {
         switch self {
         case .quick, .topSide: return "Side"
-        case .topOblique: return "45°"
+        case .topOblique, .photoOnly: return "45°"
         }
     }
 
     var secondaryPillIcon: String {
         switch self {
         case .quick, .topSide: return "arrow.right.to.line"
-        case .topOblique: return "angle"
+        case .topOblique, .photoOnly: return "angle"
         }
     }
 }

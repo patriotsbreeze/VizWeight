@@ -56,26 +56,34 @@ struct HomeView: View {
                 .preferredColorScheme(.dark)
             }
             .onChange(of: resultsVM.state) { _, state in
-                // Multi-view meal flow: surface the confirm sheet once foods are identified.
-                if case .confirmingFoods = state { showFoodConfirm = true }
+                switch state {
+                case .confirmingFoods:
+                    // Surface the confirm sheet once foods are identified.
+                    showFoodConfirm = true
+                case .awaitingWeight:
+                    // Photo-only flow: volumes are in; compute mass from the
+                    // density priors instead of surfacing the weight sheet.
+                    if !mealQuality.requiresWeight {
+                        resultsVM.calculateWithoutWeight()
+                    }
+                case .complete:
+                    showWeightInput = false   // no-op in the photo-only path
+                    showResults = true
+                default:
+                    break
+                }
             }
             .sheet(isPresented: $showFoodConfirm) {
                 FoodConfirmView(foods: resultsVM.foods, onConfirm: { corrected in
                     showFoodConfirm = false
                     resultsVM.confirmFoods(corrected)
-                    showWeightInput = true
+                    showWeightInput = mealQuality.requiresWeight
                 })
                 .preferredColorScheme(.dark)
             }
             .sheet(isPresented: $showWeightInput) {
                 WeightInputView(resultsVM: resultsVM)
                     .preferredColorScheme(.light)
-                    .onChange(of: resultsVM.state) { _, state in
-                        if case .complete = state {
-                            showWeightInput = false
-                            showResults = true
-                        }
-                    }
             }
             .sheet(isPresented: $showResults) {
                 ResultsView(viewModel: resultsVM, capturedFrame: capturedFrame)
@@ -101,6 +109,12 @@ struct HomeView: View {
                 title: "Top + 45° Scan",
                 subtitle: "Top + 45° oblique sweep — accuracy experiment",
                 action: { mealQuality = .topOblique; showScanner = true }
+            )
+            modeButton(
+                icon: "bolt.badge.camera",
+                title: "Photo Only (No Scale)",
+                subtitle: "Top + 45° scan, no weighing — fastest, lower accuracy",
+                action: { mealQuality = .photoOnly; showScanner = true }
             )
             modeButton(
                 icon: "flame.fill",
