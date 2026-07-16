@@ -53,10 +53,16 @@ final class LiDARCaptureService: NSObject {
     private var meshAnchors: [UUID: ARMeshAnchor] = [:]
 
     /// Secondary viewpoints for visual-hull carving: the latest top-down and
-    /// side snapshots, refreshed sparingly (image conversion isn't free).
-    /// Later snapshots replace earlier ones — tracking is better by then.
+    /// secondary (side or 45° oblique) snapshots, refreshed sparingly (image
+    /// conversion isn't free). Later snapshots replace earlier ones — tracking
+    /// is better by then.
     private var topKeyframe: ViewKeyframe?
     private var sideKeyframe: ViewKeyframe?
+
+    /// Viewpoint classification bands for the two keyframes. Set from the main
+    /// thread before `startSession`, read on the processing queue afterward —
+    /// same pattern as `delegate`.
+    var viewpointBands = ScanQuality.quick.keyframeBands
     private var lastTopKeyframeAt = -1000
     private var lastSideKeyframeAt = -1000
     private let keyframeRefreshInterval = 20  // processed frames (~7 s at ~3 Hz)
@@ -123,15 +129,15 @@ final class LiDARCaptureService: NSObject {
         processedFrameCount += 1
 
         // Keyframes for visual-hull carving. Camera forward's Y component
-        // classifies the viewpoint: ≤ -0.75 is looking nearly straight down
-        // (top view), (-0.45, 0.1] is a shallow side view. Refresh sparingly —
-        // converting the pixel buffer to UIImage costs ~10–20 ms.
+        // classifies the viewpoint; the bands come from the scan mode (top +
+        // shallow side, or top + 45° oblique). Refresh sparingly — converting
+        // the pixel buffer to UIImage costs ~10–20 ms.
         let fwdY = -frame.camera.transform.columns.2.y
-        if fwdY <= -0.75, processedFrameCount - lastTopKeyframeAt >= keyframeRefreshInterval {
+        if viewpointBands.isTop(fwdY), processedFrameCount - lastTopKeyframeAt >= keyframeRefreshInterval {
             let image = pixelBufferToUIImage(frame.capturedImage)
             topKeyframe = ViewKeyframe(image: image, camera: frame.camera, imageSize: image.size)
             lastTopKeyframeAt = processedFrameCount
-        } else if fwdY > -0.45, fwdY <= 0.1, processedFrameCount - lastSideKeyframeAt >= keyframeRefreshInterval {
+        } else if viewpointBands.isSecondary(fwdY), processedFrameCount - lastSideKeyframeAt >= keyframeRefreshInterval {
             let image = pixelBufferToUIImage(frame.capturedImage)
             sideKeyframe = ViewKeyframe(image: image, camera: frame.camera, imageSize: image.size)
             lastSideKeyframeAt = processedFrameCount
@@ -168,7 +174,7 @@ final class LiDARCaptureService: NSObject {
             let meshAnchorList = Array(anchorsByID.values)
             let mesh = Self.extractMeshTriangles(from: meshAnchorList)
             let keyframes = [topKeyframe, sideKeyframe].compactMap { $0 }
-            print("[Carve] capture with \(keyframes.count) keyframe(s) (top \(topKeyframe != nil ? "✓" : "–"), side \(sideKeyframe != nil ? "✓" : "–"))")
+            print("[Carve] capture with \(keyframes.count) keyframe(s) (top \(topKeyframe != nil ? "✓" : "–"), 2nd \(sideKeyframe != nil ? "✓" : "–"))")
             captured = CapturedFrame(pointCloud: cloud, rgbImage: image, camera: frame.camera, meshTriangles: mesh, meshAnchorCount: meshAnchorList.count, keyframes: keyframes)
         }
 

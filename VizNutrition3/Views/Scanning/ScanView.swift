@@ -5,8 +5,9 @@ struct ScanView: View {
     @StateObject private var viewModel = ScanViewModel()
     @State private var showWeightInput = false
     @State private var arViewController: ARScanViewController?
-    /// Two-phase top+side progress (`.topSide` mode). Latch once each viewpoint is
-    /// seen so a quick sweep through both angles satisfies the gate.
+    /// Two-phase guided-capture progress (`.topSide` / `.topOblique`). Latch once
+    /// each viewpoint is seen so a quick sweep through both angles satisfies the
+    /// gate. `sawSide` covers the mode's secondary view (side or 45° oblique).
     @State private var sawTop = false
     @State private var sawSide = false
 
@@ -19,6 +20,7 @@ struct ScanView: View {
 
             if viewModel.isLiDARAvailable {
                 ARViewContainer(
+                    quality: quality,
                     onCapture: { frame in
                         onFrameCaptured?(frame)
                         viewModel.scanState = .captured
@@ -34,9 +36,10 @@ struct ScanView: View {
                         viewModel.tableY = y
                     },
                     onCameraForwardY: { fy in
-                        // Latch top (looking down) and side (looking across) views.
-                        if fy < -0.6 { sawTop = true }
-                        if fy > -0.35 { sawSide = true }
+                        // Latch the mode's primary (top) and secondary viewpoints.
+                        let bands = quality.latchBands
+                        if bands.isTop(fy) { sawTop = true }
+                        if bands.isSecondary(fy) { sawSide = true }
                     },
                     controllerRef: $arViewController
                 )
@@ -96,6 +99,7 @@ struct ScanView: View {
 }
 
 struct ARViewContainer: UIViewControllerRepresentable {
+    var quality: ScanQuality = .quick
     var onCapture: (CapturedFrame) -> Void
     var onCloudUpdate: (PointCloud) -> Void
     var onTableDetected: (Float) -> Void
@@ -104,6 +108,7 @@ struct ARViewContainer: UIViewControllerRepresentable {
 
     func makeUIViewController(context: Context) -> ARScanViewController {
         let vc = ARScanViewController()
+        vc.scanQuality = quality
         vc.onCapture = onCapture
         vc.onPointCloudUpdate = onCloudUpdate
         vc.onTableDetected = onTableDetected
@@ -128,10 +133,10 @@ struct ScanControlsView: View {
     /// cloud yields an under-measured footprint, so we require some depth first.
     private var minimumCoverage: Float { quality.minimumCoverage }
 
-    /// `.topSide` also requires both viewpoints to have been seen; `.quick` gates
-    /// on coverage alone.
+    /// Guided modes also require both viewpoints to have been seen; `.quick`
+    /// gates on coverage alone.
     private var viewpointsSatisfied: Bool {
-        quality != .topSide || (sawTop && sawSide)
+        !quality.requiresTwoViews || (sawTop && sawSide)
     }
 
     private var isReady: Bool {
@@ -142,9 +147,9 @@ struct ScanControlsView: View {
     private var buttonTitle: String {
         if scanState == .processing { return "Processing…" }
         if !tableDetected { return "Finding table…" }
-        if quality == .topSide {
-            if !sawTop { return "① Aim straight down at the food" }
-            if !sawSide { return "② Now tilt to a side view" }
+        if quality.requiresTwoViews {
+            if !sawTop { return quality.stepOnePrompt }
+            if !sawSide { return quality.stepTwoPrompt }
             if depthQuality < minimumCoverage { return "Keep scanning…" }
             return quality.captureHint
         }
@@ -154,9 +159,9 @@ struct ScanControlsView: View {
 
     /// Scanning-phase hint under the status pills.
     private var scanHint: String {
-        guard quality == .topSide else { return quality.guidance }
-        if !sawTop { return "Step 1: hold the phone above the plate, looking straight down." }
-        if !sawSide { return "Step 2: lower the phone to scan the food from the side." }
+        guard quality.requiresTwoViews else { return quality.guidance }
+        if !sawTop { return quality.stepOneHint }
+        if !sawSide { return quality.stepTwoHint }
         return "Both views captured — tap to finish."
     }
 
@@ -175,7 +180,7 @@ struct ScanControlsView: View {
                     value: tableDetected ? "Locked" : "Searching",
                     active: tableDetected
                 )
-                if quality == .topSide {
+                if quality.requiresTwoViews {
                     StatusPill(
                         icon: "arrow.down.to.line",
                         label: "Top",
@@ -183,8 +188,8 @@ struct ScanControlsView: View {
                         active: sawTop
                     )
                     StatusPill(
-                        icon: "arrow.right.to.line",
-                        label: "Side",
+                        icon: quality.secondaryPillIcon,
+                        label: quality.secondaryPillLabel,
                         value: sawSide ? "Done" : "Needed",
                         active: sawSide
                     )

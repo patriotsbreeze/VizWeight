@@ -7,6 +7,8 @@ final class ARScanViewController: UIViewController {
     var onPointCloudUpdate: ((PointCloud) -> Void)?
     var onTableDetected: ((Float) -> Void)?
     var onCameraForwardY: ((Float) -> Void)?
+    /// Set before the view loads; selects the keyframe viewpoint bands.
+    var scanQuality: ScanQuality = .quick
 
     private var arView: ARSCNView!
     private var overlayView: UIView!
@@ -103,6 +105,7 @@ final class ARScanViewController: UIViewController {
     private func setupLiDAR() {
         lidarService = LiDARCaptureService()
         lidarService.delegate = self
+        lidarService.viewpointBands = scanQuality.keyframeBands
     }
 
     func captureNow() {

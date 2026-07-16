@@ -1,5 +1,21 @@
 import Foundation
 
+/// Camera-forward-Y classification bands for the two guided viewpoints.
+///
+/// `fwdY = -sin(pitch below horizontal)`: -1.0 is looking straight down,
+/// -0.707 is a 45° oblique view, 0 is looking horizontally across the table.
+struct ViewpointBands {
+    /// fwdY at or below this classifies as the primary (top) view.
+    let topMax: Float
+    /// secondaryMin < fwdY <= secondaryMax classifies as the secondary view
+    /// (side for `.topSide`, 45° oblique for `.topOblique`).
+    let secondaryMin: Float
+    let secondaryMax: Float
+
+    func isTop(_ fwdY: Float) -> Bool { fwdY <= topMax }
+    func isSecondary(_ fwdY: Float) -> Bool { fwdY > secondaryMin && fwdY <= secondaryMax }
+}
+
 /// Selects how a LiDAR capture is guided and which volume estimator it feeds.
 ///
 /// - `.quick` is the original one-pass capture: point at the food, accumulate a
@@ -11,31 +27,68 @@ import Foundation
 ///   and volume comes from `TopSideVolume`, which integrates elliptical slices
 ///   using width from the top and height from the side. Paired with the food-ID
 ///   confirm step for the most accurate result.
+/// - `.topOblique` is the top + 45° ablation variant of `.topSide`: the second
+///   viewpoint is a 45° oblique view instead of a near-horizontal side view.
+///   Same estimator and carving pipeline — only the guided view geometry differs,
+///   so the two modes can be compared head-to-head.
 enum ScanQuality: Equatable {
     case quick
     case topSide
+    case topOblique
 
-    /// Minimum accumulated coverage before capture is allowed. `.topSide` gates on
-    /// having seen both viewpoints instead (see `ScanControlsView`), so it only
-    /// needs a modest floor to reject an empty cloud.
+    /// Two-phase guided capture: gates on both viewpoint latches before capture.
+    var requiresTwoViews: Bool {
+        self == .topSide || self == .topOblique
+    }
+
+    /// Minimum accumulated coverage before capture is allowed. The guided modes
+    /// gate on having seen both viewpoints instead (see `ScanControlsView`), so
+    /// they only need a modest floor to reject an empty cloud.
     var minimumCoverage: Float {
         switch self {
         case .quick: return 0.4
-        case .topSide: return 0.3
+        case .topSide, .topOblique: return 0.3
         }
     }
 
     /// Whether this mode routes through the food-ID confirm step.
     var confirmsFoods: Bool {
-        self == .topSide
+        requiresTwoViews
     }
 
     /// Whether this mode uses the top+side estimator.
     var usesTopSide: Bool {
-        self == .topSide
+        requiresTwoViews
     }
 
-    /// Static guidance for `.quick`; `.topSide` guidance is phase-dependent and
+    /// Bands `LiDARCaptureService` uses to save the two carve keyframes.
+    /// `.quick`/`.topSide` values reproduce the previously hardcoded thresholds
+    /// exactly. `.topOblique` keeps a ~9° dead zone between top and oblique so
+    /// hand jitter never double-classifies a frame.
+    var keyframeBands: ViewpointBands {
+        switch self {
+        case .quick, .topSide:
+            return ViewpointBands(topMax: -0.75, secondaryMin: -0.45, secondaryMax: 0.1)
+        case .topOblique:
+            return ViewpointBands(topMax: -0.90, secondaryMin: -0.82, secondaryMax: -0.60)
+        }
+    }
+
+    /// Bands `ScanView` uses to latch guidance viewpoints. For `.topOblique`
+    /// they equal `keyframeBands`, so a latched viewpoint guarantees a carve
+    /// keyframe exists. (`.topSide` keeps its historically looser latch — the
+    /// original comparisons were strict `<`/`>`, immaterial for a continuous
+    /// float signal.)
+    var latchBands: ViewpointBands {
+        switch self {
+        case .quick, .topSide:
+            return ViewpointBands(topMax: -0.6, secondaryMin: -0.35, secondaryMax: 1.0)
+        case .topOblique:
+            return keyframeBands
+        }
+    }
+
+    /// Static guidance for `.quick`; guided-mode guidance is phase-dependent and
     /// built in the scan controls.
     var guidance: String {
         switch self {
@@ -43,6 +96,8 @@ enum ScanQuality: Equatable {
             return "Point at the food and hold steady, then capture."
         case .topSide:
             return "Scan the top, then tilt down to the side."
+        case .topOblique:
+            return "Scan straight down, then tilt to 45°."
         }
     }
 
@@ -50,6 +105,50 @@ enum ScanQuality: Equatable {
         switch self {
         case .quick: return "Capture Scan"
         case .topSide: return "Capture Top + Side"
+        case .topOblique: return "Capture Top + 45°"
+        }
+    }
+
+    /// Button title while the first (top) viewpoint is still needed.
+    var stepOnePrompt: String {
+        "① Aim straight down at the food"
+    }
+
+    /// Button title while the second viewpoint is still needed.
+    var stepTwoPrompt: String {
+        switch self {
+        case .quick, .topSide: return "② Now tilt to a side view"
+        case .topOblique: return "② Now tilt back to a 45° angle"
+        }
+    }
+
+    /// Hint under the pills while the first viewpoint is still needed.
+    var stepOneHint: String {
+        "Step 1: hold the phone above the plate, looking straight down."
+    }
+
+    /// Hint under the pills while the second viewpoint is still needed.
+    var stepTwoHint: String {
+        switch self {
+        case .quick, .topSide:
+            return "Step 2: lower the phone to scan the food from the side."
+        case .topOblique:
+            return "Step 2: tilt the phone to about 45° and keep the food in frame."
+        }
+    }
+
+    /// Label and icon for the secondary-viewpoint status pill.
+    var secondaryPillLabel: String {
+        switch self {
+        case .quick, .topSide: return "Side"
+        case .topOblique: return "45°"
+        }
+    }
+
+    var secondaryPillIcon: String {
+        switch self {
+        case .quick, .topSide: return "arrow.right.to.line"
+        case .topOblique: return "angle"
         }
     }
 }

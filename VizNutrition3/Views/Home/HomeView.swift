@@ -97,6 +97,12 @@ struct HomeView: View {
                 action: { mealQuality = .topSide; showScanner = true }
             )
             modeButton(
+                icon: "angle",
+                title: "Top + 45° Scan",
+                subtitle: "Top + 45° oblique sweep — accuracy experiment",
+                action: { mealQuality = .topOblique; showScanner = true }
+            )
+            modeButton(
                 icon: "flame.fill",
                 title: "Track Calories Consumed",
                 subtitle: "Weigh + photo before and after eating",
