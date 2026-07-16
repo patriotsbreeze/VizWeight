@@ -14,6 +14,9 @@ struct HomeView: View {
     /// Quality for the single-meal scanner and the consumed flow respectively.
     @State private var mealQuality: ScanQuality = .quick
     @State private var consumedQuality: ScanQuality = .quick
+    /// Expand/collapse state for the two mode dropdowns.
+    @State private var scanSectionExpanded = true
+    @State private var consumedSectionExpanded = false
 
     var body: some View {
         NavigationView {
@@ -98,37 +101,76 @@ struct HomeView: View {
 
     private var modeButtons: some View {
         VStack(spacing: 12) {
-            modeButton(
-                icon: "cube.transparent",
-                title: "Precise Scan Meal",
-                subtitle: "Top + side scan + confirm items — most accurate",
-                action: { mealQuality = .topSide; showScanner = true }
+            modeSection(
+                title: "Scan a Meal",
+                caption: "One plate, as served",
+                icon: "camera.viewfinder",
+                isExpanded: $scanSectionExpanded,
+                subtitle: { $0.mealSubtitle },
+                select: { mealQuality = $0; showScanner = true }
             )
-            modeButton(
-                icon: "angle",
-                title: "Top + 45° Scan",
-                subtitle: "Top + 45° oblique sweep — accuracy experiment",
-                action: { mealQuality = .topOblique; showScanner = true }
-            )
-            modeButton(
-                icon: "bolt.badge.camera",
-                title: "Photo Only (No Scale)",
-                subtitle: "Top + 45° scan, no weighing — fastest, lower accuracy",
-                action: { mealQuality = .photoOnly; showScanner = true }
-            )
-            modeButton(
+            modeSection(
+                title: "Track Consumed (Before/After)",
+                caption: "Scan before and after eating",
                 icon: "flame.fill",
-                title: "Track Calories Consumed",
-                subtitle: "Weigh + photo before and after eating",
-                action: { consumedQuality = .quick; showConsumed = true }
-            )
-            modeButton(
-                icon: "flame.circle",
-                title: "Precise Track Consumed",
-                subtitle: "Before/after with top + side scans + confirm — most accurate",
-                action: { consumedQuality = .topSide; showConsumed = true }
+                isExpanded: $consumedSectionExpanded,
+                subtitle: { $0.consumedSubtitle },
+                select: { consumedQuality = $0; showConsumed = true }
             )
         }
+    }
+
+    /// Expandable dropdown card holding one mode row per `ScanQuality`.
+    private func modeSection(
+        title: String,
+        caption: String,
+        icon: String,
+        isExpanded: Binding<Bool>,
+        subtitle: @escaping (ScanQuality) -> String,
+        select: @escaping (ScanQuality) -> Void
+    ) -> some View {
+        VStack(spacing: 0) {
+            Button(action: {
+                withAnimation(.easeInOut(duration: 0.2)) { isExpanded.wrappedValue.toggle() }
+            }) {
+                HStack(spacing: 12) {
+                    Image(systemName: icon)
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundColor(.vizGreen)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(title)
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundColor(.vizText)
+                        Text(caption)
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
+                    Spacer()
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundColor(.secondary)
+                        .rotationEffect(.degrees(isExpanded.wrappedValue ? 180 : 0))
+                }
+                .padding(16)
+                .contentShape(Rectangle())
+            }
+            if isExpanded.wrappedValue {
+                VStack(spacing: 10) {
+                    ForEach(ScanQuality.allCases, id: \.self) { quality in
+                        modeButton(
+                            icon: quality.modeIcon,
+                            title: quality.displayName,
+                            subtitle: subtitle(quality),
+                            action: { select(quality) }
+                        )
+                    }
+                }
+                .padding([.horizontal, .bottom], 12)
+            }
+        }
+        .background(Color.vizCard)
+        .cornerRadius(20)
+        .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.vizGreen.opacity(0.35), lineWidth: 1))
     }
 
     private func modeButton(icon: String, title: String, subtitle: String, action: @escaping () -> Void) -> some View {
@@ -151,7 +193,7 @@ struct HomeView: View {
             }
             .foregroundColor(.vizGreen)
             .padding(16)
-            .background(Color.vizCard)
+            .background(Color.vizBackground)
             .cornerRadius(16)
             .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.vizGreen.opacity(0.35), lineWidth: 1))
         }

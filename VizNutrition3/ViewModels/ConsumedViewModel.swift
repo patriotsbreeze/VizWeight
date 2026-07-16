@@ -32,8 +32,10 @@ final class ConsumedViewModel: ObservableObject {
 
     @Published var step: Step = .scanBefore
 
-    /// Multi-view mode gates whether each scan routes through a food-ID confirm
-    /// step; quick mode skips it. Set by `ConsumedFlowView` before scanning.
+    /// Scan quality for both captures. Set by `ConsumedFlowView` before scanning.
+    /// Picks the volume estimator (`usesTopSide`) and gates the weigh-in steps:
+    /// a no-scale quality (`!requiresWeight`) skips both weigh screens and
+    /// derives consumed mass from the before/after volume change instead.
     var quality: ScanQuality = .quick
 
     /// Foods awaiting user confirmation in the current confirm step.
@@ -72,7 +74,8 @@ final class ConsumedViewModel: ObservableObject {
 
     func confirmBeforeFoods(_ foods: [FoodIdentification]) {
         beforeFoods = foods
-        step = .weighBefore
+        // Photo-only skips the scale entirely.
+        step = quality.requiresWeight ? .weighBefore : .scanAfter
     }
 
     func setBeforeWeight(_ grams: Double) {
@@ -87,7 +90,11 @@ final class ConsumedViewModel: ObservableObject {
 
     func confirmAfterFoods(_ foods: [FoodIdentification]) {
         afterFoods = foods
-        step = .weighAfter
+        if quality.requiresWeight {
+            step = .weighAfter
+        } else {
+            compute()
+        }
     }
 
     private enum Phase { case before, after }
@@ -131,17 +138,20 @@ final class ConsumedViewModel: ObservableObject {
     // MARK: - Core computation
 
     func compute() {
+        let usesScale = quality.requiresWeight
         // Same plate both weigh-ins → plate cancels: consumed mass is the exact difference.
-        let consumed = weightBeforeGrams - weightAfterGrams
-        guard consumed > 0 else {
-            step = .error("The 'after' weight must be less than the 'before' weight. Re-weigh with the same plate.")
-            return
+        let scaleConsumed = weightBeforeGrams - weightAfterGrams
+        if usesScale {
+            guard scaleConsumed > 0 else {
+                step = .error("The 'after' weight must be less than the 'before' weight. Re-weigh with the same plate.")
+                return
+            }
+            consumedMassGrams = scaleConsumed   // no-weight total is set once volumes are in
         }
         guard let beforeFrame else {
             step = .error("Missing the before-meal scan.")
             return
         }
-        consumedMassGrams = consumed
         step = .computing
 
         let beforeFoods = self.beforeFoods
@@ -184,15 +194,31 @@ final class ConsumedViewModel: ObservableObject {
                     }
                 }
 
-                // Decide hybrid vs proportional.
-                let beforeKeys = Set(before.map { self.canonicalKey($0.food.name) })
-                let matchedKeys = beforeKeys.intersection(afterVolByKey.keys)
-                let matchFraction = beforeKeys.isEmpty ? 0 : Double(matchedKeys.count) / Double(beforeKeys.count)
-                var hybrid = matchFraction >= 0.5 && !afterVolByKey.isEmpty
-
-                let result = self.attribute(before: before, afterVolByKey: afterVolByKey,
-                                            consumedMass: consumed, hybrid: hybrid)
-                hybrid = result.hybrid
+                // Attribute per-food consumed masses.
+                let consumedMasses: [Double]
+                let hybrid: Bool
+                if usesScale {
+                    // Decide hybrid vs proportional, then split the scale total.
+                    let beforeKeys = Set(before.map { self.canonicalKey($0.food.name) })
+                    let matchedKeys = beforeKeys.intersection(afterVolByKey.keys)
+                    let matchFraction = beforeKeys.isEmpty ? 0 : Double(matchedKeys.count) / Double(beforeKeys.count)
+                    let wantHybrid = matchFraction >= 0.5 && !afterVolByKey.isEmpty
+                    let result = self.attribute(before: before, afterVolByKey: afterVolByKey,
+                                                consumedMass: scaleConsumed, hybrid: wantHybrid)
+                    consumedMasses = result.consumedMasses
+                    hybrid = result.hybrid
+                } else {
+                    // No scale: each food's consumed mass comes straight from
+                    // its own before/after volume change.
+                    consumedMasses = self.volumeConsumedMasses(before: before, afterVolByKey: afterVolByKey)
+                    let total = consumedMasses.reduce(0, +)
+                    guard total > 0 else {
+                        self.step = .error("The after scan shows as much food as the before scan — nothing appears to have been eaten. Rescan the leftovers, or use a mode with a scale.")
+                        return
+                    }
+                    self.consumedMassGrams = total
+                    hybrid = true   // per-food by construction
+                }
 
                 // Per-food masses → nutrition → macros.
                 var consumedTotal = MealMacros.zero
@@ -200,7 +226,7 @@ final class ConsumedViewModel: ObservableObject {
                 var comps: [ConsumedComponent] = []
 
                 for (i, c) in before.enumerated() {
-                    let consumedMass = result.consumedMasses[i]
+                    let consumedMass = consumedMasses[i]
                     let rho = c.densityEntry?.density_mean ?? 0.9
                     let servedMass = c.volumeCM3 * rho
 
@@ -273,6 +299,21 @@ final class ConsumedViewModel: ObservableObject {
             ? weights.map { consumedMass * $0 / sum }
             : Array(repeating: consumedMass / Double(max(before.count, 1)), count: before.count)
         return (masses, useHybrid)
+    }
+
+    /// Per-food consumed masses when no scale anchors the total (photo-only):
+    /// consumed_i = max(0, volumeBefore_i − volumeAfter_i) × density-prior mean.
+    /// A food missing from the after scan reads as 0 cm³ left — it was finished,
+    /// which matches the empty-plate reality. Pure function (testable).
+    nonisolated func volumeConsumedMasses(
+        before: [FoodComponentResult],
+        afterVolByKey: [String: Double]
+    ) -> [Double] {
+        before.map { c in
+            let rho = c.densityEntry?.density_mean ?? 0.9
+            let vAfter = afterVolByKey[canonicalKey(c.food.name)] ?? 0
+            return max(0, c.volumeCM3 - vAfter) * rho
+        }
     }
 
     /// Canonical food key for matching before/after items (uses density-DB name/aliases).

@@ -35,7 +35,7 @@ struct ViewpointBands: Equatable {
 ///   capture, but the weight sheet is skipped and each item's mass comes from
 ///   its density-prior mean × measured volume. Fastest flow, lower accuracy —
 ///   nothing anchors the total mass.
-enum ScanQuality: Equatable {
+enum ScanQuality: Equatable, CaseIterable {
     case quick
     case topSide
     case topOblique
@@ -96,6 +96,46 @@ enum ScanQuality: Equatable {
             return ViewpointBands(topMax: -0.6, secondaryMin: -0.35, secondaryMax: 1.0)
         case .topOblique, .photoOnly:
             return keyframeBands
+        }
+    }
+
+    /// Home-screen row title, shared by the meal and consumed sections.
+    var displayName: String {
+        switch self {
+        case .quick:      return "Quick Scan"
+        case .topSide:    return "Top + Side"
+        case .topOblique: return "Top + 45°"
+        case .photoOnly:  return "Photo Only (No Scale)"
+        }
+    }
+
+    /// Home-screen row icon.
+    var modeIcon: String {
+        switch self {
+        case .quick:      return "camera.viewfinder"
+        case .topSide:    return "cube.transparent"
+        case .topOblique: return "angle"
+        case .photoOnly:  return "bolt.badge.camera"
+        }
+    }
+
+    /// Row subtitle in the single-meal home section.
+    var mealSubtitle: String {
+        switch self {
+        case .quick:      return "One-pass scan + weigh — fastest with a scale"
+        case .topSide:    return "Top + side scan + confirm items — most accurate"
+        case .topOblique: return "Top + 45° oblique sweep — accuracy experiment"
+        case .photoOnly:  return "Top + 45° scan, no weighing — fastest, lower accuracy"
+        }
+    }
+
+    /// Row subtitle in the before/after consumed home section.
+    var consumedSubtitle: String {
+        switch self {
+        case .quick:      return "Weigh + photo before and after eating"
+        case .topSide:    return "Before/after top + side scans + confirm — most accurate"
+        case .topOblique: return "Before/after top + 45° sweeps"
+        case .photoOnly:  return "No weighing — consumed from before/after volume change"
         }
     }
 

@@ -47,9 +47,11 @@ struct ConsumedResultsView: View {
             }
 
             HStack(spacing: 8) {
-                Image(systemName: "scalemass")
+                Image(systemName: vm.quality.requiresWeight ? "scalemass" : "camera.viewfinder")
                     .foregroundColor(.secondary)
-                Text("Ate \(String(format: "%.0f", vm.consumedMassGrams))g  ·  \(vm.usedHybrid ? "per-food estimate" : "proportional estimate")")
+                Text(vm.quality.requiresWeight
+                    ? "Ate \(String(format: "%.0f", vm.consumedMassGrams))g  ·  \(vm.usedHybrid ? "per-food estimate" : "proportional estimate")"
+                    : "Ate ~\(String(format: "%.0f", vm.consumedMassGrams))g — estimated from scan volumes, no scale")
                     .font(.caption)
                     .foregroundColor(.secondary)
             }
