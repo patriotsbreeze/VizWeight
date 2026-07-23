@@ -1,0 +1,9 @@
+# Dependencies
+node_modules/
+
+# Remotion cache + render output
+out/
+.remotion/
+
+# Logs
+npm-debug.log*
