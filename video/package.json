@@ -1,0 +1,22 @@
+{
+  "name": "viznutrition-demo-video",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Animated explainer video for VizNutrition3 (Remotion).",
+  "scripts": {
+    "studio": "remotion studio",
+    "render": "remotion render DemoVideo out/viznutrition-demo.mp4",
+    "render-appstore": "remotion render DemoVideoShort out/viznutrition-appstore.mp4",
+    "upgrade": "remotion upgrade"
+  },
+  "dependencies": {
+    "@remotion/cli": "4.0.498",
+    "react": "19.2.0",
+    "react-dom": "19.2.0",
+    "remotion": "4.0.498"
+  },
+  "devDependencies": {
+    "@types/react": "^19.0.0",
+    "typescript": "^5.6.3"
+  }
+}
