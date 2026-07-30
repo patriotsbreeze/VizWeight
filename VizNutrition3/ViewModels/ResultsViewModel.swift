@@ -8,10 +8,14 @@ final class ResultsViewModel: ObservableObject {
     @Published var components: [FoodComponentResult] = []
     @Published var totalMacros: MealMacros = .zero
     @Published var scaleWeightGrams: Double = 0
+    /// How the photo-only masses were derived — drives the results caption.
+    /// Stays `.none` for weighted flows.
+    @Published var photoOnlyFusionState: PhotoOnlyFusionState = .none
 
     private let nutritionService = NutritionService()
     private let bayesianOptimizer = BayesianOptimizer()
     private let analyzer = MealAnalyzer()
+    private let portionService = PortionEstimationService()
 
     /// Frame held between the identify and volume steps so volumes can be
     /// computed against the user-corrected foods.
@@ -171,26 +175,62 @@ final class ResultsViewModel: ObservableObject {
     }
 
     /// Photo-only flow (no scale): skip the Bayesian optimizer entirely — its
-    /// hard sum constraint needs a weight — and take each item at its density
-    /// prior: mass = ρ_mean × V. No hidden-fat attribution (that signal is the
-    /// scale forcing density above the prior; here Δρ ≡ 0 by construction).
+    /// hard sum constraint needs a weight. Mass per item is a fusion of the
+    /// per-item support-base volume × density prior (geometry) and a Gemini
+    /// portion-size estimate (the missing scale's soft stand-in); either signal
+    /// alone degrades gracefully to the other. No hidden-fat attribution (that
+    /// signal is the scale forcing density above the prior).
     /// `scaleWeightGrams` stays 0 so the UI knows no scale anchored the result.
     func calculateWithoutWeight() {
         guard case .awaitingWeight = state, !components.isEmpty else { return }
-        state = .fetchingNutrition
+        state = .optimizing
 
         Task {
+            // LLM portion anchor — photo-only exclusive (this function's sole
+            // call site is HomeView's !requiresWeight branch, so the extra
+            // Gemini call structurally cannot run in a weighted mode). Any
+            // failure → all-nil estimates → geometry-only masses, exactly the
+            // pre-fusion behavior.
+            var estimates = [PortionEstimate?](repeating: nil, count: components.count)
+            if let frame = pendingFrame,
+               let fetched = try? await portionService.estimatePortions(
+                   image: frame.rgbImage, items: components.map(\.food)),
+               fetched.count == components.count {
+                estimates = fetched
+            }
+
+            let inputs = components.enumerated().map { i, comp in
+                PhotoOnlyFusion.ItemInput(
+                    // Prefer the per-item support-base volume: with no scale to
+                    // absorb it, a too-low global base otherwise turns straight
+                    // into phantom grams.
+                    volumeCM3: comp.volumeCM3PhotoOnly > 0 ? comp.volumeCM3PhotoOnly : comp.volumeCM3,
+                    densityMean: comp.densityEntry?.density_mean ?? 0.9,
+                    volumeMeasured: comp.volumeMeasured,
+                    llmGrams: estimates[i]?.grams
+                )
+            }
+            let fused = PhotoOnlyFusion.fuse(items: inputs)
+
+            let anyLLM = fused.contains { $0.usedLLM }
+            let anyDisagree = fused.contains { $0.usedLLM && $0.lowConfidence }
+            photoOnlyFusionState = anyLLM
+                ? (anyDisagree ? .fusedLowConfidence : .fused)
+                : .geometryOnly
+
+            state = .fetchingNutrition
             var resolvedComponents: [FoodComponentResult] = []
             var totalMacros = MealMacros.zero
 
-            for var comp in components {
-                let rho = comp.densityEntry?.density_mean ?? 0.9
-                comp.resolvedMassGrams = comp.volumeCM3 * rho
-                comp.adjustedDensity = rho
-                // No optimizer → no density-clamp signal; confidence is purely
-                // whether the volume was actually measured.
-                comp.volumeConfidenceLow = !comp.volumeMeasured
+            for (i, out) in fused.enumerated() {
+                var comp = components[i]
+                let vol = inputs[i].volumeCM3
+                comp.volumeCM3 = vol   // display/persistence coherence; legacy value survives in volumeDebug
+                comp.resolvedMassGrams = out.massGrams
+                comp.adjustedDensity = vol > 0 ? out.massGrams / vol : inputs[i].densityMean
+                comp.volumeConfidenceLow = out.lowConfidence || !comp.volumeMeasured
                 comp.hiddenFatGrams = 0
+                if !out.debug.isEmpty { comp.volumeDebug += out.debug }
 
                 let nutrition = await fetchNutritionOrEstimate(for: comp.food.name)
                 comp.nutrition = nutrition
@@ -230,7 +270,19 @@ final class ResultsViewModel: ObservableObject {
         components = []
         totalMacros = .zero
         scaleWeightGrams = 0
+        photoOnlyFusionState = .none
     }
+}
+
+/// How photo-only masses were derived — `.none` outside the photo-only flow.
+enum PhotoOnlyFusionState: Equatable {
+    case none
+    /// Geometry and the LLM portion estimate agreed; masses are the blend.
+    case fused
+    /// They disagreed strongly for at least one item — result leans on the LLM.
+    case fusedLowConfidence
+    /// The portion call failed; masses are volume × density prior alone.
+    case geometryOnly
 }
 
 struct FoodComponentResult: Identifiable {
@@ -243,6 +295,11 @@ struct FoodComponentResult: Identifiable {
     /// False when the scan produced too few points (or every estimator read ~0)
     /// and `volumeCM3` is a stand-in, not a measurement.
     var volumeMeasured: Bool = true
+    /// Volume integrated to the per-item local support base (plate/table height
+    /// measured beside this item) instead of the global table plane. Read ONLY
+    /// by the no-scale (photo-only) mass paths; weighted flows read `volumeCM3`.
+    /// 0 when no correction was computed.
+    var volumeCM3PhotoOnly: Double = 0
     var resolvedMassGrams: Double = 0
     var adjustedDensity: Double = 0
     var nutrition: NutritionPer100g? = nil

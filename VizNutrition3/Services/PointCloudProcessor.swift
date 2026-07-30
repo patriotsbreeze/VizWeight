@@ -96,4 +96,111 @@ final class PointCloudProcessor {
         // Centre of the most-populated bin.
         return (Float(bin) + 0.5) * binSize
     }
+
+    /// The support surface an item actually rests on, measured per item.
+    ///
+    /// The global table plane can lock 2–3 cm below the true support (dark
+    /// reflective counters return noisy depth; food often sits on a plate above
+    /// the table). Every base-integrating estimator then fills a phantom column
+    /// of footprint × offset under the food — an additive error the scale weight
+    /// absorbs in weighted modes but that passes straight into the photo-only
+    /// mass. This measures the plate/table height from a ring of scene points
+    /// directly around the item's footprint, falling back to the item's own
+    /// visible floor when nothing beside it returned depth.
+    struct LocalSupport {
+        let baseY: Float           // corrected integration base
+        let source: Source
+        let raisedM: Float         // baseY − globalBaseY (0 when unchanged)
+        enum Source: String { case ring, itemFloor, global }
+    }
+
+    /// Raise-only: never returns a base below `globalBaseY`, and never above the
+    /// item's own floor — so a corrected volume can only shrink, matching the
+    /// one-sided failure mode (a too-low base always over-reads).
+    func detectLocalSupportY(
+        item: PointCloud,
+        scene: PointCloud,
+        globalBaseY: Float,
+        deadZone: Float = 0.006,
+        cellSize: Float = 0.01,
+        ringInnerDilate: Int = 2,
+        ringOuterDilate: Int = 5
+    ) -> LocalSupport {
+        let unchanged = LocalSupport(baseY: globalBaseY, source: .global, raisedM: 0)
+        guard item.points.count >= 20 else { return unchanged }
+
+        // Item floor: 5th-percentile Y, robust to a few low fliers.
+        let itemYs = item.points.map { $0.position.y }.sorted()
+        let itemFloorY = itemYs[Int(Double(itemYs.count - 1) * 0.05)]
+
+        struct GridCell: Hashable { let x: Int; let z: Int }
+        func cell(_ p: SIMD3<Float>) -> GridCell {
+            GridCell(x: Int(floor(p.x / cellSize)), z: Int(floor(p.z / cellSize)))
+        }
+        func dilate(_ cells: Set<GridCell>, by r: Int) -> Set<GridCell> {
+            var out = Set<GridCell>()
+            for c in cells {
+                for dx in -r...r {
+                    for dz in -r...r { out.insert(GridCell(x: c.x + dx, z: c.z + dz)) }
+                }
+            }
+            return out
+        }
+        var footprint = Set<GridCell>()
+        for p in item.points { footprint.insert(cell(p.position)) }
+        let annulus = dilate(footprint, by: ringOuterDilate)
+            .subtracting(dilate(footprint, by: ringInnerDilate))
+
+        // Support candidates beside the item. The band's upper bound (item floor
+        // + 1 cm) is the robustness trick: a support surface cannot be above the
+        // item's bottom, so neighbouring food bulk and bowl rims are excluded,
+        // while a neighbour's own contact ring at plate height reinforces the
+        // correct mode.
+        let bandLow = globalBaseY - 0.005
+        let bandHigh = itemFloorY + 0.010
+        var ringYs: [Float] = []
+        for p in scene.points {
+            let y = p.position.y
+            guard y >= bandLow, y <= bandHigh else { continue }
+            if annulus.contains(cell(p.position)) { ringYs.append(y) }
+        }
+
+        var candidate: Float
+        var source: LocalSupport.Source
+        var ringY: Float? = nil
+        if ringYs.count >= 40, let minY = ringYs.min() {
+            // Mode of a 3 mm histogram (detectTablePlaneY style), but the winning
+            // 2-bin window must hold ≥20% of ring points — diffuse multipath
+            // noise on a reflective counter can't fake a surface.
+            let binSize: Float = 0.003
+            var bins: [Int: Int] = [:]
+            for y in ringYs { bins[Int((y - minY) / binSize), default: 0] += 1 }
+            var bestBin = 0
+            var bestCount = -1
+            for b in bins.keys {
+                let windowCount = (bins[b] ?? 0) + (bins[b + 1] ?? 0)
+                if windowCount > bestCount { bestCount = windowCount; bestBin = b }
+            }
+            if bestCount * 5 >= ringYs.count {
+                ringY = minY + (Float(bestBin) + 1.0) * binSize  // window centre
+            }
+        }
+        if let ringY {
+            candidate = ringY
+            source = .ring
+        } else {
+            // Nothing usable beside the item (dark table swallowed the LiDAR
+            // return): the item's own visible floor is the only evidence left.
+            // ε = the 5 mm global-cut tolerance plus margin, so contact points
+            // shaved by that cut don't make the floor read high.
+            candidate = itemFloorY - 0.008
+            source = .itemFloor
+        }
+
+        // Raise-only, and never above the item's own floor (small margin for
+        // floor-percentile noise).
+        let clamped = min(candidate, itemFloorY + 0.003)
+        guard clamped - globalBaseY > deadZone else { return unchanged }
+        return LocalSupport(baseY: clamped, source: source, raisedM: clamped - globalBaseY)
+    }
 }

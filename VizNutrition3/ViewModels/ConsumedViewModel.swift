@@ -139,6 +139,12 @@ final class ConsumedViewModel: ObservableObject {
 
     func compute() {
         let usesScale = quality.requiresWeight
+        // Volume selector: no-scale flows read the per-item support-base volume
+        // (nothing else absorbs a too-low global base plane); weighted flows
+        // keep the legacy volume so their numbers are byte-identical.
+        let volumeOf: (FoodComponentResult) -> Double = usesScale
+            ? { $0.volumeCM3 }
+            : { $0.volumeCM3PhotoOnly > 0 ? $0.volumeCM3PhotoOnly : $0.volumeCM3 }
         // Same plate both weigh-ins → plate cancels: consumed mass is the exact difference.
         let scaleConsumed = weightBeforeGrams - weightAfterGrams
         if usesScale {
@@ -190,7 +196,7 @@ final class ConsumedViewModel: ObservableObject {
                 if let after = afterResult {
                     for a in after {
                         let key = self.canonicalKey(a.food.name)
-                        afterVolByKey[key, default: 0] += a.volumeCM3
+                        afterVolByKey[key, default: 0] += volumeOf(a)
                     }
                 }
 
@@ -210,7 +216,7 @@ final class ConsumedViewModel: ObservableObject {
                 } else {
                     // No scale: each food's consumed mass comes straight from
                     // its own before/after volume change.
-                    consumedMasses = self.volumeConsumedMasses(before: before, afterVolByKey: afterVolByKey)
+                    consumedMasses = self.volumeConsumedMasses(before: before, afterVolByKey: afterVolByKey, volumeOf: volumeOf)
                     let total = consumedMasses.reduce(0, +)
                     guard total > 0 else {
                         self.step = .error("The after scan shows as much food as the before scan — nothing appears to have been eaten. Rescan the leftovers, or use a mode with a scale.")
@@ -228,7 +234,7 @@ final class ConsumedViewModel: ObservableObject {
                 for (i, c) in before.enumerated() {
                     let consumedMass = consumedMasses[i]
                     let rho = c.densityEntry?.density_mean ?? 0.9
-                    let servedMass = c.volumeCM3 * rho
+                    let servedMass = volumeOf(c) * rho
 
                     let nutrition = await self.nutrition(for: c.food.name)
                     let cMacros = nutrition.scaled(toGrams: consumedMass)
@@ -242,7 +248,7 @@ final class ConsumedViewModel: ObservableObject {
                         consumedMacros: cMacros,
                         servedMassGrams: servedMass,
                         servedMacros: sMacros,
-                        volumeBeforeCM3: c.volumeCM3,
+                        volumeBeforeCM3: volumeOf(c),
                         volumeAfterCM3: afterVolByKey[self.canonicalKey(c.food.name)] ?? 0
                     ))
                 }
@@ -307,12 +313,13 @@ final class ConsumedViewModel: ObservableObject {
     /// which matches the empty-plate reality. Pure function (testable).
     nonisolated func volumeConsumedMasses(
         before: [FoodComponentResult],
-        afterVolByKey: [String: Double]
+        afterVolByKey: [String: Double],
+        volumeOf: (FoodComponentResult) -> Double = { $0.volumeCM3 }
     ) -> [Double] {
         before.map { c in
             let rho = c.densityEntry?.density_mean ?? 0.9
             let vAfter = afterVolByKey[canonicalKey(c.food.name)] ?? 0
-            return max(0, c.volumeCM3 - vAfter) * rho
+            return max(0, volumeOf(c) - vAfter) * rho
         }
     }
 

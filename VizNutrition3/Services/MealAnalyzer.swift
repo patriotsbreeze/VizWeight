@@ -102,6 +102,10 @@ struct MealAnalyzer {
         var densities = [DensityEntry?](repeating: nil, count: segments.count)
         var debugs = [String](repeating: "", count: segments.count)
         var measured = [Bool](repeating: false, count: segments.count)
+        // Photo-only counterfactual: same estimator chain, per-item support base
+        // (see detectLocalSupportY). Computed for every mode but READ only by the
+        // no-scale mass paths — weighted flows keep using `volumes`.
+        var photoVolumes = [Double](repeating: 0, count: segments.count)
 
         for (segIdx, segment) in segments.enumerated() {
             let name = segment.food.name
@@ -303,6 +307,30 @@ struct MealAnalyzer {
                 // tethered Xcode console.
                 dbg += " · oh \(r.overhang ? "Y" : "N") fill \(String(format: "%.2f", r.fill)) asp \(String(format: "%.2f", r.aspect)) tall \(String(format: "%.2f", r.tallRatio))"
             }
+
+            // Photo-only counterfactual volume: re-integrate from the item's own
+            // support surface when it sits meaningfully above the global base.
+            // Input is segmentBaseY (not tableY) so this composes raise-only on
+            // top of a shed-detected plate. Logged for every mode — a weighted
+            // validation scan then carries both the scale ground truth and the
+            // photo-only counterfactual (`pvol`) per item.
+            var photoVolume = volumes[segIdx]
+            if let gBase = segmentBaseY {
+                let support = processor.detectLocalSupportY(
+                    item: cleanCloud, scene: frame.pointCloud, globalBaseY: gBase)
+                if support.raisedM > 0 {
+                    photoVolume = photoOnlyVolume(
+                        cleanCloud: cleanCloud, baseY: support.baseY, useTopSide: useTopSide,
+                        meshTriangles: frame.meshTriangles, entry: entry,
+                        isGranular: segment.food.isGranular)
+                    photoVolume = max(photoVolume, 0.1)
+                    dbg += String(format: " · pbase %.3f(+%.0fmm %@) pvol %.0f",
+                                  support.baseY, support.raisedM * 1000,
+                                  support.source.rawValue, photoVolume)
+                }
+            }
+            photoVolumes[segIdx] = photoVolume
+
             debugs[segIdx] = dbg
         }
 
@@ -319,8 +347,16 @@ struct MealAnalyzer {
                 print("[Analyze] '\(segments[i].food.name)': volume not measured — substituting mean \(String(format: "%.1f", meanVolume)) cm³")
             }
         }
+        // Mirror the stand-in substitution for the photo-only counterfactual.
+        let measuredPhotoVolumes = zip(photoVolumes, measured).filter { $0.1 }.map { $0.0 }
+        if !measuredPhotoVolumes.isEmpty {
+            let meanPhotoVolume = measuredPhotoVolumes.reduce(0, +) / Double(measuredPhotoVolumes.count)
+            for i in photoVolumes.indices where !measured[i] {
+                photoVolumes[i] = meanPhotoVolume
+            }
+        }
 
-        return buildResults(identified: identified, volumes: volumes, densities: densities, debugs: debugs, measured: measured)
+        return buildResults(identified: identified, volumes: volumes, photoVolumes: photoVolumes, densities: densities, debugs: debugs, measured: measured)
     }
 
     /// Votes on which Vision instance a segment IS in a given view: project a
@@ -365,6 +401,7 @@ struct MealAnalyzer {
     private func buildResults(
         identified: [FoodIdentification],
         volumes: [Double],
+        photoVolumes: [Double] = [],
         densities: [DensityEntry?],
         debugs: [String],
         measured: [Bool]
@@ -375,8 +412,35 @@ struct MealAnalyzer {
                 volumeCM3: i < volumes.count ? volumes[i] : 1.0,
                 densityEntry: i < densities.count ? densities[i] : densityDB.fallbackEntry(for: food.name),
                 volumeDebug: i < debugs.count ? debugs[i] : "",
-                volumeMeasured: i < measured.count ? measured[i] : false
+                volumeMeasured: i < measured.count ? measured[i] : false,
+                volumeCM3PhotoOnly: i < photoVolumes.count ? photoVolumes[i] : 0
             )
+        }
+    }
+
+    /// Photo-only volume: the exact estimator-selection chain from
+    /// `computeVolumes`, re-run against a per-item support base. Kept as a
+    /// separate helper so the weighted path's chain is untouched line-for-line.
+    private func photoOnlyVolume(
+        cleanCloud: PointCloud,
+        baseY: Float,
+        useTopSide: Bool,
+        meshTriangles: [MeshTriangle],
+        entry: DensityEntry,
+        isGranular: Bool
+    ) -> Double {
+        let meshRes = meshVolume.computeVolume(triangles: meshTriangles, footprint: cleanCloud, baseY: baseY)
+        let topSideCM3 = useTopSide ? topSide.computeVolume(from: cleanCloud, baseY: baseY).volumeCM3 : 0
+        if useTopSide && topSideCM3 > 0.5 {
+            return topSideCM3
+        } else if meshRes.volumeCM3 > 0.5, meshRes.triangleCount >= 150 {
+            return meshRes.volumeCM3
+        } else if entry.algorithm == "chbs" || isGranular {
+            // CHBS slices from the cloud's own floor — base-free, no additive
+            // error to correct; identical to the legacy value by construction.
+            return chbs.computeVolume(from: cleanCloud)
+        } else {
+            return heightMap.computeVolume(from: cleanCloud, baseY: baseY)
         }
     }
 }
