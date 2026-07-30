@@ -137,14 +137,19 @@ final class ConsumedViewModel: ObservableObject {
 
     // MARK: - Core computation
 
-    func compute() {
-        let usesScale = quality.requiresWeight
-        // Volume selector: no-scale flows read the per-item support-base volume
-        // (nothing else absorbs a too-low global base plane); weighted flows
-        // keep the legacy volume so their numbers are byte-identical.
-        let volumeOf: (FoodComponentResult) -> Double = usesScale
+    /// Volume selector: no-scale flows read the per-item support-base volume
+    /// (nothing else absorbs a too-low global base plane); weighted flows keep
+    /// the legacy volume so their numbers are byte-identical. Named and static
+    /// so a test can pin BOTH branches against a component whose volumes differ.
+    nonisolated static func volumeSelector(usesScale: Bool) -> (FoodComponentResult) -> Double {
+        usesScale
             ? { $0.volumeCM3 }
             : { $0.volumeCM3PhotoOnly > 0 ? $0.volumeCM3PhotoOnly : $0.volumeCM3 }
+    }
+
+    func compute() {
+        let usesScale = quality.requiresWeight
+        let volumeOf = Self.volumeSelector(usesScale: usesScale)
         // Same plate both weigh-ins → plate cancels: consumed mass is the exact difference.
         let scaleConsumed = weightBeforeGrams - weightAfterGrams
         if usesScale {

@@ -186,20 +186,26 @@ final class ResultsViewModel: ObservableObject {
         state = .optimizing
 
         Task {
+            // Snapshot: a new scan can reset/repopulate `components` while this
+            // task awaits the network (the photo-only flow shows no blocking
+            // UI). All math runs against the snapshot — indexing the live array
+            // here trapped when the new scan had a different item count.
+            let snapshot = components
+
             // LLM portion anchor — photo-only exclusive (this function's sole
             // call site is HomeView's !requiresWeight branch, so the extra
             // Gemini call structurally cannot run in a weighted mode). Any
             // failure → all-nil estimates → geometry-only masses, exactly the
             // pre-fusion behavior.
-            var estimates = [PortionEstimate?](repeating: nil, count: components.count)
+            var estimates = [PortionEstimate?](repeating: nil, count: snapshot.count)
             if let frame = pendingFrame,
                let fetched = try? await portionService.estimatePortions(
-                   image: frame.rgbImage, items: components.map(\.food)),
-               fetched.count == components.count {
+                   image: frame.rgbImage, items: snapshot.map(\.food)),
+               fetched.count == snapshot.count {
                 estimates = fetched
             }
 
-            let inputs = components.enumerated().map { i, comp in
+            let inputs = snapshot.enumerated().map { i, comp in
                 PhotoOnlyFusion.ItemInput(
                     // Prefer the per-item support-base volume: with no scale to
                     // absorb it, a too-low global base otherwise turns straight
@@ -223,7 +229,8 @@ final class ResultsViewModel: ObservableObject {
             var totalMacros = MealMacros.zero
 
             for (i, out) in fused.enumerated() {
-                var comp = components[i]
+                guard i < snapshot.count else { continue }
+                var comp = snapshot[i]
                 let vol = inputs[i].volumeCM3
                 comp.volumeCM3 = vol   // display/persistence coherence; legacy value survives in volumeDebug
                 comp.resolvedMassGrams = out.massGrams

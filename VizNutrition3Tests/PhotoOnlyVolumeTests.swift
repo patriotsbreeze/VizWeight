@@ -1,0 +1,130 @@
+import XCTest
+import simd
+@testable import VizNutrition3
+
+/// The photo-only volume correction, end to end at the estimator level: a base
+/// plane locked below the true support adds footprint × offset phantom volume;
+/// re-integrating from the corrected base recovers the analytic value. Also
+/// pins the no-scale consumed path's volume selector.
+final class PhotoOnlyVolumeTests: XCTestCase {
+
+    private let estimator = TopSideVolume(sliceCount: 60)
+
+    /// Box top face a×b at height h (what a top-down scan sees).
+    private func boxCloud(a: Float, b: Float, h: Float, step: Float = 0.004) -> PointCloud {
+        var pts: [ColoredPoint] = []
+        var x = -a / 2
+        while x <= a / 2 {
+            var z = -b / 2
+            while z <= b / 2 {
+                pts.append(ColoredPoint(position: SIMD3<Float>(x, h, z), color: .zero))
+                z += step
+            }
+            x += step
+        }
+        return PointCloud(points: pts)
+    }
+
+    /// Full sphere resting on the table (centre at height r) — the overhang case.
+    private func sphereOnTableCloud(r: Float, step: Float = 0.004) -> PointCloud {
+        var pts: [ColoredPoint] = []
+        var x = -r
+        while x <= r {
+            var z = -r
+            while z <= r {
+                let rho2 = x * x + z * z
+                if rho2 <= r * r {
+                    let dy = (r * r - rho2).squareRoot()
+                    pts.append(ColoredPoint(position: SIMD3<Float>(x, r + dy, z), color: .zero))
+                    pts.append(ColoredPoint(position: SIMD3<Float>(x, r - dy, z), color: .zero))
+                }
+                z += step
+            }
+            x += step
+        }
+        return PointCloud(points: pts)
+    }
+
+    func testLowBaseOverReadsBoxAndCorrectedBaseRecovers() {
+        // 6×4×5 cm box = 120 cm³. A base 3 cm too low adds ~a·b·3 = 72 cm³.
+        let cloud = boxCloud(a: 0.06, b: 0.04, h: 0.05)
+        let analytic = 120.0
+
+        let corrected = estimator.computeVolume(from: cloud, baseY: 0).volumeCM3
+        let overRead = estimator.computeVolume(from: cloud, baseY: -0.03).volumeCM3
+
+        XCTAssertEqual(corrected, analytic, accuracy: analytic * 0.25)
+        XCTAssertGreaterThan(overRead, corrected * 1.4,
+                             "a 3 cm-low base must inflate the box volume by ~60%")
+    }
+
+    func testLowBaseOverReadsSphereAndCorrectedBaseRecovers() {
+        // r = 3.5 cm sphere = 4/3·π·r³ ≈ 179.6 cm³.
+        let r: Float = 0.035
+        let cloud = sphereOnTableCloud(r: r)
+        let analytic = Double(4.0 / 3.0 * .pi * pow(Double(r), 3)) * 1_000_000
+
+        let corrected = estimator.computeVolume(from: cloud, baseY: 0).volumeCM3
+        let overRead = estimator.computeVolume(from: cloud, baseY: -0.03).volumeCM3
+
+        XCTAssertEqual(corrected, analytic, accuracy: analytic * 0.30)
+        XCTAssertGreaterThan(overRead, corrected * 1.25,
+                             "a 3 cm-low base must inflate the sphere volume substantially")
+    }
+
+    // MARK: - No-scale consumed path volume selector
+
+    @MainActor
+    func testVolumeConsumedMassesUsesSelectorVolume() {
+        let comp = FoodComponentResult(
+            food: FoodIdentification(
+                name: "zz-test-selector",
+                normalizedBoundingBox: CGRect(x: 0, y: 0, width: 1, height: 1),
+                isGranular: false
+            ),
+            volumeCM3: 200,
+            densityEntry: DensityEntry(
+                name: "zz-test-selector",
+                density_mean: 1.0,
+                density_min: 0.8,
+                density_max: 1.2,
+                variance: 0.01,
+                algorithm: "voxel",
+                aliases: nil
+            ),
+            volumeCM3PhotoOnly: 120
+        )
+        let vm = ConsumedViewModel()
+
+        // Default selector: legacy volume — the weighted path's view.
+        let legacy = vm.volumeConsumedMasses(before: [comp], afterVolByKey: [:])
+        XCTAssertEqual(legacy[0], 200, accuracy: 1e-9)
+
+        // The PRODUCTION selector, both branches — pins that compute()'s
+        // usesScale branch reads legacy volume and the no-scale branch reads
+        // the support-base volume. Flipping the ternary in volumeSelector
+        // fails both assertions.
+        XCTAssertEqual(ConsumedViewModel.volumeSelector(usesScale: true)(comp), 200, accuracy: 1e-9)
+        XCTAssertEqual(ConsumedViewModel.volumeSelector(usesScale: false)(comp), 120, accuracy: 1e-9)
+
+        let photo = vm.volumeConsumedMasses(
+            before: [comp], afterVolByKey: [:],
+            volumeOf: ConsumedViewModel.volumeSelector(usesScale: false)
+        )
+        XCTAssertEqual(photo[0], 120, accuracy: 1e-9)
+    }
+
+    @MainActor
+    func testSelectorFallsBackToLegacyWhenNoPhotoVolume() {
+        let comp = FoodComponentResult(
+            food: FoodIdentification(
+                name: "zz-test-fallback",
+                normalizedBoundingBox: CGRect(x: 0, y: 0, width: 1, height: 1),
+                isGranular: false
+            ),
+            volumeCM3: 90,
+            densityEntry: nil
+        )
+        XCTAssertEqual(ConsumedViewModel.volumeSelector(usesScale: false)(comp), 90, accuracy: 1e-9)
+    }
+}

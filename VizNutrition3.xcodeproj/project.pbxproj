@@ -43,6 +43,12 @@
 		9738E76D613E8316112B98D7 /* FoodComponent.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9F4674D0E6FC84E040A135C /* FoodComponent.swift */; };
 		97A9F4E9933024ED41CCA69B /* MeshGeometry.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD261ECD7824AC5CC36A3911 /* MeshGeometry.swift */; };
 		99DFEEB705204BC26BB4B177 /* BayesianOptimizerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B55C659B9674941552E1B9B7 /* BayesianOptimizerTests.swift */; };
+		A1B2C3D4E5F60718293A4B02 /* PhotoOnlyFusion.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4B01 /* PhotoOnlyFusion.swift */; };
+		A1B2C3D4E5F60718293A4B04 /* PortionEstimationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4B03 /* PortionEstimationService.swift */; };
+		A1B2C3D4E5F60718293A4B06 /* LocalSupportBaseTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4B05 /* LocalSupportBaseTests.swift */; };
+		A1B2C3D4E5F60718293A4B08 /* PhotoOnlyVolumeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4B07 /* PhotoOnlyVolumeTests.swift */; };
+		A1B2C3D4E5F60718293A4B0A /* PhotoOnlyFusionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4B09 /* PhotoOnlyFusionTests.swift */; };
+		A1B2C3D4E5F60718293A4B0C /* PortionParsingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4B0B /* PortionParsingTests.swift */; };
 		A3B2CEA73EA840698F976F62 /* PointCloudMetalView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D83D0FE0CF33388E499DA76D /* PointCloudMetalView.swift */; };
 		A40225BF283353AE755B884C /* FoodMaskService.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD27A1832C44C63BC60CBB5E /* FoodMaskService.swift */; };
 		AA94E744AA8EAD3ABFF2FC3A /* FoodIdentificationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B436B641615928B37CB3116 /* FoodIdentificationService.swift */; };
@@ -89,6 +95,12 @@
 		323B61121133CBC16392203F /* Shaders.metal */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.metal; path = Shaders.metal; sourceTree = "<group>"; };
 		35A186092A0A678734796496 /* RealityKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = RealityKit.framework; path = System/Library/Frameworks/RealityKit.framework; sourceTree = SDKROOT; };
 		38412D88BDF1BBD1C9B4B4D1 /* PointCloudProcessor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PointCloudProcessor.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F60718293A4B01 /* PhotoOnlyFusion.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhotoOnlyFusion.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F60718293A4B03 /* PortionEstimationService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PortionEstimationService.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F60718293A4B05 /* LocalSupportBaseTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalSupportBaseTests.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F60718293A4B07 /* PhotoOnlyVolumeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhotoOnlyVolumeTests.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F60718293A4B09 /* PhotoOnlyFusionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhotoOnlyFusionTests.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F60718293A4B0B /* PortionParsingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PortionParsingTests.swift; sourceTree = "<group>"; };
 		395324646FD99A4FD8C369B6 /* MealAnalyzer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MealAnalyzer.swift; sourceTree = "<group>"; };
 		3A9DD8E4396DB4156BD24B8D /* FoodSegment.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FoodSegment.swift; sourceTree = "<group>"; };
 		3C48E0A8B97AAA61D4D8E700 /* ConvexHullBySlices.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConvexHullBySlices.swift; sourceTree = "<group>"; };
@@ -210,6 +222,7 @@
 				3C48E0A8B97AAA61D4D8E700 /* ConvexHullBySlices.swift */,
 				31C7709117A2C65AAF9FEA61 /* HeightMapVolume.swift */,
 				F3719CD5178E9ECE1D7E4484 /* MeshVolume.swift */,
+				A1B2C3D4E5F60718293A4B01 /* PhotoOnlyFusion.swift */,
 				7322C7031469F174152F8271 /* TopSideVolume.swift */,
 			);
 			path = Algorithms;
@@ -285,6 +298,7 @@
 				395324646FD99A4FD8C369B6 /* MealAnalyzer.swift */,
 				E732436247B69FD4842E09B9 /* NutritionService.swift */,
 				38412D88BDF1BBD1C9B4B4D1 /* PointCloudProcessor.swift */,
+				A1B2C3D4E5F60718293A4B03 /* PortionEstimationService.swift */,
 			);
 			path = Services;
 			sourceTree = "<group>";
@@ -347,8 +361,12 @@
 			children = (
 				B55C659B9674941552E1B9B7 /* BayesianOptimizerTests.swift */,
 				5EF9C39445383C96FF79D975 /* DensityLookupTests.swift */,
+				A1B2C3D4E5F60718293A4B05 /* LocalSupportBaseTests.swift */,
 				C411D21E2CC5BA1D8BA2525C /* NutritionParsingTests.swift */,
+				A1B2C3D4E5F60718293A4B09 /* PhotoOnlyFusionTests.swift */,
+				A1B2C3D4E5F60718293A4B07 /* PhotoOnlyVolumeTests.swift */,
 				5840AED475288FE712301F01 /* PointCloudProcessorTests.swift */,
+				A1B2C3D4E5F60718293A4B0B /* PortionParsingTests.swift */,
 				7C6BACB75095A37AEEF43A0C /* SegmentMaskTests.swift */,
 				E92B8B429D246B0C84E02FD4 /* TopSideVolumeTests.swift */,
 			);
@@ -489,9 +507,11 @@
 				BBBF0CB252870CF16DFBBC39 /* MeshVolume.swift in Sources */,
 				BADA885CA5D741468F830620 /* NutritionData.swift in Sources */,
 				E54B0AB1A351DB7CB4E4B207 /* NutritionService.swift in Sources */,
+				A1B2C3D4E5F60718293A4B02 /* PhotoOnlyFusion.swift in Sources */,
 				44BBCFFED7DF5D45A841A6B3 /* PointCloud.swift in Sources */,
 				A3B2CEA73EA840698F976F62 /* PointCloudMetalView.swift in Sources */,
 				6DC42C3ED437C76A3D71CFC7 /* PointCloudProcessor.swift in Sources */,
+				A1B2C3D4E5F60718293A4B04 /* PortionEstimationService.swift in Sources */,
 				51053936CF217AEECB894ABD /* ResultsView.swift in Sources */,
 				268E8C02C60C778A730ADD75 /* ResultsViewModel.swift in Sources */,
 				DC28DE00BC3B5E380856F13D /* ScanQuality.swift in Sources */,
@@ -510,8 +530,12 @@
 			files = (
 				99DFEEB705204BC26BB4B177 /* BayesianOptimizerTests.swift in Sources */,
 				2D8E0829B96EBD8CF64C3C5D /* DensityLookupTests.swift in Sources */,
+				A1B2C3D4E5F60718293A4B06 /* LocalSupportBaseTests.swift in Sources */,
 				2C98AAD2F76276834235BA53 /* NutritionParsingTests.swift in Sources */,
+				A1B2C3D4E5F60718293A4B0A /* PhotoOnlyFusionTests.swift in Sources */,
+				A1B2C3D4E5F60718293A4B08 /* PhotoOnlyVolumeTests.swift in Sources */,
 				503F2680028644275DD8A9AB /* PointCloudProcessorTests.swift in Sources */,
+				A1B2C3D4E5F60718293A4B0C /* PortionParsingTests.swift in Sources */,
 				B57BE062B06C881E19D9F07E /* SegmentMaskTests.swift in Sources */,
 				43E1B2503C0B5684952BD30D /* TopSideVolumeTests.swift in Sources */,
 			);

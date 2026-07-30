@@ -78,13 +78,33 @@ struct ResultsView: View {
                         .foregroundColor(.secondary)
                 }
             } else {
-                // Photo-only flow: no scale anchored the masses.
-                HStack {
-                    Image(systemName: "camera.viewfinder")
-                        .foregroundColor(.secondary)
-                    Text("Estimated from scan volume — no scale weight")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
+                // Photo-only flow: no scale anchored the masses. The caption
+                // reflects whether the AI portion check ran and agreed.
+                switch viewModel.photoOnlyFusionState {
+                case .fused:
+                    HStack {
+                        Image(systemName: "camera.viewfinder")
+                            .foregroundColor(.secondary)
+                        Text("Estimated from scan + AI portion check")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
+                case .fusedLowConfidence:
+                    HStack {
+                        Image(systemName: "exclamationmark.triangle")
+                            .foregroundColor(.vizAmber)
+                        Text("Low confidence — scan and AI portion estimates disagree")
+                            .font(.caption)
+                            .foregroundColor(.vizAmber)
+                    }
+                default:
+                    HStack {
+                        Image(systemName: "camera.viewfinder")
+                            .foregroundColor(.secondary)
+                        Text("Estimated from scan volume — no scale weight")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
                 }
             }
         }

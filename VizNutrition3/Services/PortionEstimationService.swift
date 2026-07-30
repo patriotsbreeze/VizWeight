@@ -167,9 +167,11 @@ final class PortionEstimationService {
             if let idx = item.index, idx >= 0, idx < itemCount, !claimed[idx] {
                 slot = idx
             } else if let name = item.name {
-                slot = itemNames.firstIndex {
-                    $0.caseInsensitiveCompare(name) == .orderedSame
-                }.flatMap { claimed[$0] ? nil : $0 }
+                // First UNCLAIMED matching name — duplicate-named items
+                // ("two fried eggs") must each land in their own slot.
+                slot = itemNames.enumerated().first {
+                    !claimed[$0.offset] && $0.element.caseInsensitiveCompare(name) == .orderedSame
+                }?.offset
             }
             guard let idx = slot else { continue }
             claimed[idx] = true

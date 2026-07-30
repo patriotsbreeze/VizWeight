@@ -323,7 +323,12 @@ struct MealAnalyzer {
                         cleanCloud: cleanCloud, baseY: support.baseY, useTopSide: useTopSide,
                         meshTriangles: frame.meshTriangles, entry: entry,
                         isGranular: segment.food.isGranular)
-                    photoVolume = max(photoVolume, 0.1)
+                    // Shrink-only across the whole selection chain: a raised
+                    // base can flip which estimator wins (e.g. the mesh
+                    // triangle gate), and the replacement can read HIGHER than
+                    // the uncorrected value. A correction for over-read must
+                    // never increase the volume.
+                    photoVolume = min(max(photoVolume, 0.1), volumes[segIdx])
                     dbg += String(format: " · pbase %.3f(+%.0fmm %@) pvol %.0f",
                                   support.baseY, support.raisedM * 1000,
                                   support.source.rawValue, photoVolume)

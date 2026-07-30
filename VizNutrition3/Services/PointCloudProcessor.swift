@@ -114,9 +114,13 @@ final class PointCloudProcessor {
         enum Source: String { case ring, itemFloor, global }
     }
 
-    /// Raise-only: never returns a base below `globalBaseY`, and never above the
-    /// item's own floor — so a corrected volume can only shrink, matching the
-    /// one-sided failure mode (a too-low base always over-reads).
+    /// Raise-only and bounded: never returns a base below `globalBaseY`, never
+    /// above the item's own floor, and never more than `maxRaise` above the
+    /// global base — so a corrected volume can only shrink, and by a bounded
+    /// amount. The bound protects items whose LOWER geometry the sensor missed
+    /// (dark liquid in a glass, dark-skinned fruit): their visible floor can sit
+    /// far above the true support, and an uncapped floor-fallback would shave
+    /// most of the item.
     func detectLocalSupportY(
         item: PointCloud,
         scene: PointCloud,
@@ -124,7 +128,8 @@ final class PointCloudProcessor {
         deadZone: Float = 0.006,
         cellSize: Float = 0.01,
         ringInnerDilate: Int = 2,
-        ringOuterDilate: Int = 5
+        ringOuterDilate: Int = 5,
+        maxRaise: Float = 0.04
     ) -> LocalSupport {
         let unchanged = LocalSupport(baseY: globalBaseY, source: .global, raisedM: 0)
         guard item.points.count >= 20 else { return unchanged }
@@ -155,9 +160,10 @@ final class PointCloudProcessor {
         // + 1 cm) is the robustness trick: a support surface cannot be above the
         // item's bottom, so neighbouring food bulk and bowl rims are excluded,
         // while a neighbour's own contact ring at plate height reinforces the
-        // correct mode.
+        // correct mode. The maxRaise term keeps a false-high item floor (bottom
+        // geometry the sensor missed) from widening the band into neighbour bulk.
         let bandLow = globalBaseY - 0.005
-        let bandHigh = itemFloorY + 0.010
+        let bandHigh = min(itemFloorY + 0.010, globalBaseY + maxRaise + 0.010)
         var ringYs: [Float] = []
         for p in scene.points {
             let y = p.position.y
@@ -177,7 +183,10 @@ final class PointCloudProcessor {
             for y in ringYs { bins[Int((y - minY) / binSize), default: 0] += 1 }
             var bestBin = 0
             var bestCount = -1
-            for b in bins.keys {
+            // Sorted keys: ties resolve to the LOWER window deterministically
+            // (Dictionary order is hash-seeded per launch), matching the
+            // raise-only conservative bias.
+            for b in bins.keys.sorted() {
                 let windowCount = (bins[b] ?? 0) + (bins[b + 1] ?? 0)
                 if windowCount > bestCount { bestCount = windowCount; bestBin = b }
             }
@@ -197,9 +206,10 @@ final class PointCloudProcessor {
             source = .itemFloor
         }
 
-        // Raise-only, and never above the item's own floor (small margin for
-        // floor-percentile noise).
-        let clamped = min(candidate, itemFloorY + 0.003)
+        // Raise-only, never above the item's own floor (small margin for
+        // floor-percentile noise), and never more than maxRaise above the
+        // global base — an occluded item bottom must not shave the item.
+        let clamped = min(candidate, itemFloorY + 0.003, globalBaseY + maxRaise)
         guard clamped - globalBaseY > deadZone else { return unchanged }
         return LocalSupport(baseY: clamped, source: source, raisedM: clamped - globalBaseY)
     }
