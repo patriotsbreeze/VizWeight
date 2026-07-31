@@ -5,15 +5,17 @@ struct HomeView: View {
     @Query(sort: \MealEntry.timestamp, order: .reverse) private var allMeals: [MealEntry]
     @StateObject private var historyVM = HistoryViewModel()
     @StateObject private var resultsVM = ResultsViewModel()
-    @State private var showScanner = false
     @State private var showWeightInput = false
     @State private var showResults = false
-    @State private var showConsumed = false
     @State private var showFoodConfirm = false
     @State private var capturedFrame: CapturedFrame? = nil
     /// Quality for the single-meal scanner and the consumed flow respectively.
+    /// The scanner/consumed sheets are ITEM-driven off the optionals below —
+    /// an `isPresented` sheet could build with a stale quality on its first
+    /// presentation, showing the wrong capture flow (no 45° step).
     @State private var mealQuality: ScanQuality = .quick
-    @State private var consumedQuality: ScanQuality = .quick
+    @State private var activeScanQuality: ScanQuality? = nil
+    @State private var activeConsumedQuality: ScanQuality? = nil
     /// Expand/collapse state for the two mode dropdowns.
     @State private var scanSectionExpanded = true
     @State private var consumedSectionExpanded = false
@@ -38,22 +40,22 @@ struct HomeView: View {
             .toolbarColorScheme(.light, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
-                    Button(action: { mealQuality = .quick; showScanner = true }) {
+                    Button(action: { mealQuality = .quick; activeScanQuality = .quick }) {
                         Image(systemName: "camera.viewfinder")
                             .foregroundColor(.vizGreen)
                     }
                 }
             }
-            .sheet(isPresented: $showScanner) {
-                ScanView(quality: mealQuality, onFrameCaptured: { frame in
+            .sheet(item: $activeScanQuality) { quality in
+                ScanView(quality: quality, onFrameCaptured: { frame in
                     capturedFrame = frame
-                    showScanner = false
+                    activeScanQuality = nil
                     resultsVM.reset()
                     // Both flows: identify → confirm → volumes → weight. The
                     // confirm step is never skipped — a misidentified food is
                     // the largest single error source, and quick mode used to
                     // send Gemini's guess straight to results.
-                    resultsVM.usesTopSide = mealQuality.usesTopSide
+                    resultsVM.usesTopSide = quality.usesTopSide
                     resultsVM.identify(frame: frame)
                 })
                 .preferredColorScheme(.dark)
@@ -92,8 +94,8 @@ struct HomeView: View {
                 ResultsView(viewModel: resultsVM, capturedFrame: capturedFrame)
                     .preferredColorScheme(.light)
             }
-            .sheet(isPresented: $showConsumed) {
-                ConsumedFlowView(quality: consumedQuality)
+            .sheet(item: $activeConsumedQuality) { quality in
+                ConsumedFlowView(quality: quality)
                     .preferredColorScheme(.light)
             }
         }
@@ -107,7 +109,7 @@ struct HomeView: View {
                 icon: "camera.viewfinder",
                 isExpanded: $scanSectionExpanded,
                 subtitle: { $0.mealSubtitle },
-                select: { mealQuality = $0; showScanner = true }
+                select: { mealQuality = $0; activeScanQuality = $0 }
             )
             modeSection(
                 title: "Track Consumed (Before/After)",
@@ -115,7 +117,7 @@ struct HomeView: View {
                 icon: "flame.fill",
                 isExpanded: $consumedSectionExpanded,
                 subtitle: { $0.consumedSubtitle },
-                select: { consumedQuality = $0; showConsumed = true }
+                select: { activeConsumedQuality = $0 }
             )
         }
     }
@@ -214,7 +216,7 @@ struct HomeView: View {
                     .foregroundColor(.vizText)
             }
             Spacer()
-            Button(action: { mealQuality = .quick; showScanner = true }) {
+            Button(action: { mealQuality = .quick; activeScanQuality = .quick }) {
                 HStack(spacing: 8) {
                     Image(systemName: "camera.viewfinder")
                     Text("Scan Meal")

@@ -212,3 +212,11 @@ enum ScanQuality: Equatable, CaseIterable {
         }
     }
 }
+
+/// Lets a selected quality drive `.sheet(item:)` presentation directly — an
+/// `isPresented` sheet can build its content with a STALE quality on the first
+/// presentation (the mode row sets the quality and the flag in the same tick),
+/// which showed the plain one-tap capture instead of the top + 45° steps.
+extension ScanQuality: Identifiable {
+    var id: Self { self }
+}
