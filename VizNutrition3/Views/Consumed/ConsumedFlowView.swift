@@ -28,23 +28,24 @@ struct ConsumedFlowView: View {
                 case .scanAfter:
                     ScanView(quality: quality, onFrameCaptured: { vm.setAfterFrame($0) })
                         .safeAreaInset(edge: .bottom) {
-                            // No scale → the after scan is skippable: a finished
-                            // plate has nothing left to measure. Everything from
-                            // the before scan counts as consumed.
-                            if !quality.requiresWeight {
-                                Button(action: { vm.skipAfterScan() }) {
-                                    Text("I ate everything — skip this scan")
-                                        .font(.system(size: 15, weight: .semibold))
-                                        .frame(maxWidth: .infinity)
-                                        .frame(height: 44)
-                                        .background(Color.vizCard)
-                                        .foregroundColor(.vizText)
-                                        .cornerRadius(12)
-                                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.vizBorder, lineWidth: 1))
-                                }
-                                .padding(.horizontal, 20)
-                                .padding(.bottom, 8)
+                            // Finished plate → nothing left to scan. Weighted
+                            // modes still proceed to the after weigh-in (the
+                            // scale difference needs the empty plate's weight);
+                            // no-scale modes compute from the before scan alone.
+                            Button(action: { vm.skipAfterScan() }) {
+                                Text(quality.requiresWeight
+                                    ? "I ate everything — skip to weigh-in"
+                                    : "I ate everything — skip this scan")
+                                    .font(.system(size: 15, weight: .semibold))
+                                    .frame(maxWidth: .infinity)
+                                    .frame(height: 44)
+                                    .background(Color.vizCard)
+                                    .foregroundColor(.vizText)
+                                    .cornerRadius(12)
+                                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.vizBorder, lineWidth: 1))
                             }
+                            .padding(.horizontal, 20)
+                            .padding(.bottom, 8)
                         }
                 case .identifyingAfter:
                     LoadingView(message: "Identifying foods…", icon: "sparkle.magnifyingglass")

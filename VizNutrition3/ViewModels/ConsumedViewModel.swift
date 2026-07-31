@@ -62,6 +62,9 @@ final class ConsumedViewModel: ObservableObject {
     private(set) var afterFrame: CapturedFrame?
     private(set) var weightBeforeGrams: Double = 0
     private(set) var weightAfterGrams: Double = 0
+    /// User declared the plate finished (skipped the after scan): everything
+    /// served was eaten, so served pins to consumed and leftovers read 0.
+    private(set) var declaredFinished = false
 
     private let analyzer = MealAnalyzer()
     private let nutritionService = NutritionService()
@@ -122,16 +125,21 @@ final class ConsumedViewModel: ObservableObject {
         compute()
     }
 
-    /// No-scale flow only: the plate was finished, so there is nothing to scan
-    /// after. Computes from the before scan alone — the same per-item logic as
-    /// the single-meal photo-only flow (support-base volume + AI portion
-    /// fusion), with everything counted as consumed. Weighted flows need the
-    /// after weight for the scale difference and cannot skip.
+    /// The plate was finished — nothing left to scan. Skips the after SCAN in
+    /// every mode. No-scale: computes from the before scan alone (same per-item
+    /// logic as the single-meal photo-only flow, everything consumed). Weighted:
+    /// still proceeds to the after WEIGH-IN — the scale difference needs the
+    /// empty plate's weight — but the declared-finished flag pins served to the
+    /// consumed masses so no phantom leftovers appear.
     func skipAfterScan() {
-        guard !quality.requiresWeight else { return }
         afterFrame = nil
         afterFoods = nil
-        compute()
+        declaredFinished = true
+        if quality.requiresWeight {
+            step = .weighAfter
+        } else {
+            compute()
+        }
     }
 
     func reset() {
@@ -150,6 +158,7 @@ final class ConsumedViewModel: ObservableObject {
         components = []
         usedHybrid = false
         photoOnlyFusionState = .none
+        declaredFinished = false
     }
 
     // MARK: - Core computation
@@ -243,7 +252,7 @@ final class ConsumedViewModel: ObservableObject {
                     // else an over-read before-volume fabricates leftovers the
                     // empty plate disproves (a real session showed 27 phantom
                     // leftover kcal exactly this way).
-                    let plateFinished = afterResult != nil && afterVolByKey.isEmpty
+                    let plateFinished = self.declaredFinished || (afterResult != nil && afterVolByKey.isEmpty)
                     servedMasses = plateFinished
                         ? consumedMasses
                         : before.map { volumeOf($0) * ($0.densityEntry?.density_mean ?? 0.9) }
