@@ -114,6 +114,47 @@ final class PhotoOnlyVolumeTests: XCTestCase {
         XCTAssertEqual(photo[0], 120, accuracy: 1e-9)
     }
 
+    // MARK: - Fused before/after differencing (no-scale consumed flow)
+
+    @MainActor
+    func testFusedConsumedMassesDifferencePerKey() {
+        let vm = ConsumedViewModel()
+        let masses = vm.fusedConsumedMasses(
+            beforeMasses: [200, 100],
+            beforeKeys: ["curry", "rice"],
+            afterMassByKey: ["curry": 50]   // rice finished
+        )
+        XCTAssertEqual(masses[0], 150, accuracy: 1e-9)
+        XCTAssertEqual(masses[1], 100, accuracy: 1e-9)
+    }
+
+    @MainActor
+    func testFusedConsumedMassesClampNegativeToZero() {
+        // After scan fused heavier than before (registration/LLM noise) must
+        // not produce negative consumed mass.
+        let vm = ConsumedViewModel()
+        let masses = vm.fusedConsumedMasses(
+            beforeMasses: [80],
+            beforeKeys: ["soup"],
+            afterMassByKey: ["soup": 120]
+        )
+        XCTAssertEqual(masses[0], 0, accuracy: 1e-9)
+    }
+
+    @MainActor
+    func testFusedConsumedMassesSharedKeySubtractsAggregate() {
+        // Two before-items with the same canonical key both subtract the same
+        // aggregated after mass — mirrors afterMassByKey accumulation.
+        let vm = ConsumedViewModel()
+        let masses = vm.fusedConsumedMasses(
+            beforeMasses: [60, 40],
+            beforeKeys: ["egg", "egg"],
+            afterMassByKey: ["egg": 30]
+        )
+        XCTAssertEqual(masses[0], 30, accuracy: 1e-9)
+        XCTAssertEqual(masses[1], 10, accuracy: 1e-9)
+    }
+
     @MainActor
     func testSelectorFallsBackToLegacyWhenNoPhotoVolume() {
         let comp = FoodComponentResult(

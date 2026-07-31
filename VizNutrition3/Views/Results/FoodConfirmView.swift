@@ -14,6 +14,9 @@ struct FoodConfirmView: View {
     @State private var customName: [UUID: String] = [:]
     @State private var editingCustomFor: UUID? = nil
     @FocusState private var customFocused: Bool
+    /// Items the user marked as "nothing here" — the scanner hallucinated food
+    /// where there is none (napkin, shadow, empty plate). Excluded on confirm.
+    @State private var removed: Set<UUID> = []
 
     var body: some View {
         ScrollView {
@@ -32,7 +35,7 @@ struct FoodConfirmView: View {
                 }
 
                 Button(action: confirm) {
-                    Text("Looks Good")
+                    Text(removed.count == foods.count ? "Nothing to Log" : "Looks Good")
                         .font(.system(size: 17, weight: .semibold))
                         .frame(maxWidth: .infinity)
                         .frame(height: 56)
@@ -68,11 +71,12 @@ struct FoodConfirmView: View {
             ForEach(options(for: food), id: \.self) { option in
                 choiceRow(
                     label: option,
-                    selected: !isCustom && chosen.caseInsensitiveCompare(option) == .orderedSame,
+                    selected: !isCustom && !removed.contains(food.id) && chosen.caseInsensitiveCompare(option) == .orderedSame,
                     action: {
                         selection[food.id] = option
                         editingCustomFor = nil
                         customFocused = false
+                        removed.remove(food.id)
                     }
                 )
             }
@@ -84,6 +88,7 @@ struct FoodConfirmView: View {
                 action: {
                     editingCustomFor = food.id
                     customFocused = true
+                    removed.remove(food.id)
                 }
             )
 
@@ -96,11 +101,23 @@ struct FoodConfirmView: View {
                 .autocorrectionDisabled()
                 .focused($customFocused)
             }
+
+            // Hallucination escape hatch: nothing is actually there.
+            choiceRow(
+                label: "Nothing here — not a food",
+                selected: removed.contains(food.id),
+                action: {
+                    removed.insert(food.id)
+                    editingCustomFor = nil
+                    customFocused = false
+                }
+            )
         }
         .padding(16)
         .background(Color.vizCard)
         .cornerRadius(16)
         .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.vizBorder, lineWidth: 1))
+        .opacity(removed.contains(food.id) ? 0.55 : 1)
     }
 
     private func choiceRow(label: String, selected: Bool, action: @escaping () -> Void) -> some View {
@@ -118,7 +135,7 @@ struct FoodConfirmView: View {
     }
 
     private func confirm() {
-        let corrected = foods.map { food -> FoodIdentification in
+        let corrected = foods.filter { !removed.contains($0.id) }.map { food -> FoodIdentification in
             let resolved: String
             if editingCustomFor == food.id {
                 let custom = (customName[food.id] ?? "").trimmingCharacters(in: .whitespaces)

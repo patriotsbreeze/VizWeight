@@ -47,19 +47,43 @@ struct ConsumedResultsView: View {
             }
 
             HStack(spacing: 8) {
-                Image(systemName: vm.quality.requiresWeight ? "scalemass" : "camera.viewfinder")
-                    .foregroundColor(.secondary)
-                Text(vm.quality.requiresWeight
-                    ? "Ate \(String(format: "%.0f", vm.consumedMassGrams))g  ·  \(vm.usedHybrid ? "per-food estimate" : "proportional estimate")"
-                    : "Ate ~\(String(format: "%.0f", vm.consumedMassGrams))g — estimated from scan volumes, no scale")
+                Image(systemName: noScaleIcon)
+                    .foregroundColor(noScaleWarning ? .vizAmber : .secondary)
+                Text(noScaleCaption)
                     .font(.caption)
-                    .foregroundColor(.secondary)
+                    .foregroundColor(noScaleWarning ? .vizAmber : .secondary)
             }
         }
         .padding(20)
         .background(Color.vizCard)
         .cornerRadius(20)
         .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.vizBorder, lineWidth: 1))
+    }
+
+    /// Caption under the consumed total. Weighted: unchanged. No-scale: reflects
+    /// whether the AI portion check ran and agreed (mirrors ResultsView).
+    private var noScaleCaption: String {
+        let grams = String(format: "%.0f", vm.consumedMassGrams)
+        if vm.quality.requiresWeight {
+            return "Ate \(grams)g  ·  \(vm.usedHybrid ? "per-food estimate" : "proportional estimate")"
+        }
+        switch vm.photoOnlyFusionState {
+        case .fused:
+            return "Ate ~\(grams)g — estimated from scans + AI portion check"
+        case .fusedLowConfidence:
+            return "Ate ~\(grams)g — low confidence, scan and AI portion estimates disagree"
+        default:
+            return "Ate ~\(grams)g — estimated from scan volumes, no scale"
+        }
+    }
+
+    private var noScaleWarning: Bool {
+        !vm.quality.requiresWeight && vm.photoOnlyFusionState == .fusedLowConfidence
+    }
+
+    private var noScaleIcon: String {
+        if vm.quality.requiresWeight { return "scalemass" }
+        return noScaleWarning ? "exclamationmark.triangle" : "camera.viewfinder"
     }
 
     // MARK: Additional information (served / leftover / per-food)

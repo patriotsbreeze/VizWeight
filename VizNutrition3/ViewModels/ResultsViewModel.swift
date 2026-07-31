@@ -61,6 +61,12 @@ final class ResultsViewModel: ObservableObject {
             state = .error("The scan was lost before analysis.")
             return
         }
+        // Every item marked "nothing here" — the scanner saw food where there
+        // was none. Nothing to analyze.
+        guard !corrected.isEmpty else {
+            state = .error("No food items left to analyze — everything was marked as not food.")
+            return
+        }
         foods = corrected
         state = .computingVolumes
 

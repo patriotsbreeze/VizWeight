@@ -53,6 +53,9 @@ final class ConsumedViewModel: ObservableObject {
     @Published var components: [ConsumedComponent] = []
     /// True when per-food (before/after volume change) attribution was used; false = proportional fallback.
     @Published var usedHybrid: Bool = false
+    /// How the no-scale masses were derived (geometry vs geometry+AI portion
+    /// fusion, and whether the two disagreed). Stays `.none` for weighted flows.
+    @Published var photoOnlyFusionState: PhotoOnlyFusionState = .none
 
     // Captured inputs
     private(set) var beforeFrame: CapturedFrame?
@@ -62,6 +65,7 @@ final class ConsumedViewModel: ObservableObject {
 
     private let analyzer = MealAnalyzer()
     private let nutritionService = NutritionService()
+    private let portionService = PortionEstimationService()
 
     // MARK: - Flow advancement
 
@@ -118,6 +122,18 @@ final class ConsumedViewModel: ObservableObject {
         compute()
     }
 
+    /// No-scale flow only: the plate was finished, so there is nothing to scan
+    /// after. Computes from the before scan alone — the same per-item logic as
+    /// the single-meal photo-only flow (support-base volume + AI portion
+    /// fusion), with everything counted as consumed. Weighted flows need the
+    /// after weight for the scale difference and cannot skip.
+    func skipAfterScan() {
+        guard !quality.requiresWeight else { return }
+        afterFrame = nil
+        afterFoods = nil
+        compute()
+    }
+
     func reset() {
         step = .scanBefore
         beforeFrame = nil
@@ -133,6 +149,7 @@ final class ConsumedViewModel: ObservableObject {
         leftoverMacros = .zero
         components = []
         usedHybrid = false
+        photoOnlyFusionState = .none
     }
 
     // MARK: - Core computation
@@ -205,8 +222,11 @@ final class ConsumedViewModel: ObservableObject {
                     }
                 }
 
-                // Attribute per-food consumed masses.
+                // Attribute per-food consumed masses. `servedMasses` is what was
+                // on the plate initially: the weighted branch keeps the legacy
+                // volume × density; the no-scale branch uses the fused mass.
                 let consumedMasses: [Double]
+                let servedMasses: [Double]
                 let hybrid: Bool
                 if usesScale {
                     // Decide hybrid vs proportional, then split the scale total.
@@ -217,11 +237,34 @@ final class ConsumedViewModel: ObservableObject {
                     let result = self.attribute(before: before, afterVolByKey: afterVolByKey,
                                                 consumedMass: scaleConsumed, hybrid: wantHybrid)
                     consumedMasses = result.consumedMasses
+                    servedMasses = before.map { volumeOf($0) * ($0.densityEntry?.density_mean ?? 0.9) }
                     hybrid = result.hybrid
                 } else {
-                    // No scale: each food's consumed mass comes straight from
-                    // its own before/after volume change.
-                    consumedMasses = self.volumeConsumedMasses(before: before, afterVolByKey: afterVolByKey, volumeOf: volumeOf)
+                    // No scale: fuse each scan's geometry (support-base volume ×
+                    // density prior) with a Gemini portion estimate — the same
+                    // per-item math as the single-meal photo-only flow — then
+                    // difference per food in MASS space. A failed portion call
+                    // degrades to pure geometry, i.e. the pre-fusion behavior.
+                    let beforeEstimates = await self.portionEstimates(frame: beforeFrame, items: before.map(\.food))
+                    let beforeFused = PhotoOnlyFusion.fuse(
+                        items: self.fusionInputs(for: before, volumeOf: volumeOf, estimates: beforeEstimates))
+
+                    var afterMassByKey: [String: Double] = [:]
+                    var afterFused: [PhotoOnlyFusion.ItemOutput] = []
+                    if let after = afterResult, !after.isEmpty {
+                        let afterEstimates = await self.portionEstimates(frame: self.afterFrame, items: after.map(\.food))
+                        afterFused = PhotoOnlyFusion.fuse(
+                            items: self.fusionInputs(for: after, volumeOf: volumeOf, estimates: afterEstimates))
+                        for (a, out) in zip(after, afterFused) {
+                            afterMassByKey[self.canonicalKey(a.food.name), default: 0] += out.massGrams
+                        }
+                    }
+
+                    servedMasses = beforeFused.map(\.massGrams)
+                    consumedMasses = self.fusedConsumedMasses(
+                        beforeMasses: servedMasses,
+                        beforeKeys: before.map { self.canonicalKey($0.food.name) },
+                        afterMassByKey: afterMassByKey)
                     let total = consumedMasses.reduce(0, +)
                     guard total > 0 else {
                         self.step = .error("The after scan shows as much food as the before scan — nothing appears to have been eaten. Rescan the leftovers, or use a mode with a scale.")
@@ -229,6 +272,13 @@ final class ConsumedViewModel: ObservableObject {
                     }
                     self.consumedMassGrams = total
                     hybrid = true   // per-food by construction
+
+                    let outputs = beforeFused + afterFused
+                    let anyLLM = outputs.contains { $0.usedLLM }
+                    let anyDisagree = outputs.contains { $0.usedLLM && $0.lowConfidence }
+                    self.photoOnlyFusionState = anyLLM
+                        ? (anyDisagree ? .fusedLowConfidence : .fused)
+                        : .geometryOnly
                 }
 
                 // Per-food masses → nutrition → macros.
@@ -238,8 +288,7 @@ final class ConsumedViewModel: ObservableObject {
 
                 for (i, c) in before.enumerated() {
                     let consumedMass = consumedMasses[i]
-                    let rho = c.densityEntry?.density_mean ?? 0.9
-                    let servedMass = volumeOf(c) * rho
+                    let servedMass = servedMasses[i]
 
                     let nutrition = await self.nutrition(for: c.food.name)
                     let cMacros = nutrition.scaled(toGrams: consumedMass)
@@ -326,6 +375,51 @@ final class ConsumedViewModel: ObservableObject {
             let vAfter = afterVolByKey[canonicalKey(c.food.name)] ?? 0
             return max(0, volumeOf(c) - vAfter) * rho
         }
+    }
+
+    /// Per-food consumed masses from FUSED per-scan masses (no-scale flow):
+    /// consumed_i = max(0, m_before_i − m_after[key_i]). Mass-space differencing
+    /// so the LLM anchor corrects each scan before the subtraction — base-plane
+    /// errors do NOT cancel between two independent captures. A food missing
+    /// from the after scan reads as 0 g left (finished). Pure function (testable).
+    nonisolated func fusedConsumedMasses(
+        beforeMasses: [Double],
+        beforeKeys: [String],
+        afterMassByKey: [String: Double]
+    ) -> [Double] {
+        beforeMasses.enumerated().map { i, m in
+            let after = i < beforeKeys.count ? (afterMassByKey[beforeKeys[i]] ?? 0) : 0
+            return max(0, m - after)
+        }
+    }
+
+    /// Fusion inputs for one scan's components under the given volume selector.
+    private func fusionInputs(
+        for comps: [FoodComponentResult],
+        volumeOf: (FoodComponentResult) -> Double,
+        estimates: [PortionEstimate?]
+    ) -> [PhotoOnlyFusion.ItemInput] {
+        comps.enumerated().map { i, c in
+            PhotoOnlyFusion.ItemInput(
+                volumeCM3: volumeOf(c),
+                densityMean: c.densityEntry?.density_mean ?? 0.9,
+                volumeMeasured: c.volumeMeasured,
+                llmGrams: i < estimates.count ? estimates[i]?.grams : nil
+            )
+        }
+    }
+
+    /// Best-effort Gemini portion estimates for one scan; any failure (no frame,
+    /// network, parse, count mismatch) → all-nil, degrading fusion to geometry.
+    private func portionEstimates(frame: CapturedFrame?, items: [FoodIdentification]) async -> [PortionEstimate?] {
+        guard let frame, !items.isEmpty else {
+            return [PortionEstimate?](repeating: nil, count: items.count)
+        }
+        if let fetched = try? await portionService.estimatePortions(image: frame.rgbImage, items: items),
+           fetched.count == items.count {
+            return fetched
+        }
+        return [PortionEstimate?](repeating: nil, count: items.count)
     }
 
     /// Canonical food key for matching before/after items (uses density-DB name/aliases).
