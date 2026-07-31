@@ -72,6 +72,15 @@ enum ScanQuality: Equatable, CaseIterable {
         requiresTwoViews
     }
 
+    /// Explicit two-tap capture for the top + 45° modes: the user taps once to
+    /// take the top view, then again (after tilting) to take the 45° view and
+    /// finish. The strict auto-latch bands (top ≤ −0.90) sometimes never fired
+    /// with normal hand jitter, leaving the flow stuck on step one with no way
+    /// forward; buttons make each step deterministic.
+    var stepwiseCapture: Bool {
+        self == .topOblique || self == .photoOnly
+    }
+
     /// Bands `LiDARCaptureService` uses to save the two carve keyframes.
     /// `.quick`/`.topSide` values reproduce the previously hardcoded thresholds
     /// exactly. `.topOblique` keeps a ~9° dead zone between top and oblique so

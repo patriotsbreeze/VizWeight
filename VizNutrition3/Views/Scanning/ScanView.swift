@@ -8,8 +8,13 @@ struct ScanView: View {
     /// Two-phase guided-capture progress (`.topSide` / `.topOblique`). Latch once
     /// each viewpoint is seen so a quick sweep through both angles satisfies the
     /// gate. `sawSide` covers the mode's secondary view (side or 45° oblique).
+    /// Stepwise modes (`stepwiseCapture`) set these from the explicit step
+    /// buttons instead of the passive band latch.
     @State private var sawTop = false
     @State private var sawSide = false
+    /// Live camera pitch signal (−1 = straight down) for the stepwise buttons'
+    /// pose gates.
+    @State private var currentForwardY: Float = 0
 
     var quality: ScanQuality = .quick
     var onFrameCaptured: ((CapturedFrame) -> Void)?
@@ -36,6 +41,11 @@ struct ScanView: View {
                         viewModel.tableY = y
                     },
                     onCameraForwardY: { fy in
+                        currentForwardY = fy
+                        // Stepwise modes advance by button, not by passive
+                        // latch — the strict bands sometimes never fired with
+                        // normal hand jitter, soft-locking the flow on step one.
+                        guard !quality.stepwiseCapture else { return }
                         // Latch the mode's primary (top) and secondary viewpoints.
                         let bands = quality.latchBands
                         if bands.isTop(fy) { sawTop = true }
@@ -63,7 +73,20 @@ struct ScanView: View {
                     quality: quality,
                     sawTop: sawTop,
                     sawSide: sawSide,
+                    currentForwardY: currentForwardY,
+                    onCaptureTop: {
+                        // Step 1 tap: pin the top keyframe at the current pose
+                        // and advance to the 45° step.
+                        arViewController?.captureKeyframeNow(top: true)
+                        sawTop = true
+                    },
                     onCapture: {
+                        if quality.stepwiseCapture {
+                            // Step 2 tap doubles as the finish: pin the 45°
+                            // keyframe at this exact pose, then capture.
+                            arViewController?.captureKeyframeNow(top: false)
+                            sawSide = true
+                        }
                         viewModel.scanState = .processing
                         arViewController?.captureNow()
                     }
@@ -127,26 +150,52 @@ struct ScanControlsView: View {
     var quality: ScanQuality = .quick
     var sawTop: Bool = false
     var sawSide: Bool = false
+    /// Live camera pitch (−1 = straight down) — drives the stepwise pose gates.
+    var currentForwardY: Float = 0
+    /// Step-1 tap for stepwise modes: pin the top keyframe and advance.
+    var onCaptureTop: (() -> Void)? = nil
     let onCapture: () -> Void
 
     /// Minimum accumulated coverage before a capture is allowed. A too-sparse
     /// cloud yields an under-measured footprint, so we require some depth first.
     private var minimumCoverage: Float { quality.minimumCoverage }
 
+    /// Stepwise pose gates — deliberately looser than the auto-latch bands
+    /// (top ≤ −0.90 was strict enough that hand jitter could keep it from ever
+    /// firing): the user is explicitly declaring the pose, the gate only stops
+    /// obviously-wrong taps (e.g. "top view" while looking sideways).
+    private var topPoseOK: Bool { currentForwardY <= -0.75 }
+    private var obliquePoseOK: Bool { currentForwardY > -0.88 && currentForwardY <= -0.45 }
+
     /// Guided modes also require both viewpoints to have been seen; `.quick`
-    /// gates on coverage alone.
+    /// gates on coverage alone. Stepwise modes gate per step instead.
     private var viewpointsSatisfied: Bool {
         !quality.requiresTwoViews || (sawTop && sawSide)
     }
 
     private var isReady: Bool {
-        scanState == .scanning && tableDetected
-            && depthQuality >= minimumCoverage && viewpointsSatisfied
+        guard scanState == .scanning && tableDetected else { return false }
+        if quality.stepwiseCapture {
+            // Step 1: only the pose matters (coverage accumulates while the
+            // user finds the angle). Step 2 is the finish: needs coverage too.
+            return sawTop
+                ? (depthQuality >= minimumCoverage && obliquePoseOK)
+                : topPoseOK
+        }
+        return depthQuality >= minimumCoverage && viewpointsSatisfied
     }
 
     private var buttonTitle: String {
         if scanState == .processing { return "Processing…" }
         if !tableDetected { return "Finding table…" }
+        if quality.stepwiseCapture {
+            if !sawTop {
+                return topPoseOK ? "① Capture Top View" : quality.stepOnePrompt
+            }
+            if !obliquePoseOK { return quality.stepTwoPrompt }
+            if depthQuality < minimumCoverage { return "Keep scanning…" }
+            return "② Capture 45° View & Finish"
+        }
         if quality.requiresTwoViews {
             if !sawTop { return quality.stepOnePrompt }
             if !sawSide { return quality.stepTwoPrompt }
@@ -160,6 +209,11 @@ struct ScanControlsView: View {
     /// Scanning-phase hint under the status pills.
     private var scanHint: String {
         guard quality.requiresTwoViews else { return quality.guidance }
+        if quality.stepwiseCapture {
+            return sawTop
+                ? "Step 2: tilt to about 45°, then tap to capture and finish."
+                : "Step 1: hold the phone above the plate, then tap to capture the top view."
+        }
         if !sawTop { return quality.stepOneHint }
         if !sawSide { return quality.stepTwoHint }
         return "Both views captured — tap to finish."
@@ -204,7 +258,14 @@ struct ScanControlsView: View {
                     .padding(.horizontal, 24)
             }
 
-            Button(action: onCapture) {
+            Button(action: {
+                // Stepwise step 1 pins the top view; everything else captures.
+                if quality.stepwiseCapture && !sawTop {
+                    onCaptureTop?()
+                } else {
+                    onCapture()
+                }
+            }) {
                 HStack(spacing: 10) {
                     Image(systemName: scanState == .processing ? "hourglass" : "camera.viewfinder")
                         .font(.system(size: 20, weight: .semibold))

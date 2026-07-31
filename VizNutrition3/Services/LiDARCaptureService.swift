@@ -108,6 +108,26 @@ final class LiDARCaptureService: NSObject {
         isCapturing = false
     }
 
+    /// Manually stores the CURRENT frame as the top or secondary carve keyframe.
+    /// The stepwise capture flow calls this on each step button, guaranteeing a
+    /// keyframe at the user's chosen pose even when the auto band-latch never
+    /// fires (hand jitter at a band edge). Image conversion happens here, before
+    /// the queue hop, so the queued closure never retains an ARFrame.
+    func captureKeyframeNow(top: Bool) {
+        guard let frame = session?.currentFrame else { return }
+        let image = pixelBufferToUIImage(frame.capturedImage)
+        let keyframe = ViewKeyframe(image: image, camera: frame.camera, imageSize: image.size)
+        processingQueue.async {
+            if top {
+                self.topKeyframe = keyframe
+                self.lastTopKeyframeAt = self.processedFrameCount
+            } else {
+                self.sideKeyframe = keyframe
+                self.lastSideKeyframeAt = self.processedFrameCount
+            }
+        }
+    }
+
     func captureCurrentFrame() {
         guard let frame = session?.currentFrame else { return }
         let meshNow = frame.anchors.filter { $0 is ARMeshAnchor }.count

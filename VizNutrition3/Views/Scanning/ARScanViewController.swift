@@ -112,6 +112,12 @@ final class ARScanViewController: UIViewController {
         lidarService.captureCurrentFrame()
     }
 
+    /// Stepwise capture: store the current pose as the top or 45° carve
+    /// keyframe on the user's explicit step tap.
+    func captureKeyframeNow(top: Bool) {
+        lidarService.captureKeyframeNow(top: top)
+    }
+
     func showFoodBoundingBoxes(_ foods: [FoodIdentification]) {
         segmentOverlays.forEach { $0.removeFromSuperlayer() }
         segmentOverlays.removeAll()
