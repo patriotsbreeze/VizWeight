@@ -237,7 +237,16 @@ final class ConsumedViewModel: ObservableObject {
                     let result = self.attribute(before: before, afterVolByKey: afterVolByKey,
                                                 consumedMass: scaleConsumed, hybrid: wantHybrid)
                     consumedMasses = result.consumedMasses
-                    servedMasses = before.map { volumeOf($0) * ($0.densityEntry?.density_mean ?? 0.9) }
+                    // Served is normally the scan's geometric estimate — but when
+                    // the after scan ran and found NOTHING, the plate was
+                    // finished: served must equal the scale-anchored consumed,
+                    // else an over-read before-volume fabricates leftovers the
+                    // empty plate disproves (a real session showed 27 phantom
+                    // leftover kcal exactly this way).
+                    let plateFinished = afterResult != nil && afterVolByKey.isEmpty
+                    servedMasses = plateFinished
+                        ? consumedMasses
+                        : before.map { volumeOf($0) * ($0.densityEntry?.density_mean ?? 0.9) }
                     hybrid = result.hybrid
                 } else {
                     // No scale: fuse each scan's geometry (support-base volume ×
