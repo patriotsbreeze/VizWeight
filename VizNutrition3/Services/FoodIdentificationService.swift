@@ -10,9 +10,11 @@ struct GeminiFoodItem: Decodable {
     let bbox: [Double]
     let isGranular: Bool?
     let alternatives: [String]?
+    let inedibleParts: Bool?
 
     private enum CodingKeys: String, CodingKey {
-        case name, bbox, isGranular = "is_granular", alternatives
+        case name, bbox, isGranular = "is_granular", alternatives,
+             inedibleParts = "inedible_parts"
     }
 }
 
@@ -27,10 +29,11 @@ final class FoodIdentificationService {
     - "bbox": array of 4 integers [y1, x1, y2, x2] representing the bounding box in coordinates from 0 to 1000
     - "is_granular": boolean, true for loose/granular/porous foods (rice, pasta, salad, beans, nuts), false for solid items (meat, cheese, bread)
     - "alternatives": array of 2-3 strings, the next most likely food names for this same item (also with prep state), best guess first, EXCLUDING the one already in "name". These let the user correct a misidentification. If you are certain, still give the closest visually-plausible alternatives.
+    - "inedible_parts": boolean, true ONLY when the item as shown includes parts that will not be eaten: fruit still in its peel (whole banana, whole orange, unpeeled lychee), fruit with its pit/stone present (whole avocado, cherries with pits, whole mango), egg in its shell, bone-in meat (ribs, wings, chops, rack of lamb, whole fish), shell-on nuts or shellfish, corn on the cob. False for flesh-only servings: sliced or peeled fruit, boneless meat, shelled nuts, fried or scrambled eggs. If unsure, use false.
 
     Return ONLY a valid JSON object with a top-level "items" array containing each food item. No markdown, no explanation.
 
-    Example: {"items": [{"name": "grilled chicken breast", "bbox": [100, 200, 600, 700], "is_granular": false, "alternatives": ["grilled turkey breast", "roasted pork loin"]}, {"name": "steamed white rice", "bbox": [100, 700, 600, 950], "is_granular": true, "alternatives": ["cooked couscous", "steamed jasmine rice"]}]}
+    Example: {"items": [{"name": "grilled chicken breast", "bbox": [100, 200, 600, 700], "is_granular": false, "alternatives": ["grilled turkey breast", "roasted pork loin"], "inedible_parts": false}, {"name": "steamed white rice", "bbox": [100, 700, 600, 950], "is_granular": true, "alternatives": ["cooked couscous", "steamed jasmine rice"], "inedible_parts": false}]}
     """
 
     func identify(image: UIImage) async throws -> [FoodIdentification] {
@@ -142,7 +145,8 @@ final class FoodIdentificationService {
                 isGranular: item.isGranular ?? false,
                 alternatives: (item.alternatives ?? []).filter {
                     $0.caseInsensitiveCompare(item.name) != .orderedSame
-                }
+                },
+                hasInedibleParts: item.inedibleParts ?? false
             )
         }
     }
@@ -162,6 +166,15 @@ final class FoodIdentificationService {
                 isGranular: true,
                 confidence: 0.9,
                 alternatives: ["cooked couscous", "steamed quinoa"]
+            ),
+            // Exercises the refuse discount end-to-end on the no-API-key path.
+            FoodIdentification(
+                name: "whole avocado",
+                normalizedBoundingBox: CGRect(x: 0.3, y: 0.55, width: 0.3, height: 0.35),
+                isGranular: false,
+                confidence: 0.9,
+                alternatives: ["green mango", "papaya"],
+                hasInedibleParts: true
             )
         ]
     }

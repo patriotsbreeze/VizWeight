@@ -247,6 +247,13 @@ struct IngredientRow: View {
                     color: .vizAmber
                 )
             }
+            if component.edibleFraction < 1.0 {
+                ConfidenceBadge(
+                    icon: "scissors",
+                    text: "Counting \(Int(component.edibleFraction * 100))% as edible — peel/pit/shell/bone excluded",
+                    color: .vizGreen
+                )
+            }
             if component.nutrition?.isEstimate == true {
                 ConfidenceBadge(
                     icon: "questionmark.circle.fill",

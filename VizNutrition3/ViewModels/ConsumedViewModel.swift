@@ -309,8 +309,25 @@ final class ConsumedViewModel: ObservableObject {
                     let servedMass = servedMasses[i]
 
                     let nutrition = await self.nutrition(for: c.food.name)
-                    let cMacros = nutrition.scaled(toGrams: consumedMass)
-                    let sMacros = nutrition.scaled(toGrams: servedMass)
+                    // Refuse: served is always geometric whole-object mass, so
+                    // its macros always take the edible discount. Consumed is
+                    // subtler — when the remnants (pit, skin, bones) are still
+                    // on the plate at the after scan/weigh-in, the before−after
+                    // difference is ALREADY flesh-only and discounting it again
+                    // double-counts. Only a FINISHED item (declared, or after
+                    // scan ran and saw none of it) still carries its refuse in
+                    // the consumed mass. Accepted residual: a weighed plate
+                    // declared finished with bones actually left on it
+                    // undercounts by the refuse fraction — unknowable without
+                    // another sensor.
+                    let edible = RefuseAdjustment.edibleFraction(
+                        name: c.food.name,
+                        hasInedibleParts: c.food.hasInedibleParts,
+                        matchedDescription: nutrition.matchedDescription)
+                    let itemFinished = self.declaredFinished
+                        || (afterResult != nil && (afterVolByKey[self.canonicalKey(c.food.name)] ?? 0) <= 0)
+                    let cMacros = nutrition.scaled(toGrams: consumedMass * (itemFinished ? edible : 1.0))
+                    let sMacros = nutrition.scaled(toGrams: servedMass * edible)
                     consumedTotal = consumedTotal + cMacros
                     servedTotal = servedTotal + sMacros
 

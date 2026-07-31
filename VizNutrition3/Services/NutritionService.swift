@@ -96,7 +96,13 @@ final class NutritionService {
             guard heads.contains(where: { lower.contains($0) }) else { continue }
             let overlap = queryTokens.filter { lower.contains($0) }.count
             let prep = prepMismatchPenalty(want: wantState, description: entry.name)
-            let score = overlap * 10 - prep * 15
+            // Demote refuse-inclusive "…, weighed with skin and stone" rows so
+            // a bare name ("lychee") ties toward the flesh-only row instead of
+            // whichever sits first in the file. −5 < one overlap step (+10), so
+            // an explicit "with skin" query can still reach them; the
+            // RefuseAdjustment "weighed with" guard prevents double-counting.
+            let ww = lower.contains("weighed with") ? 1 : 0
+            let score = overlap * 10 - prep * 15 - ww * 5
             if best == nil || score > best!.score {
                 best = (entry, score)
             }

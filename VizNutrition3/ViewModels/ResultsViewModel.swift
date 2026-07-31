@@ -156,7 +156,11 @@ final class ResultsViewModel: ObservableObject {
                 // the scale weight implied an impossible density), the density
                 // delta measures scan error, not oil — attributing it poured
                 // hundreds of phantom "added fat" kcal onto plain fruit.
-                if comp.volumeMeasured && !result.densityClamped {
+                // Whole objects suppress the attribution entirely: the density
+                // prior describes the flesh, so Δρ on a composite object (pit,
+                // shell, bone — e.g. whole avocado bulk ≈0.98 vs flesh prior
+                // 0.92 σ0.04) measures the inedible parts, not added oil.
+                if comp.volumeMeasured && !result.densityClamped && !food.hasInedibleParts {
                     let hiddenRho = max(0, deltaRho - 0.5 * sigma)
                     // Cap at half the item's mass: beyond that the "hidden
                     // ingredient" story is less likely than a bad volume.
@@ -164,8 +168,17 @@ final class ResultsViewModel: ObservableObject {
                 }
                 comp.hiddenFatGrams = hiddenFatGrams
 
+                // Refuse: the scan weighed/measured the whole object, but the
+                // nutrition profile is per 100 g edible — discount the grams,
+                // never the displayed mass.
+                let edible = RefuseAdjustment.edibleFraction(
+                    name: food.name,
+                    hasInedibleParts: food.hasInedibleParts,
+                    matchedDescription: nutrition.matchedDescription)
+                comp.edibleFraction = edible
+
                 let foodGrams = result.resolvedMassGrams - hiddenFatGrams
-                var macros = nutrition.scaled(toGrams: foodGrams)
+                var macros = nutrition.scaled(toGrams: foodGrams * edible)
                 if hiddenFatGrams > 0 {
                     macros = macros + Self.addedFatProfile.scaled(toGrams: hiddenFatGrams)
                 }
@@ -247,7 +260,12 @@ final class ResultsViewModel: ObservableObject {
 
                 let nutrition = await fetchNutritionOrEstimate(for: comp.food.name)
                 comp.nutrition = nutrition
-                let macros = nutrition.scaled(toGrams: comp.resolvedMassGrams)
+                let edible = RefuseAdjustment.edibleFraction(
+                    name: comp.food.name,
+                    hasInedibleParts: comp.food.hasInedibleParts,
+                    matchedDescription: nutrition.matchedDescription)
+                comp.edibleFraction = edible
+                let macros = nutrition.scaled(toGrams: comp.resolvedMassGrams * edible)
                 comp.macros = macros
                 totalMacros = totalMacros + macros
                 resolvedComponents.append(comp)
@@ -324,6 +342,10 @@ struct FoodComponentResult: Identifiable {
     /// Grams of this item's resolved mass attributed to hidden added fats
     /// (absorbed oil, dressing, butter) and counted at a fat-calorie profile.
     var hiddenFatGrams: Double = 0
+    /// Fraction of `resolvedMassGrams` counted as edible when computing macros
+    /// (refuse — peel/pit/shell/bone — excluded via RefuseAdjustment). 1.0 when
+    /// no discount applied. Display grams stay whole-object.
+    var edibleFraction: Double = 1.0
 }
 
 enum ResultsState: Equatable {

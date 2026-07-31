@@ -184,4 +184,102 @@ final class NutritionParsingTests: XCTestCase {
         """)
         XCTAssertFalse(service.extractNutrition(from: food, name: "salmon").isEstimate)
     }
+
+    // MARK: - Refuse (inedible fraction)
+
+    func testRefuseAppliedForWholeAvocado() {
+        let f = RefuseAdjustment.edibleFraction(
+            name: "whole avocado", hasInedibleParts: true,
+            matchedDescription: "Avocados, raw, all commercial varieties")
+        XCTAssertEqual(f, 0.74, accuracy: 1e-9)
+    }
+
+    func testRefuseSkippedWhenFlagFalse() {
+        XCTAssertEqual(RefuseAdjustment.edibleFraction(
+            name: "avocado", hasInedibleParts: false, matchedDescription: nil), 1.0)
+    }
+
+    func testRefuseSkippedForWeighedWithMatch() {
+        // CoFID "weighed with" rows are already whole-object basis — factor on
+        // top would double-count the refuse.
+        XCTAssertEqual(RefuseAdjustment.edibleFraction(
+            name: "lychee", hasInedibleParts: true,
+            matchedDescription: "CoFID: Lychees, flesh only, raw, weighed with skin and stone"), 1.0)
+    }
+
+    func testRefuseUnknownFoodDefaultsToWhole() {
+        XCTAssertEqual(RefuseAdjustment.edibleFraction(
+            name: "dragon fruit", hasInedibleParts: true, matchedDescription: nil), 1.0)
+    }
+
+    func testRefuseKeywordOrdering() {
+        XCTAssertEqual(RefuseAdjustment.edibleFraction(
+            name: "bone-in rack of lamb", hasInedibleParts: true, matchedDescription: nil),
+            0.74, accuracy: 1e-9)
+        // "eggplant" contains "egg" — the sentinel row must win.
+        XCTAssertEqual(RefuseAdjustment.edibleFraction(
+            name: "grilled eggplant", hasInedibleParts: true, matchedDescription: nil), 1.0)
+    }
+
+    func testRefuseEdibleKeywordOverridesFlag() {
+        // A name asserting edible-basis beats a stale flag (rename path).
+        XCTAssertEqual(RefuseAdjustment.edibleFraction(
+            name: "avocado flesh", hasInedibleParts: true, matchedDescription: nil), 1.0)
+        XCTAssertEqual(RefuseAdjustment.edibleFraction(
+            name: "avocado toast", hasInedibleParts: true, matchedDescription: nil), 1.0)
+    }
+
+    func testCoFIDBareNamePrefersFleshOnlyRowOverWeighedWith() throws {
+        // Regression: the WW row sits at the LOWER index (as in the real file)
+        // and used to win score ties, silently returning whole-basis kcal.
+        let svc = NutritionService(testCoFIDEntries: [
+            CoFIDEntry(name: "Lychees, flesh only, raw, weighed with skin and stone",
+                       kcal: 36, protein: 0.7, carbs: 8.7, fat: 0.1, fiber: 0.5),
+            CoFIDEntry(name: "Lychees, raw, flesh only",
+                       kcal: 58, protein: 0.9, carbs: 14.3, fat: 0.1, fiber: 0.7)
+        ])
+        let n = try XCTUnwrap(svc.lookupCoFID(foodName: "lychee"))
+        XCTAssertEqual(n.calories, 58, accuracy: 1e-9)
+    }
+
+    func testGeminiDecodeInediblePartsDefaultsFalseWhenAbsent() throws {
+        let json = """
+        {"items": [{"name": "steamed white rice", "bbox": [100, 700, 600, 950], "is_granular": true}]}
+        """
+        let parsed = try JSONDecoder().decode(GeminiFoodResponse.self, from: Data(json.utf8))
+        XCTAssertNil(parsed.items[0].inedibleParts)
+    }
+
+    func testGeminiDecodeInediblePartsTrue() throws {
+        let json = """
+        {"items": [{"name": "whole avocado", "bbox": [0, 0, 500, 500], "is_granular": false, "inedible_parts": true}]}
+        """
+        let parsed = try JSONDecoder().decode(GeminiFoodResponse.self, from: Data(json.utf8))
+        XCTAssertEqual(parsed.items[0].inedibleParts, true)
+    }
+
+    func testRenamedPreservesInedibleParts() {
+        let food = FoodIdentification(
+            name: "whole avocado",
+            normalizedBoundingBox: CGRect(x: 0, y: 0, width: 1, height: 1),
+            isGranular: false,
+            hasInedibleParts: true)
+        XCTAssertTrue(food.renamed(to: "hass avocado").hasInedibleParts)
+    }
+
+    func testRefuseMacroCompositionOrdering() {
+        // Weighted-flow arithmetic: refuse discounts the food grams AFTER the
+        // hidden-fat split, and added fat is never discounted.
+        // mass 200 g, hiddenFat 20 g, edible 0.7 → food macros from 126 g.
+        let profile = NutritionPer100g(
+            foodName: "test", calories: 100, protein: 10, carbohydrates: 20, fat: 5, fiber: 2)
+        let foodGrams = (200.0 - 20.0) * 0.7
+        let macros = profile.scaled(toGrams: foodGrams)
+        XCTAssertEqual(macros.calories, 126, accuracy: 1e-9)
+        XCTAssertEqual(macros.protein, 12.6, accuracy: 1e-9)
+        // Fraction 1.0 is byte-identical to the legacy math.
+        let legacy = profile.scaled(toGrams: 180.0)
+        let unadjusted = profile.scaled(toGrams: 180.0 * 1.0)
+        XCTAssertEqual(legacy.calories, unadjusted.calories, accuracy: 0)
+    }
 }
