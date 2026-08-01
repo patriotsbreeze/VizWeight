@@ -92,9 +92,11 @@ final class PortionEstimationService {
             "generationConfig": [
                 "temperature": 0.1,
                 // Same lesson as food ID: thinking is billed against the output
-                // budget; portion numbers need no chain-of-thought.
+                // budget; portion numbers need no chain-of-thought. gemini-3.x
+                // rejects thinkingBudget 0 outright (400 INVALID_ARGUMENT), so
+                // "low" is the floor.
                 "maxOutputTokens": 4096,
-                "thinkingConfig": ["thinkingBudget": 0]
+                "thinkingConfig": ["thinkingLevel": "low"]
             ]
         ]
 

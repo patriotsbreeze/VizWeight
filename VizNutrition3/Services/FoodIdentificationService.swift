@@ -57,10 +57,13 @@ final class FoodIdentificationService {
                 // is billed against maxOutputTokens. On a real plate photo the
                 // thinking alone exhausted the old 1024 budget, leaving no tokens
                 // for the answer (finishReason MAX_TOKENS) → empty body → parse
-                // failure. Food ID needs no chain-of-thought, so disable it and
-                // give the answer plenty of room.
+                // failure. Food ID needs no chain-of-thought, so hold thinking to
+                // the floor and give the answer plenty of room. thinkingBudget 0
+                // is REJECTED by gemini-3.x ("400 INVALID_ARGUMENT") — the 3.x
+                // models cannot switch thinking off; thinkingLevel "low" is the
+                // supported minimum.
                 "maxOutputTokens": 4096,
-                "thinkingConfig": ["thinkingBudget": 0]
+                "thinkingConfig": ["thinkingLevel": "low"]
             ]
         ]
 
