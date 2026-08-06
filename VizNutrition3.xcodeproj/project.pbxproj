@@ -50,6 +50,7 @@
 		A1B2C3D4E5F60718293A4B0A /* PhotoOnlyFusionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4B09 /* PhotoOnlyFusionTests.swift */; };
 		A1B2C3D4E5F60718293A4B0C /* PortionParsingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4B0B /* PortionParsingTests.swift */; };
 		A1B2C3D4E5F60718293A4B0E /* RefuseAdjustment.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4B0D /* RefuseAdjustment.swift */; };
+		A1B2C3D4E5F60718293A4B10 /* FoodMatchService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4B0F /* FoodMatchService.swift */; };
 		A3B2CEA73EA840698F976F62 /* PointCloudMetalView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D83D0FE0CF33388E499DA76D /* PointCloudMetalView.swift */; };
 		A40225BF283353AE755B884C /* FoodMaskService.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD27A1832C44C63BC60CBB5E /* FoodMaskService.swift */; };
 		AA94E744AA8EAD3ABFF2FC3A /* FoodIdentificationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B436B641615928B37CB3116 /* FoodIdentificationService.swift */; };
@@ -103,6 +104,7 @@
 		A1B2C3D4E5F60718293A4B09 /* PhotoOnlyFusionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhotoOnlyFusionTests.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F60718293A4B0B /* PortionParsingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PortionParsingTests.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F60718293A4B0D /* RefuseAdjustment.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RefuseAdjustment.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F60718293A4B0F /* FoodMatchService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FoodMatchService.swift; sourceTree = "<group>"; };
 		395324646FD99A4FD8C369B6 /* MealAnalyzer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MealAnalyzer.swift; sourceTree = "<group>"; };
 		3A9DD8E4396DB4156BD24B8D /* FoodSegment.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FoodSegment.swift; sourceTree = "<group>"; };
 		3C48E0A8B97AAA61D4D8E700 /* ConvexHullBySlices.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConvexHullBySlices.swift; sourceTree = "<group>"; };
@@ -296,6 +298,7 @@
 			children = (
 				61CB0199BA1290C55243EF20 /* DensityDatabaseService.swift */,
 				0B436B641615928B37CB3116 /* FoodIdentificationService.swift */,
+				A1B2C3D4E5F60718293A4B0F /* FoodMatchService.swift */,
 				DD27A1832C44C63BC60CBB5E /* FoodMaskService.swift */,
 				55087E6DAC7C43DAB468EE72 /* LiDARCaptureService.swift */,
 				395324646FD99A4FD8C369B6 /* MealAnalyzer.swift */,
@@ -495,6 +498,7 @@
 				9738E76D613E8316112B98D7 /* FoodComponent.swift in Sources */,
 				378262774C1CDEA137746A5B /* FoodConfirmView.swift in Sources */,
 				AA94E744AA8EAD3ABFF2FC3A /* FoodIdentificationService.swift in Sources */,
+				A1B2C3D4E5F60718293A4B10 /* FoodMatchService.swift in Sources */,
 				A40225BF283353AE755B884C /* FoodMaskService.swift in Sources */,
 				C97E8EA09826085BB423CE1A /* FoodSegment.swift in Sources */,
 				5B6A0182C9CE73C2DEEAB69A /* HeightMapVolume.swift in Sources */,

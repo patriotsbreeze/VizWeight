@@ -439,7 +439,8 @@ final class ConsumedViewModel: ObservableObject {
                 volumeCM3: volumeOf(c),
                 densityMean: c.densityEntry?.density_mean ?? 0.9,
                 volumeMeasured: c.volumeMeasured,
-                llmGrams: i < estimates.count ? estimates[i]?.grams : nil
+                llmGrams: i < estimates.count ? estimates[i]?.grams : nil,
+                densityMax: c.densityEntry?.density_max
             )
         }
     }

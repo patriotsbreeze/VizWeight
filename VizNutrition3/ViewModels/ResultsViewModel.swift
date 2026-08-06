@@ -232,7 +232,8 @@ final class ResultsViewModel: ObservableObject {
                     volumeCM3: comp.volumeCM3PhotoOnly > 0 ? comp.volumeCM3PhotoOnly : comp.volumeCM3,
                     densityMean: comp.densityEntry?.density_mean ?? 0.9,
                     volumeMeasured: comp.volumeMeasured,
-                    llmGrams: estimates[i]?.grams
+                    llmGrams: estimates[i]?.grams,
+                    densityMax: comp.densityEntry?.density_max
                 )
             }
             let fused = PhotoOnlyFusion.fuse(items: inputs)

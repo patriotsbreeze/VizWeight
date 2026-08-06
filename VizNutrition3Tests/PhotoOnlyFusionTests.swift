@@ -86,6 +86,47 @@ final class PhotoOnlyFusionTests: XCTestCase {
         XCTAssertTrue(out[1].lowConfidence)
     }
 
+    // MARK: - Volume plausibility (density-max check)
+
+    /// Real 07/31 regression: cherries measured 23 cm³ for 40.7 g of fruit. The
+    /// ratio gate passed (r = 0.66) because the density prior scaled geometry
+    /// and the portion estimate together, so the item resolved 43% light.
+    func testImplausiblySmallVolumeDistrustsGeometry() {
+        let unchecked = PhotoOnlyFusion.fuse(items: [item(v: 23, rho: 1.0, llm: 35)])[0]
+        XCTAssertFalse(unchecked.lowConfidence, "ratio gate alone waves this through")
+
+        let checked = PhotoOnlyFusion.fuse(items: [
+            PhotoOnlyFusion.ItemInput(volumeCM3: 23, densityMean: 1.0, volumeMeasured: true,
+                                      llmGrams: 35, densityMax: 1.05)
+        ])[0]
+        // 35 g cannot fit in 23 cm³ at any food density (1.52 g/cm³), so the
+        // portion estimate carries the item outright — same as an unmeasured
+        // volume. Golden vector from the Python harness.
+        assertMass(checked, 35.0)
+        XCTAssertTrue(checked.lowConfidence)
+        XCTAssertGreaterThan(checked.massGrams, unchecked.massGrams)
+        XCTAssertLessThan(abs(checked.massGrams - 35), abs(unchecked.massGrams - 35))
+    }
+
+    func testPlausibleVolumeIsUnaffectedByDensityMax() {
+        // Same food, an honest volume: adding the bound must change nothing.
+        let without = PhotoOnlyFusion.fuse(items: [item(v: 40, rho: 1.0, llm: 38)])[0]
+        let with = PhotoOnlyFusion.fuse(items: [
+            PhotoOnlyFusion.ItemInput(volumeCM3: 40, densityMean: 1.0, volumeMeasured: true,
+                                      llmGrams: 38, densityMax: 1.05)
+        ])[0]
+        XCTAssertEqual(with.massGrams, without.massGrams, accuracy: 1e-12)
+        XCTAssertEqual(with.lowConfidence, without.lowConfidence)
+    }
+
+    func testNilDensityMaxKeepsLegacyBehaviourExactly() {
+        // Every golden vector above omits densityMax; the check must be inert.
+        let a = PhotoOnlyFusion.fuse(items: [item(v: 216, rho: 0.62, llm: 30),
+                                             item(v: 148, rho: 0.93, llm: 40)])
+        assertMass(a[0], 36.381222)
+        assertMass(a[1], 40.0)
+    }
+
     // MARK: - Gate boundaries
 
     func testGateBoundariesInclusive() {

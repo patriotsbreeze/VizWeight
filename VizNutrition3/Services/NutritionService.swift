@@ -61,6 +61,9 @@ struct CoFIDEntry: Decodable {
 final class NutritionService {
     private let session = URLSession.shared
     private var cache: [String: NutritionPer100g] = [:]
+    /// Adjudicates the USDA candidate list; see FoodMatchService. Never the sole
+    /// source of a match — it only reorders candidates USDA already returned.
+    private let matchService = FoodMatchService()
 
     /// CoFID lab-analyzed nutrition (~2,850 foods), bundled — the offline
     /// fallback tier between USDA and the hardcoded category guesses. Real
@@ -169,13 +172,44 @@ final class NutritionService {
             return fallback
         }
 
-        guard let best = selectBestFood(from: decoded.foods, for: foodName) else {
-            // No candidate even mentions the food's head noun — a real scan
-            // matched "raw yellow mango" to "Onions, yellow, raw" because the
-            // modifier tokens ("yellow", "raw") plus dataType priority outvoted
-            // relevance. CoFID (real data) beats a flagged category guess,
-            // which beats a confidently wrong food.
-            print("[Nutrition] No USDA candidate contains head noun of '\(foodName)' — trying CoFID")
+        // Token ranking first: offline, deterministic, and the answer whenever
+        // the LLM is unavailable or unsure.
+        let deterministic = selectBestFood(from: decoded.foods, for: foodName)
+
+        // Then let the model adjudicate the same candidate list. Token matching
+        // cannot know that "Korean fried chicken" is chicken and not
+        // "Peppers, sweet, red", or that galbi is a beef short rib; those
+        // regional/compound names are where the calorie error is largest. The
+        // model only ever picks FROM these candidates, and any failure or
+        // "none of these" keeps the deterministic choice.
+        let decision = await matchService.decide(
+            foodName: foodName,
+            candidates: decoded.foods.map {
+                FoodMatchService.Candidate(
+                    description: $0.description,
+                    dataType: $0.dataType ?? "?",
+                    kcalPer100g: extractNutrition(from: $0, name: foodName).calories)
+            })
+
+        let chosen: USDAFood?
+        switch decision {
+        case .pick(let i):    chosen = decoded.foods[i]
+        // "None of these" also condemns the token pick: on real scans the ranker
+        // confidently returned "Peppers, sweet, red" for Korean fried chicken and
+        // soy vermicelli for rice vermicelli, and the model rejected both. A
+        // flagged estimate beats a confident wrong food.
+        case .noMatch:        chosen = nil
+        case .unavailable:    chosen = deterministic
+        }
+
+        guard let best = chosen else {
+            // No candidate even mentions the food's head noun, and the model
+            // rejected them too — a real scan matched "raw yellow mango" to
+            // "Onions, yellow, raw" because the modifier tokens ("yellow",
+            // "raw") plus dataType priority outvoted relevance. CoFID (real
+            // data) beats a flagged category guess, which beats a confidently
+            // wrong food.
+            print("[Nutrition] No USDA candidate matches '\(foodName)' — trying CoFID")
             let fallback = lookupCoFID(foodName: foodName) ?? fallbackNutrition(for: foodName)
             cache[foodName.lowercased()] = fallback
             return fallback
@@ -207,18 +241,109 @@ final class NutritionService {
         "yellow", "red", "green", "white", "brown", "black", "orange", "purple"
     ]
 
-    /// Head nouns of an English food compound: the last non-modifier word is
-    /// the head ("raw yellow MANGO"), plus the one before it so two-noun
-    /// compounds ("CHICKEN BREAST") accept descriptions mentioning either.
-    static func headNouns(of name: String) -> [String] {
-        let all = name.lowercased()
+    /// More preparation/form words. Kept out of head-noun selection: a real scan
+    /// matched "broiled galbi" to "Clams, baked or BROILED" because "broiled"
+    /// became the head noun.
+    private static let prepFormWords: Set<String> = [
+        "broiled", "seared", "sauteed", "sautéed", "braised", "poached", "stewed",
+        "pan", "air", "deep", "stir", "oven", "home", "freshly", "toasted",
+        "smoked", "sashimi", "nigiri", "sushi"
+    ]
+
+    /// Cut/portion words. These are never the food itself — "baked salmon
+    /// FILLET" is salmon, and treating "fillet" as the head noun matched it to
+    /// "Chicken fillet, grilled".
+    private static let cutWords: Set<String> = [
+        "fillet", "fillets", "filet", "breast", "tender", "tenders", "rack",
+        "chop", "chops", "loin", "cutlet", "steak", "strip", "strips", "bite",
+        "bites", "piece", "pieces", "slice", "slices", "half", "halves",
+        "stick", "sticks"
+    ]
+
+    /// Grammar glue. "whole kiwi WITH SKIN" otherwise yields head nouns
+    /// ["skin", "with"] and matches anything mentioning skin.
+    private static let connectiveWords: Set<String> = [
+        "with", "and", "of", "in", "on", "the", "a", "an", "x2", "x3",
+        "combined", "style"
+    ]
+
+    /// The candidate describes a *part* of the named food (egg WHITE) — a large
+    /// silent error, since the part's macros differ wildly from the whole.
+    private static let subPartWords = [
+        "yolk", "juice", "peel", "rind", "flour", "powder", "concentrate", "paste"
+    ]
+
+    /// The candidate is a different product built around the food ("Rice and
+    /// vermicelli MIX", "Broccoli RAAB").
+    private static let unwantedWords = [
+        "raab", "meatless", "vegetarian", "imitation", "substitute", "mix",
+        "salad", "sandwich", "soup", "baby food", "infant", "canned",
+        "dehydrated", "sun dried", "unprepared", "flavor", "flavored", "pilaf",
+        "seeds", "sprouted", "sprouts"
+    ]
+
+    /// USDA descriptions read "Category, detail, detail". A leading noun outside
+    /// this set that the query never mentioned means a different food entirely
+    /// ("RICE, fried, with chicken" for a chicken query).
+    private static let categoryWords: Set<String> = [
+        "fish", "beef", "pork", "lamb", "veal", "chicken", "turkey", "game",
+        "snacks", "cereals", "soup", "sauce", "nuts", "seeds", "spices", "fast",
+        "restaurant", "babyfood", "beverages", "candies", "sweets", "milk",
+        "cheese", "yogurt", "bread", "egg", "eggs", "fruit", "vegetables",
+        "crustaceans", "mollusks"
+    ]
+
+    /// Words meaning "not prepared" that USDA uses instead of "raw".
+    private static let dryWords = ["unprepared", "dry", "dehydrated", "uncooked"]
+
+    static func tokens(of s: String) -> [String] {
+        s.lowercased()
             .components(separatedBy: CharacterSet.alphanumerics.inverted)
             .filter { !$0.isEmpty }
-        let content = all.filter { !modifierWords.contains($0) }
-        // A name that is ONLY modifier words ("orange" the fruit) keeps its
-        // literal tokens rather than filtering itself to nothing.
+    }
+
+    /// Head nouns of an English food compound: the last word that is not a
+    /// modifier, preparation, cut or connective ("raw yellow MANGO", "baked
+    /// SALMON fillet"), plus the one before it so two-noun compounds still
+    /// accept descriptions mentioning either.
+    static func headNouns(of name: String) -> [String] {
+        let all = tokens(of: name)
+        let content = all.filter {
+            !modifierWords.contains($0) && !prepFormWords.contains($0)
+                && !cutWords.contains($0) && !connectiveWords.contains($0)
+        }
+        // A name that is ONLY such words ("orange" the fruit, or a bare cut like
+        // "rack") keeps its literal tokens rather than filtering itself to nothing.
         let tokens = content.isEmpty ? all : content
         return Array(tokens.suffix(2)).reversed()
+    }
+
+    /// Plural-tolerant containment: USDA's "Radishes" must match a query saying
+    /// "radish", or the lead-noun check below fires on a correct candidate.
+    private static func stemHit(_ word: String, in query: String) -> Bool {
+        if query.contains(word) { return true }
+        return tokens(of: query).contains {
+            $0.count >= 4 && (word.hasPrefix($0) || $0.hasPrefix(word))
+        }
+    }
+
+    /// How much this candidate drifts from the food that was asked for: it names
+    /// a sub-part, is a different product, or leads with a different food.
+    /// Internal so tests can pin the individual rules.
+    static func noisePenalty(query: String, description: String) -> Int {
+        let q = query.lowercased(), d = description.lowercased()
+        var penalty = 0
+        for w in subPartWords + unwantedWords where d.contains(w) && !q.contains(w) {
+            penalty += 1
+        }
+        // "Egg, white, raw" — white is a sub-part only when comma-delimited,
+        // so "white rice" and "white bread" are unaffected.
+        if d.contains(", white") && !q.contains("white") { penalty += 1 }
+        if let lead = tokens(of: d).first,
+           !categoryWords.contains(lead), !stemHit(lead, in: q) {
+            penalty += 1
+        }
+        return penalty
     }
 
     /// Picks the best USDA candidate for a query, or nil when no candidate's
@@ -240,20 +365,25 @@ final class NutritionService {
             return 2
         }
 
-        let best = foods.enumerated().min { a, b in
-            let aHead = headPenalty(a.element.description)
-            let bHead = headPenalty(b.element.description)
-            if aHead != bHead { return aHead < bHead }
-            // Prep-state match (raw vs cooked) next — a mismatch is a ~3× calorie error.
-            let aPenalty = prepMismatchPenalty(want: wantState, description: a.element.description)
-            let bPenalty = prepMismatchPenalty(want: wantState, description: b.element.description)
-            if aPenalty != bPenalty { return aPenalty < bPenalty }
-            let ai = priority.firstIndex(of: a.element.dataType ?? "") ?? 99
-            let bi = priority.firstIndex(of: b.element.dataType ?? "") ?? 99
-            if ai != bi { return ai < bi }
+        // Query tokens that carry meaning, used to reward the most specific
+        // candidate: "raw ASIAN pear" must beat plain "Pears, raw, bartlett".
+        let queryTokens = Set(Self.tokens(of: foodName)).subtracting(Self.modifierWords)
+            .subtracting(Self.prepFormWords).subtracting(Self.connectiveWords)
+
+        // Sort key, lowest wins. Noise folds INTO the head level (capped at 1)
+        // so a noisy-but-correct food still outranks a clean WRONG food, while
+        // a clean sibling of the same food wins ("Egg, whole" over "Egg, white").
+        func rank(_ food: USDAFood, _ index: Int) -> (Int, Int, Int, Int, Int) {
+            let d = food.description
+            let head = headPenalty(d) + min(Self.noisePenalty(query: foodName, description: d), 1)
+            let prep = prepMismatchPenalty(want: wantState, description: d)
+            let specificity = -queryTokens.filter { d.lowercased().contains($0) }.count
+            let dataType = priority.firstIndex(of: food.dataType ?? "") ?? 99
             // USDA returns by relevance, so original index is the final tiebreak.
-            return a.offset < b.offset
-        }!.element
+            return (head, prep, specificity, dataType, index)
+        }
+
+        let best = foods.enumerated().min { rank($0.element, $0.offset) < rank($1.element, $1.offset) }!.element
 
         return headPenalty(best.description) < 2 ? best : nil
     }
@@ -279,8 +409,12 @@ final class NutritionService {
     func prepMismatchPenalty(want: PrepState, description: String) -> Int {
         guard want != .neutral else { return 1 }
         let lower = description.lowercased()
-        let descCooked = Self.cookedKeywords.contains(where: lower.contains)
-        let descRaw = Self.rawKeywords.contains(where: lower.contains)
+        // "unprepared"/"dry" mean the food is not ready to eat — a dry-noodle
+        // entry is ~3× the cooked value, so treat it as a raw-state description
+        // even when the name also says something cooked-sounding.
+        let descDry = Self.dryWords.contains(where: lower.contains)
+        let descCooked = !descDry && Self.cookedKeywords.contains(where: lower.contains)
+        let descRaw = descDry || Self.rawKeywords.contains(where: lower.contains)
 
         switch want {
         case .cooked:

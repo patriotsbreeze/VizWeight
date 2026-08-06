@@ -21,6 +21,10 @@ enum PhotoOnlyFusion {
         /// LLM grams estimate for this item; nil when the call failed or the
         /// model's entry was invalid.
         let llmGrams: Double?
+        /// Upper bound of the food's plausible density band (`DensityEntry
+        /// .density_max`). Used to catch an impossibly SMALL volume — see the
+        /// plausibility check in `fuse`. nil disables that check.
+        var densityMax: Double? = nil
     }
 
     struct ItemOutput {
@@ -79,6 +83,34 @@ enum PhotoOnlyFusion {
             let gGeom = vPrime * it.densityMean
             let r = gGeom / llm
             let gatePassed = r >= gateLow && r <= gateHigh
+
+            // Stage 2b — is the VOLUME itself physically possible? The ratio
+            // gate compares two estimates, so a density prior that is wrong in
+            // the same direction as the volume cancels out and the gate passes.
+            // On 07/31 the photo-only volume for cherries read 23 cm³ for 40.7 g
+            // of fruit — 1.77 g/cm³, denser than any food — yet r was 0.66 and
+            // the gate waved it through, so the item resolved 43% light. When
+            // the portion estimate cannot fit inside the measured volume at ANY
+            // plausible density, the volume is the term at fault: drop the tight
+            // geometry prior and let the portion estimate carry the item. This
+            // mirrors `densityClamped` on the weighted path.
+            var volumeImplausible = false
+            if let dMax = it.densityMax, dMax > 0, vPrime > 0 {
+                volumeImplausible = (llm / vPrime) > dMax
+            }
+            if volumeImplausible {
+                // The two signals contradict and one of them is physically
+                // impossible: no blend of an impossible number is better than
+                // the possible one alone, so the portion estimate carries the
+                // item outright — the same treatment as an unmeasured volume.
+                // (Validated offline: 7/31 replay grams 18.3%→16.6%.)
+                let debug = String(format: " · llm %.0fg bias %.0fcm³ VOL! → llm", llm, bias)
+                return ItemOutput(massGrams: llm,
+                                  lowConfidence: true,
+                                  usedLLM: true,
+                                  debug: debug)
+            }
+
             let sigmaGeom = gatePassed ? sigmaGeomGood : sigmaGeomBad
             let wG = 1 / (sigmaGeom * sigmaGeom)
             let wL = 1 / (sigmaLLM * sigmaLLM)
