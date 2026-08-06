@@ -168,4 +168,46 @@ final class PhotoOnlyVolumeTests: XCTestCase {
         )
         XCTAssertEqual(ConsumedViewModel.volumeSelector(usesScale: false)(comp), 90, accuracy: 1e-9)
     }
+
+    // MARK: - Slab bound on the local-support correction
+
+    func testSlabBoundFloorsArtifactLoss() {
+        // Raw 70 cm³, footprint 20 cm², base raised 12 mm → the raise can
+        // remove at most 20 cm² × 1.2 cm × 1.2 slack = 28.8 cm³. A
+        // re-integration that came back with 23 cm³ (the 07/31 cherries
+        // artifact) lost 47 — floor it at 41.2.
+        let v = MealAnalyzer.slabBoundedPhotoVolume(
+            photoVolume: 23, rawVolume: 70, footprintCellCM2: 20, raisedM: 0.012)
+        // Float(0.012) → Double carries ~1e-7 of representation error.
+        XCTAssertEqual(v, 70 - 20 * 0.012 * 100 * 1.2, accuracy: 1e-5)   // 41.2
+    }
+
+    func testSlabBoundInertOnPlausibleCorrection() {
+        // Correction within the slab budget passes through untouched.
+        let v = MealAnalyzer.slabBoundedPhotoVolume(
+            photoVolume: 100, rawVolume: 120, footprintCellCM2: 30, raisedM: 0.010)
+        XCTAssertEqual(v, 100, accuracy: 1e-9)
+    }
+
+    func testSlabBoundKeepsShrinkOnlyUpperClamp() {
+        // Estimator flip reading HIGHER than raw still clamps down to raw.
+        let v = MealAnalyzer.slabBoundedPhotoVolume(
+            photoVolume: 130, rawVolume: 120, footprintCellCM2: 30, raisedM: 0.010)
+        XCTAssertEqual(v, 120, accuracy: 1e-9)
+    }
+
+    func testSlabBoundNeverBelowFloorConstant() {
+        // Tiny raw + huge slab: floor stays at the 0.1 cm³ measurement floor.
+        let v = MealAnalyzer.slabBoundedPhotoVolume(
+            photoVolume: 0.05, rawVolume: 5, footprintCellCM2: 100, raisedM: 0.04)
+        XCTAssertEqual(v, 0.1, accuracy: 1e-9)
+    }
+
+    func testFootprintAreaMatchesBoxCloud() {
+        // 6×4 cm box top face on a 1 cm grid: 24 cells when aligned, up to 35
+        // when edges straddle cell borders.
+        let area = MealAnalyzer.footprintAreaCM2(of: boxCloud(a: 0.06, b: 0.04, h: 0.05))
+        XCTAssertGreaterThanOrEqual(area, 23.9)
+        XCTAssertLessThanOrEqual(area, 35.1)
+    }
 }

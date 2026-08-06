@@ -38,7 +38,10 @@ final class PortionEstimationService {
     You are a portion-size estimation expert. The foods in this image have already \
     been identified. Estimate the WEIGHT IN GRAMS of each listed item as served, \
     using visual cues: plate/utensil size, item dimensions relative to the plate, \
-    typical serving sizes, and food type. Do not re-identify the foods; use the \
+    typical serving sizes, and food type. Estimate the TOTAL mass of the item as \
+    it sits on the plate, INCLUDING any inedible parts that are present: pits, \
+    stones, peel, shells, and bones (e.g. a whole avocado includes its skin and \
+    seed; bone-in ribs include the bone). Do not re-identify the foods; use the \
     names given.
     """
 

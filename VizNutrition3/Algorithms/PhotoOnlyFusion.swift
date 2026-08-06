@@ -92,34 +92,30 @@ enum PhotoOnlyFusion {
             // the gate waved it through, so the item resolved 43% light. When
             // the portion estimate cannot fit inside the measured volume at ANY
             // plausible density, the volume is the term at fault: drop the tight
-            // geometry prior and let the portion estimate carry the item. This
-            // mirrors `densityClamped` on the weighted path.
+            // geometry prior. This mirrors `densityClamped` on the weighted path.
+            //
+            // Demote, don't hand over: an outright LLM takeover was tried and
+            // measured WORSE on the full 07/31 live-LLM replay (grams MAE 25.6%
+            // vs 22.0%, plate kcal 18.0% vs 14.1% — see session_0731 in
+            // scripts/simulate_photoonly_fusion.py). The broken volume still
+            // carries signal, and the sigma-bad blend caps the LLM's own
+            // overshoots (KFC red pepper: llm +111% → blend +80%).
             var volumeImplausible = false
             if let dMax = it.densityMax, dMax > 0, vPrime > 0 {
                 volumeImplausible = (llm / vPrime) > dMax
             }
-            if volumeImplausible {
-                // The two signals contradict and one of them is physically
-                // impossible: no blend of an impossible number is better than
-                // the possible one alone, so the portion estimate carries the
-                // item outright — the same treatment as an unmeasured volume.
-                // (Validated offline: 7/31 replay grams 18.3%→16.6%.)
-                let debug = String(format: " · llm %.0fg bias %.0fcm³ VOL! → llm", llm, bias)
-                return ItemOutput(massGrams: llm,
-                                  lowConfidence: true,
-                                  usedLLM: true,
-                                  debug: debug)
-            }
 
-            let sigmaGeom = gatePassed ? sigmaGeomGood : sigmaGeomBad
+            let distrustGeometry = !gatePassed || volumeImplausible
+            let sigmaGeom = distrustGeometry ? sigmaGeomBad : sigmaGeomGood
             let wG = 1 / (sigmaGeom * sigmaGeom)
             let wL = 1 / (sigmaLLM * sigmaLLM)
             let mass = exp((wG * log(gGeom) + wL * log(llm)) / (wG + wL))
 
+            let flag = volumeImplausible ? " VOL!" : (gatePassed ? "" : " LOW")
             let debug = String(format: " · llm %.0fg bias %.0fcm³ r %.2f%@ → %.0fg",
-                               llm, bias, r, gatePassed ? "" : " LOW", mass)
+                               llm, bias, r, flag, mass)
             return ItemOutput(massGrams: mass,
-                              lowConfidence: !gatePassed,
+                              lowConfidence: distrustGeometry,
                               usedLLM: true,
                               debug: debug)
         }

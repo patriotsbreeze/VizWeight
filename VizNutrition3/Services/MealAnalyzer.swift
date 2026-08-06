@@ -323,15 +323,22 @@ struct MealAnalyzer {
                         cleanCloud: cleanCloud, baseY: support.baseY, useTopSide: useTopSide,
                         meshTriangles: frame.meshTriangles, entry: entry,
                         isGranular: segment.food.isGranular)
-                    // Shrink-only across the whole selection chain: a raised
-                    // base can flip which estimator wins (e.g. the mesh
-                    // triangle gate), and the replacement can read HIGHER than
-                    // the uncorrected value. A correction for over-read must
-                    // never increase the volume.
-                    photoVolume = min(max(photoVolume, 0.1), volumes[segIdx])
-                    dbg += String(format: " · pbase %.3f(+%.0fmm %@) pvol %.0f",
+                    // Two-sided clamp. Upper: shrink-only — a raised base can
+                    // flip which estimator wins (e.g. the mesh triangle gate)
+                    // and the replacement can read HIGHER than the uncorrected
+                    // value; a correction for over-read must never increase
+                    // the volume. Lower: the slab bound — the raise can only
+                    // remove footprint × raise, so a bigger loss is an
+                    // estimator artifact (see slabBoundedPhotoVolume).
+                    let footprintCM2 = Self.footprintAreaCM2(of: cleanCloud)
+                    photoVolume = Self.slabBoundedPhotoVolume(
+                        photoVolume: photoVolume, rawVolume: volumes[segIdx],
+                        footprintCellCM2: footprintCM2, raisedM: support.raisedM)
+                    dbg += String(format: " · pbase %.3f(+%.0fmm %@) slab %.0f pvol %.0f",
                                   support.baseY, support.raisedM * 1000,
-                                  support.source.rawValue, photoVolume)
+                                  support.source.rawValue,
+                                  footprintCM2 * Double(support.raisedM) * 100.0 * 1.2,
+                                  photoVolume)
                 }
             }
             photoVolumes[segIdx] = photoVolume
@@ -421,6 +428,37 @@ struct MealAnalyzer {
                 volumeCM3PhotoOnly: i < photoVolumes.count ? photoVolumes[i] : 0
             )
         }
+    }
+
+    /// Physical bound on the local-support correction. Raising the integration
+    /// base by `raisedM` can remove at most the slab between the two bases —
+    /// footprint area × raise (+20% slack for tilt and grid quantisation). A
+    /// re-integration that loses MORE than that hit an artifact, not geometry:
+    /// the raised base can flip which estimator wins, and a top+45 scan of a
+    /// small item has no points below its visible shoulder, so the new
+    /// integration silently drops whole columns (07/31: cherries re-read
+    /// 23 cm³ for 40.7 g — 1.77 g/cm³, denser than any food). Clamp the
+    /// corrected volume to [raw − slab, raw]. Pure and static for unit tests.
+    static func slabBoundedPhotoVolume(
+        photoVolume: Double,
+        rawVolume: Double,
+        footprintCellCM2: Double,
+        raisedM: Float
+    ) -> Double {
+        let slabCM3 = footprintCellCM2 * Double(raisedM) * 100.0 * 1.2
+        let floorCM3 = max(rawVolume - slabCM3, 0.1)
+        return min(max(photoVolume, floorCM3), rawVolume)
+    }
+
+    /// Footprint area (cm²) on the same 1 cm XZ grid `detectLocalSupportY`
+    /// uses, so the slab bound and the support detector agree on extent.
+    static func footprintAreaCM2(of cloud: PointCloud, cellSize: Float = 0.01) -> Double {
+        var cells = Set<SIMD2<Int32>>()
+        for p in cloud.points {
+            cells.insert(SIMD2(Int32(floorf(p.position.x / cellSize)),
+                               Int32(floorf(p.position.z / cellSize))))
+        }
+        return Double(cells.count) * Double(cellSize * cellSize) * 10_000.0
     }
 
     /// Photo-only volume: the exact estimator-selection chain from

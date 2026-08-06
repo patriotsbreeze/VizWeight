@@ -99,10 +99,12 @@ final class PhotoOnlyFusionTests: XCTestCase {
             PhotoOnlyFusion.ItemInput(volumeCM3: 23, densityMean: 1.0, volumeMeasured: true,
                                       llmGrams: 35, densityMax: 1.05)
         ])[0]
-        // 35 g cannot fit in 23 cm³ at any food density (1.52 g/cm³), so the
-        // portion estimate carries the item outright — same as an unmeasured
-        // volume. Golden vector from the Python harness.
-        assertMass(checked, 35.0)
+        // 35 g cannot fit in 23 cm³ at any food density (1.52 g/cm³), so
+        // geometry loses the tight prior and the blend leans on the portion
+        // estimate (sigma-bad, NOT an outright takeover — the takeover variant
+        // measured worse on the full 07/31 replay). Golden vector from the
+        // Python harness.
+        assertMass(checked, 31.748289)
         XCTAssertTrue(checked.lowConfidence)
         XCTAssertGreaterThan(checked.massGrams, unchecked.massGrams)
         XCTAssertLessThan(abs(checked.massGrams - 35), abs(unchecked.massGrams - 35))
