@@ -45,6 +45,37 @@ enum PhotoOnlyFusion {
     static let gateHigh = 1.6
     static let biasVolumeFloor = 0.2    // V' >= 0.2 * V after bias subtraction
 
+    /// H2 hybrid allocation for WEIGHTED captures: the fusion decides the
+    /// SPLIT, the scale decides the TOTAL. Each item's fused mass (geometry ×
+    /// LLM portion estimate, with all of `fuse`'s self-defense) is rescaled by
+    /// one factor so the plate sums exactly to the scale weight.
+    ///
+    /// Validated offline on the 07/31 + 08/07 sessions (scripts/
+    /// simulate_photoonly_fusion.py): vs the V×ρ Bayesian split, grams MAE
+    /// 26.5%→12.1% on 08/07 (broken egg volumes) at the cost of 10.5%→13.7%
+    /// on 07/31 (LLM noise on an already-good split); plate kcal improved on
+    /// both dates (12.1→10.2%, 19.1→8.8%).
+    ///
+    /// Returns nil when it cannot honestly allocate — no scale weight, no LLM
+    /// signal on any item (the split would be pure geometry ratios, which the
+    /// Bayesian optimizer handles better via density bands), or a degenerate
+    /// fused total. The caller keeps its legacy split in that case.
+    static func allocate(items: [ItemInput], totalWeightGrams: Double) -> [ItemOutput]? {
+        guard totalWeightGrams > 0, !items.isEmpty else { return nil }
+        let fused = fuse(items: items)
+        guard fused.contains(where: { $0.usedLLM }) else { return nil }
+        let fusedTotal = fused.reduce(0) { $0 + $1.massGrams }
+        guard fusedTotal > 0 else { return nil }
+        let scale = totalWeightGrams / fusedTotal
+        return fused.map { out in
+            ItemOutput(massGrams: out.massGrams * scale,
+                       lowConfidence: out.lowConfidence,
+                       usedLLM: out.usedLLM,
+                       debug: out.debug + String(format: " · h2 ×%.2f → %.0fg",
+                                                 scale, out.massGrams * scale))
+        }
+    }
+
     static func fuse(items: [ItemInput]) -> [ItemOutput] {
         // Stage 1 — shared base-plane bias. A too-low base adds roughly the
         // same phantom volume to every item on the support; the smallest

@@ -238,13 +238,32 @@ final class ConsumedViewModel: ObservableObject {
                 let servedMasses: [Double]
                 let hybrid: Bool
                 if usesScale {
+                    // H2 hybrid split: fuse each before-item's photo-support
+                    // volume × density with an LLM portion estimate, and let
+                    // those masses set the proportional split of the scale
+                    // total (see PhotoOnlyFusion.allocate rationale; validated
+                    // on the 07/31 + 08/07 replays). A failed portion call
+                    // yields nil and the legacy volume×density split runs.
+                    var fusedWeights: [Double]? = nil
+                    let photoVolumeOf = Self.volumeSelector(usesScale: false)
+                    let beforeEstimates = await self.portionEstimates(frame: beforeFrame, items: before.map(\.food))
+                    if beforeEstimates.contains(where: { $0 != nil }) {
+                        let fused = PhotoOnlyFusion.fuse(
+                            items: self.fusionInputs(for: before, volumeOf: photoVolumeOf, estimates: beforeEstimates))
+                        if fused.contains(where: { $0.usedLLM }),
+                           fused.reduce(0, { $0 + $1.massGrams }) > 0 {
+                            fusedWeights = fused.map(\.massGrams)
+                        }
+                    }
+
                     // Decide hybrid vs proportional, then split the scale total.
                     let beforeKeys = Set(before.map { self.canonicalKey($0.food.name) })
                     let matchedKeys = beforeKeys.intersection(afterVolByKey.keys)
                     let matchFraction = beforeKeys.isEmpty ? 0 : Double(matchedKeys.count) / Double(beforeKeys.count)
                     let wantHybrid = matchFraction >= 0.5 && !afterVolByKey.isEmpty
                     let result = self.attribute(before: before, afterVolByKey: afterVolByKey,
-                                                consumedMass: scaleConsumed, hybrid: wantHybrid)
+                                                consumedMass: scaleConsumed, hybrid: wantHybrid,
+                                                fusedWeights: fusedWeights)
                     consumedMasses = result.consumedMasses
                     // Served is normally the scan's geometric estimate — but when
                     // the after scan ran and found NOTHING, the plate was
@@ -367,10 +386,21 @@ final class ConsumedViewModel: ObservableObject {
         before: [FoodComponentResult],
         afterVolByKey: [String: Double],
         consumedMass: Double,
-        hybrid: Bool
+        hybrid: Bool,
+        fusedWeights: [Double]? = nil
     ) -> (consumedMasses: [Double], hybrid: Bool) {
+        // H2 hybrid split: when the fusion produced per-item masses (geometry ×
+        // LLM portion estimate), those ratios replace the raw volume×density
+        // split — the scale total is still honored exactly. Only the
+        // PROPORTIONAL path is upgraded; the leftovers path splits by the
+        // before−after volume difference, which the LLM (who saw only the
+        // before plate) has no standing to adjust.
         func proportionalWeights() -> [Double] {
-            before.map { $0.volumeCM3 * ($0.densityEntry?.density_mean ?? 0.9) }
+            if let fused = fusedWeights, fused.count == before.count,
+               fused.reduce(0, +) > 0 {
+                return fused
+            }
+            return before.map { $0.volumeCM3 * ($0.densityEntry?.density_mean ?? 0.9) }
         }
 
         var useHybrid = hybrid

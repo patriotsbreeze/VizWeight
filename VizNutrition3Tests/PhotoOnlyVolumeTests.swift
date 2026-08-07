@@ -169,6 +169,50 @@ final class PhotoOnlyVolumeTests: XCTestCase {
         XCTAssertEqual(ConsumedViewModel.volumeSelector(usesScale: false)(comp), 90, accuracy: 1e-9)
     }
 
+    // MARK: - H2 fused weights in the weighted consumed split
+
+    @MainActor
+    func testAttributeUsesFusedWeightsForProportionalSplit() {
+        // Scale total 100 g. Volumes alone would split 50/50 (equal V×ρ), but
+        // the fused weights say 3:1 — the H2 split must follow the fusion.
+        let vm = ConsumedViewModel()
+        let comp = { (name: String) -> FoodComponentResult in
+            FoodComponentResult(
+                food: FoodIdentification(
+                    name: name,
+                    normalizedBoundingBox: CGRect(x: 0, y: 0, width: 1, height: 1),
+                    isGranular: false),
+                volumeCM3: 100,
+                densityEntry: nil)
+        }
+        let result = vm.attribute(before: [comp("a"), comp("b")], afterVolByKey: [:],
+                                  consumedMass: 100, hybrid: false,
+                                  fusedWeights: [75, 25])
+        XCTAssertEqual(result.consumedMasses[0], 75, accuracy: 1e-9)
+        XCTAssertEqual(result.consumedMasses[1], 25, accuracy: 1e-9)
+    }
+
+    @MainActor
+    func testAttributeIgnoresDegenerateFusedWeights() {
+        // Zero-sum or wrong-length fused weights must fall back to volumes.
+        let vm = ConsumedViewModel()
+        let comp = { (name: String) -> FoodComponentResult in
+            FoodComponentResult(
+                food: FoodIdentification(
+                    name: name,
+                    normalizedBoundingBox: CGRect(x: 0, y: 0, width: 1, height: 1),
+                    isGranular: false),
+                volumeCM3: 100,
+                densityEntry: nil)
+        }
+        let zero = vm.attribute(before: [comp("a"), comp("b")], afterVolByKey: [:],
+                                consumedMass: 100, hybrid: false, fusedWeights: [0, 0])
+        XCTAssertEqual(zero.consumedMasses[0], 50, accuracy: 1e-9)
+        let short = vm.attribute(before: [comp("a"), comp("b")], afterVolByKey: [:],
+                                 consumedMass: 100, hybrid: false, fusedWeights: [75])
+        XCTAssertEqual(short.consumedMasses[0], 50, accuracy: 1e-9)
+    }
+
     // MARK: - Slab bound on the local-support correction
 
     func testSlabBoundFloorsArtifactLoss() {

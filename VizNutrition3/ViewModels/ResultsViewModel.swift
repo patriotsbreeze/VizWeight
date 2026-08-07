@@ -116,10 +116,55 @@ final class ResultsViewModel: ObservableObject {
                 )
             }
 
-            let results = bayesianOptimizer.optimize(
-                inputs: inputs,
-                targetWeightGrams: weightGrams
-            )
+            // H2 hybrid split: fuse geometry with an LLM portion estimate per
+            // item (the photo-only machinery), then let the scale set the
+            // total. Validated offline against both the 07/31 and 08/07
+            // sessions — see PhotoOnlyFusion.allocate. Any failure along the
+            // way (no frame, portion call failed, no LLM signal) falls back to
+            // the Bayesian volume×density split, exactly the legacy behavior.
+            var h2Outputs: [PhotoOnlyFusion.ItemOutput]? = nil
+            if let frame = pendingFrame,
+               let estimates = try? await portionService.estimatePortions(
+                   image: frame.rgbImage, items: components.map(\.food)),
+               estimates.count == components.count {
+                let fusionInputs = components.enumerated().map { i, comp in
+                    PhotoOnlyFusion.ItemInput(
+                        volumeCM3: comp.volumeCM3PhotoOnly > 0 ? comp.volumeCM3PhotoOnly : comp.volumeCM3,
+                        densityMean: comp.densityEntry?.density_mean ?? 0.9,
+                        volumeMeasured: comp.volumeMeasured,
+                        llmGrams: estimates[i]?.grams,
+                        densityMax: comp.densityEntry?.density_max
+                    )
+                }
+                h2Outputs = PhotoOnlyFusion.allocate(items: fusionInputs,
+                                                     totalWeightGrams: weightGrams)
+            }
+
+            let results: [OptimizationResult]
+            if let h2 = h2Outputs {
+                // Present the H2 masses through the optimizer-result shape the
+                // rest of this flow expects. adjustedDensity is the DISPLAY
+                // density (mass over the weighted volume); densityClamped is
+                // repurposed as the fusion's low-confidence flag so the
+                // existing hidden-fat guard and UI flagging keep working.
+                results = zip(components, h2).map { comp, out in
+                    let prior = comp.densityEntry?.density_mean ?? 0.9
+                    let displayDensity = comp.volumeCM3 > 0 ? out.massGrams / comp.volumeCM3 : prior
+                    return OptimizationResult(
+                        foodName: comp.food.name,
+                        resolvedMassGrams: out.massGrams,
+                        adjustedDensity: displayDensity,
+                        deltaFromPrior: displayDensity - prior,
+                        densityClamped: out.lowConfidence
+                    )
+                }
+            } else {
+                results = bayesianOptimizer.optimize(
+                    inputs: inputs,
+                    targetWeightGrams: weightGrams
+                )
+            }
+            let usedH2 = h2Outputs != nil
 
             self.state = .fetchingNutrition
 
@@ -160,13 +205,19 @@ final class ResultsViewModel: ObservableObject {
                 // prior describes the flesh, so Δρ on a composite object (pit,
                 // shell, bone — e.g. whole avocado bulk ≈0.98 vs flesh prior
                 // 0.92 σ0.04) measures the inedible parts, not added oil.
-                if comp.volumeMeasured && !result.densityClamped && !food.hasInedibleParts {
+                // Under the H2 split, Δρ measures the ALLOCATION shift (LLM
+                // pulled mass toward/away from this item), not absorbed oil —
+                // the attribution's physical premise is gone, so suppress it.
+                if !usedH2 && comp.volumeMeasured && !result.densityClamped && !food.hasInedibleParts {
                     let hiddenRho = max(0, deltaRho - 0.5 * sigma)
                     // Cap at half the item's mass: beyond that the "hidden
                     // ingredient" story is less likely than a bad volume.
                     hiddenFatGrams = min(hiddenRho * comp.volumeCM3, result.resolvedMassGrams * 0.5)
                 }
                 comp.hiddenFatGrams = hiddenFatGrams
+                if usedH2, let h2 = h2Outputs, i < h2.count, !h2[i].debug.isEmpty {
+                    comp.volumeDebug += h2[i].debug
+                }
 
                 // Refuse: the scan weighed/measured the whole object, but the
                 // nutrition profile is per 100 g edible — discount the grams,

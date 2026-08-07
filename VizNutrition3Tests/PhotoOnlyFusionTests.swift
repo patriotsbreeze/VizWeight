@@ -162,6 +162,46 @@ final class PhotoOnlyFusionTests: XCTestCase {
         XCTAssertFalse(single.lowConfidence)
     }
 
+    // MARK: - H2 allocation (fusion split × scale total)
+
+    func testAllocateGoldenBrokenBaseToNinetyGrams() {
+        // Golden vector from the Python harness: brokenBaseTwoItems fused
+        // masses (36.381222, 40.0) rescaled to a 90 g scale reading.
+        let out = PhotoOnlyFusion.allocate(items: [
+            item(v: 216, rho: 0.62, llm: 30),
+            item(v: 148, rho: 0.93, llm: 40),
+        ], totalWeightGrams: 90)!
+        assertMass(out[0], 42.867997)
+        assertMass(out[1], 47.132003)
+        XCTAssertEqual(out[0].massGrams + out[1].massGrams, 90, accuracy: 1e-9,
+                       "the scale total must be honored exactly")
+        XCTAssertTrue(out[0].lowConfidence)   // fusion flags survive the rescale
+        XCTAssertFalse(out[1].lowConfidence)
+    }
+
+    func testAllocatePreservesFusedRatios() {
+        let inputs = [item(v: 100, rho: 1.0, llm: 80), item(v: 200, rho: 1.0, llm: 210)]
+        let fused = PhotoOnlyFusion.fuse(items: inputs)
+        let alloc = PhotoOnlyFusion.allocate(items: inputs, totalWeightGrams: 500)!
+        XCTAssertEqual(alloc[0].massGrams / alloc[1].massGrams,
+                       fused[0].massGrams / fused[1].massGrams, accuracy: 1e-9)
+    }
+
+    func testAllocateNilWithoutAnyLLMSignal() {
+        // Pure-geometry ratios are the Bayesian optimizer's job (density
+        // bands); allocate must refuse rather than offer a worse split.
+        XCTAssertNil(PhotoOnlyFusion.allocate(items: [
+            item(v: 100, rho: 1.0, llm: nil),
+            item(v: 50, rho: 0.8, llm: nil),
+        ], totalWeightGrams: 120))
+    }
+
+    func testAllocateNilOnDegenerateWeight() {
+        XCTAssertNil(PhotoOnlyFusion.allocate(items: [item(v: 100, rho: 1.0, llm: 90)],
+                                              totalWeightGrams: 0))
+        XCTAssertNil(PhotoOnlyFusion.allocate(items: [], totalWeightGrams: 100))
+    }
+
     func testAllNilLLMMatchesLegacyPath() {
         let out = PhotoOnlyFusion.fuse(items: [
             item(v: 300, rho: 0.8, llm: nil),
