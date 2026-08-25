@@ -108,12 +108,14 @@ enum ScanQuality: Equatable, CaseIterable {
         }
     }
 
-    /// Home-screen row title, shared by the meal and consumed sections.
+    /// Home-screen row title. `.topOblique` is branded "Photo + Weight" — the
+    /// top + 45° capture geometry is an implementation detail; what the user
+    /// chooses between is scanning with or without a scale.
     var displayName: String {
         switch self {
         case .quick:      return "Quick Scan"
         case .topSide:    return "Top + Side"
-        case .topOblique: return "Top + 45°"
+        case .topOblique: return "Photo + Weight"
         case .photoOnly:  return "Photo Only (No Scale)"
         }
     }
@@ -123,7 +125,7 @@ enum ScanQuality: Equatable, CaseIterable {
         switch self {
         case .quick:      return "camera.viewfinder"
         case .topSide:    return "cube.transparent"
-        case .topOblique: return "angle"
+        case .topOblique: return "scalemass.fill"
         case .photoOnly:  return "bolt.badge.camera"
         }
     }
@@ -143,8 +145,8 @@ enum ScanQuality: Equatable, CaseIterable {
         switch self {
         case .quick:      return "Weigh + photo before and after eating"
         case .topSide:    return "Before/after top + side scans + confirm — most accurate"
-        case .topOblique: return "Before/after top + 45° sweeps"
-        case .photoOnly:  return "No weighing — consumed from before/after volume change"
+        case .topOblique: return "Scan + weigh before and after eating — most accurate"
+        case .photoOnly:  return "No weighing — just scan before and after eating"
         }
     }
 

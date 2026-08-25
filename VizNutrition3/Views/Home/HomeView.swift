@@ -4,21 +4,16 @@ import SwiftData
 struct HomeView: View {
     @Query(sort: \MealEntry.timestamp, order: .reverse) private var allMeals: [MealEntry]
     @StateObject private var historyVM = HistoryViewModel()
-    @StateObject private var resultsVM = ResultsViewModel()
-    @State private var showWeightInput = false
-    @State private var showResults = false
-    @State private var showFoodConfirm = false
-    @State private var capturedFrame: CapturedFrame? = nil
-    /// Quality for the single-meal scanner and the consumed flow respectively.
-    /// The scanner/consumed sheets are ITEM-driven off the optionals below —
-    /// an `isPresented` sheet could build with a stale quality on its first
-    /// presentation, showing the wrong capture flow (no 45° step).
-    @State private var mealQuality: ScanQuality = .quick
-    @State private var activeScanQuality: ScanQuality? = nil
+    /// Quality for the consumed flow. The sheet is ITEM-driven off this
+    /// optional — an `isPresented` sheet could build with a stale quality on
+    /// its first presentation, showing the wrong capture flow (no 45° step).
     @State private var activeConsumedQuality: ScanQuality? = nil
-    /// Expand/collapse state for the two mode dropdowns.
-    @State private var scanSectionExpanded = true
-    @State private var consumedSectionExpanded = false
+
+    /// The only modes offered: before/after top + 45° with a scale, and the
+    /// same capture without one. The other `ScanQuality` cases (and the
+    /// single-meal flow) still exist in code for the validation pipeline but
+    /// are no longer reachable from the UI.
+    private let offeredModes: [ScanQuality] = [.topOblique, .photoOnly]
 
     var body: some View {
         NavigationView {
@@ -38,62 +33,6 @@ struct HomeView: View {
             .navigationTitle("VizNutrition")
             .navigationBarTitleDisplayMode(.large)
             .toolbarColorScheme(.light, for: .navigationBar)
-            .toolbar {
-                ToolbarItem(placement: .primaryAction) {
-                    Button(action: { mealQuality = .quick; activeScanQuality = .quick }) {
-                        Image(systemName: "camera.viewfinder")
-                            .foregroundColor(.vizGreen)
-                    }
-                }
-            }
-            .sheet(item: $activeScanQuality) { quality in
-                ScanView(quality: quality, onFrameCaptured: { frame in
-                    capturedFrame = frame
-                    activeScanQuality = nil
-                    resultsVM.reset()
-                    // Both flows: identify → confirm → volumes → weight. The
-                    // confirm step is never skipped — a misidentified food is
-                    // the largest single error source, and quick mode used to
-                    // send Gemini's guess straight to results.
-                    resultsVM.usesTopSide = quality.usesTopSide
-                    resultsVM.identify(frame: frame)
-                })
-                .preferredColorScheme(.dark)
-            }
-            .onChange(of: resultsVM.state) { _, state in
-                switch state {
-                case .confirmingFoods:
-                    // Surface the confirm sheet once foods are identified.
-                    showFoodConfirm = true
-                case .awaitingWeight:
-                    // Photo-only flow: volumes are in; compute mass from the
-                    // density priors instead of surfacing the weight sheet.
-                    if !mealQuality.requiresWeight {
-                        resultsVM.calculateWithoutWeight()
-                    }
-                case .complete:
-                    showWeightInput = false   // no-op in the photo-only path
-                    showResults = true
-                default:
-                    break
-                }
-            }
-            .sheet(isPresented: $showFoodConfirm) {
-                FoodConfirmView(foods: resultsVM.foods, onConfirm: { corrected in
-                    showFoodConfirm = false
-                    resultsVM.confirmFoods(corrected)
-                    showWeightInput = mealQuality.requiresWeight
-                })
-                .preferredColorScheme(.dark)
-            }
-            .sheet(isPresented: $showWeightInput) {
-                WeightInputView(resultsVM: resultsVM)
-                    .preferredColorScheme(.light)
-            }
-            .sheet(isPresented: $showResults) {
-                ResultsView(viewModel: resultsVM, capturedFrame: capturedFrame)
-                    .preferredColorScheme(.light)
-            }
             .sheet(item: $activeConsumedQuality) { quality in
                 ConsumedFlowView(quality: quality)
                     .preferredColorScheme(.light)
@@ -101,78 +40,19 @@ struct HomeView: View {
         }
     }
 
+    /// The two mode buttons, straight on the page — with only two options a
+    /// dropdown was just an extra tap.
     private var modeButtons: some View {
         VStack(spacing: 12) {
-            modeSection(
-                title: "Scan a Meal",
-                caption: "One plate, as served",
-                icon: "camera.viewfinder",
-                isExpanded: $scanSectionExpanded,
-                subtitle: { $0.mealSubtitle },
-                select: { mealQuality = $0; activeScanQuality = $0 }
-            )
-            modeSection(
-                title: "Track Consumed (Before/After)",
-                caption: "Scan before and after eating",
-                icon: "flame.fill",
-                isExpanded: $consumedSectionExpanded,
-                subtitle: { $0.consumedSubtitle },
-                select: { activeConsumedQuality = $0 }
-            )
-        }
-    }
-
-    /// Expandable dropdown card holding one mode row per `ScanQuality`.
-    private func modeSection(
-        title: String,
-        caption: String,
-        icon: String,
-        isExpanded: Binding<Bool>,
-        subtitle: @escaping (ScanQuality) -> String,
-        select: @escaping (ScanQuality) -> Void
-    ) -> some View {
-        VStack(spacing: 0) {
-            Button(action: {
-                withAnimation(.easeInOut(duration: 0.2)) { isExpanded.wrappedValue.toggle() }
-            }) {
-                HStack(spacing: 12) {
-                    Image(systemName: icon)
-                        .font(.system(size: 18, weight: .semibold))
-                        .foregroundColor(.vizGreen)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(title)
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundColor(.vizText)
-                        Text(caption)
-                            .font(.caption)
-                            .foregroundColor(.secondary)
-                    }
-                    Spacer()
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundColor(.secondary)
-                        .rotationEffect(.degrees(isExpanded.wrappedValue ? 180 : 0))
-                }
-                .padding(16)
-                .contentShape(Rectangle())
-            }
-            if isExpanded.wrappedValue {
-                VStack(spacing: 10) {
-                    ForEach(ScanQuality.allCases, id: \.self) { quality in
-                        modeButton(
-                            icon: quality.modeIcon,
-                            title: quality.displayName,
-                            subtitle: subtitle(quality),
-                            action: { select(quality) }
-                        )
-                    }
-                }
-                .padding([.horizontal, .bottom], 12)
+            ForEach(offeredModes, id: \.self) { quality in
+                modeButton(
+                    icon: quality.modeIcon,
+                    title: quality.displayName,
+                    subtitle: quality.consumedSubtitle,
+                    action: { activeConsumedQuality = quality }
+                )
             }
         }
-        .background(Color.vizCard)
-        .cornerRadius(20)
-        .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.vizGreen.opacity(0.35), lineWidth: 1))
     }
 
     private func modeButton(icon: String, title: String, subtitle: String, action: @escaping () -> Void) -> some View {
@@ -182,7 +62,7 @@ struct HomeView: View {
                     .font(.system(size: 18, weight: .semibold))
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
-                        .font(.system(size: 15, weight: .semibold))
+                        .font(.system(size: 16, weight: .semibold))
                     Text(subtitle)
                         .font(.caption)
                         .foregroundColor(.secondary)
@@ -195,9 +75,9 @@ struct HomeView: View {
             }
             .foregroundColor(.vizGreen)
             .padding(16)
-            .background(Color.vizBackground)
-            .cornerRadius(16)
-            .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.vizGreen.opacity(0.35), lineWidth: 1))
+            .background(Color.vizCard)
+            .cornerRadius(20)
+            .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.vizGreen.opacity(0.35), lineWidth: 1))
         }
     }
 
@@ -216,18 +96,6 @@ struct HomeView: View {
                     .foregroundColor(.vizText)
             }
             Spacer()
-            Button(action: { mealQuality = .quick; activeScanQuality = .quick }) {
-                HStack(spacing: 8) {
-                    Image(systemName: "camera.viewfinder")
-                    Text("Scan Meal")
-                        .font(.system(size: 15, weight: .semibold))
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
-                .background(Color.vizGreen)
-                .foregroundColor(.white)
-                .cornerRadius(12)
-            }
         }
     }
 
@@ -315,7 +183,7 @@ struct EmptyMealsPlaceholder: View {
             Text("No meals logged yet today")
                 .font(.subheadline)
                 .foregroundColor(.secondary)
-            Text("Tap \"Scan Meal\" to analyze your first meal")
+            Text("Start a Before/After scan to log your first meal")
                 .font(.caption)
                 .foregroundColor(.secondary.opacity(0.7))
                 .multilineTextAlignment(.center)
