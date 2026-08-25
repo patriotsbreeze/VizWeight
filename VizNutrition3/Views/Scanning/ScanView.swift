@@ -74,6 +74,7 @@ struct ScanView: View {
                     sawTop: sawTop,
                     sawSide: sawSide,
                     currentForwardY: currentForwardY,
+                    tiltAvailable: viewModel.isLiDARAvailable,
                     onCaptureTop: {
                         // Step 1 tap: pin the top keyframe at the current pose
                         // and advance to the 45° step.
@@ -150,8 +151,12 @@ struct ScanControlsView: View {
     var quality: ScanQuality = .quick
     var sawTop: Bool = false
     var sawSide: Bool = false
-    /// Live camera pitch (−1 = straight down) — drives the stepwise pose gates.
+    /// Live camera pitch (−1 = straight down) — drives the stepwise pose gates
+    /// and the tilt-guidance indicator.
     var currentForwardY: Float = 0
+    /// Whether a real camera is feeding `currentForwardY` (false in the
+    /// simulator, where the angle readout would be a frozen 0°).
+    var tiltAvailable: Bool = true
     /// Step-1 tap for stepwise modes: pin the top keyframe and advance.
     var onCaptureTop: (() -> Void)? = nil
     let onCapture: () -> Void
@@ -160,12 +165,10 @@ struct ScanControlsView: View {
     /// cloud yields an under-measured footprint, so we require some depth first.
     private var minimumCoverage: Float { quality.minimumCoverage }
 
-    /// Stepwise pose gates — deliberately looser than the auto-latch bands
-    /// (top ≤ −0.90 was strict enough that hand jitter could keep it from ever
-    /// firing): the user is explicitly declaring the pose, the gate only stops
-    /// obviously-wrong taps (e.g. "top view" while looking sideways).
-    private var topPoseOK: Bool { currentForwardY <= -0.75 }
-    private var obliquePoseOK: Bool { currentForwardY > -0.88 && currentForwardY <= -0.45 }
+    /// Stepwise pose gates — see `ScanQuality.stepwisePoseBands` for why they
+    /// are looser than the auto-latch bands.
+    private var topPoseOK: Bool { quality.stepwisePoseBands.isTop(currentForwardY) }
+    private var obliquePoseOK: Bool { quality.stepwisePoseBands.isSecondary(currentForwardY) }
 
     /// Guided modes also require both viewpoints to have been seen; `.quick`
     /// gates on coverage alone. Stepwise modes gate per step instead.
@@ -206,6 +209,31 @@ struct ScanControlsView: View {
         return quality.captureHint
     }
 
+    /// Live tilt guidance for the angle indicator.
+    private var tiltGuidance: TiltGuidance {
+        quality.tiltGuidance(forwardY: currentForwardY, sawTop: sawTop, sawSide: sawSide)
+    }
+
+    /// Human phrasing of the tilt correction, naming the target angle so the
+    /// user knows where "enough" is.
+    private var tiltMessage: String {
+        switch tiltGuidance.direction {
+        case .tiltDown:
+            return sawTop ? "Tilt down toward \(secondaryTargetLabel)" : "Tilt down — aim straight down (90°)"
+        case .tiltUp:
+            return "Tilt up toward \(secondaryTargetLabel)"
+        case .hold:
+            return "Angle good — hold steady"
+        case .none:
+            return ""
+        }
+    }
+
+    /// What the secondary viewpoint is called for this mode.
+    private var secondaryTargetLabel: String {
+        quality.stepwiseCapture ? "45°" : "a side view"
+    }
+
     /// Scanning-phase hint under the status pills.
     private var scanHint: String {
         guard quality.requiresTwoViews else { return quality.guidance }
@@ -221,6 +249,10 @@ struct ScanControlsView: View {
 
     var body: some View {
         VStack(spacing: 16) {
+            if tiltAvailable && scanState == .scanning {
+                TiltIndicatorView(guidance: tiltGuidance, message: tiltMessage)
+            }
+
             HStack(spacing: 12) {
                 StatusPill(
                     icon: "cube.transparent",
@@ -285,6 +317,60 @@ struct ScanControlsView: View {
         .background(.ultraThinMaterial)
         .cornerRadius(20)
         .padding(.horizontal, 16)
+    }
+}
+
+/// Live phone-angle readout with tilt-correction advice. Green when the pose
+/// sits inside the current capture band, amber while a correction is needed,
+/// neutral when the phase has no pitch target.
+struct TiltIndicatorView: View {
+    let guidance: TiltGuidance
+    let message: String
+
+    private var tint: Color {
+        switch guidance.direction {
+        case .hold: return .vizGreen
+        case .tiltUp, .tiltDown: return .vizAmber
+        case .none: return .secondary
+        }
+    }
+
+    private var directionIcon: String? {
+        switch guidance.direction {
+        case .tiltDown: return "arrow.down.circle.fill"
+        case .tiltUp: return "arrow.up.circle.fill"
+        case .hold: return "checkmark.circle.fill"
+        case .none: return nil
+        }
+    }
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "angle")
+                .font(.system(size: 14, weight: .semibold))
+            Text("\(guidance.degrees)°")
+                .font(.system(size: 17, weight: .bold).monospacedDigit())
+                .frame(minWidth: 42, alignment: .trailing)
+            if let icon = directionIcon {
+                Divider().frame(height: 20)
+                Image(systemName: icon)
+                    .font(.system(size: 15, weight: .semibold))
+                Text(message)
+                    .font(.system(size: 13, weight: .medium))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+        }
+        .foregroundColor(tint)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .background(tint.opacity(0.15))
+        .cornerRadius(12)
+        .overlay(
+            RoundedRectangle(cornerRadius: 12)
+                .stroke(tint.opacity(0.4), lineWidth: 1)
+        )
+        .animation(.easeInOut(duration: 0.2), value: guidance.direction)
     }
 }
 

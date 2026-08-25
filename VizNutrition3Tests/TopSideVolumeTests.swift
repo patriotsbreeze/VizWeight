@@ -507,3 +507,95 @@ final class ScanQualityBandTests: XCTestCase {
         XCTAssertTrue(ScanQuality.topOblique.requiresWeight)
     }
 }
+
+/// Pins the live tilt-guidance HUD logic: the degree readout mapping and the
+/// per-phase tilt direction, which must agree exactly with the bands that gate
+/// capture (`stepwisePoseBands` for stepwise modes, `latchBands` for
+/// `.topSide`) — an indicator that says "angle good" while the capture button
+/// stays locked would be worse than no indicator.
+final class TiltGuidanceTests: XCTestCase {
+
+    // MARK: Degree readout (fwdY = -sin(pitch below horizontal))
+
+    func testDegreeReadout() {
+        XCTAssertEqual(ScanQuality.quick.tiltGuidance(forwardY: -1.0, sawTop: false, sawSide: false).degrees, 90,
+                       "straight down must read 90°")
+        XCTAssertEqual(ScanQuality.quick.tiltGuidance(forwardY: -0.707, sawTop: false, sawSide: false).degrees, 45,
+                       "the 45° oblique pose must read 45°")
+        XCTAssertEqual(ScanQuality.quick.tiltGuidance(forwardY: 0, sawTop: false, sawSide: false).degrees, 0,
+                       "level must read 0°")
+        XCTAssertEqual(ScanQuality.quick.tiltGuidance(forwardY: 0.5, sawTop: false, sawSide: false).degrees, 0,
+                       "an upward-facing camera clamps to 0°, never negative")
+    }
+
+    // MARK: Direction — stepwise modes (.topOblique / .photoOnly)
+
+    func testStepwiseTopStepDirections() {
+        let q = ScanQuality.topOblique
+        XCTAssertEqual(q.tiltGuidance(forwardY: -0.5, sawTop: false, sawSide: false).direction, .tiltDown,
+                       "too shallow for the top view → tilt down")
+        XCTAssertEqual(q.tiltGuidance(forwardY: -0.8, sawTop: false, sawSide: false).direction, .hold,
+                       "inside the top pose gate → hold")
+        XCTAssertEqual(q.tiltGuidance(forwardY: -0.75, sawTop: false, sawSide: false).direction, .hold,
+                       "the gate edge itself must count as OK (matches the button)")
+    }
+
+    func testStepwiseObliqueStepDirections() {
+        let q = ScanQuality.photoOnly
+        XCTAssertEqual(q.tiltGuidance(forwardY: -0.95, sawTop: true, sawSide: false).direction, .tiltUp,
+                       "still pointing straight down after step 1 → tilt up toward 45°")
+        XCTAssertEqual(q.tiltGuidance(forwardY: -0.3, sawTop: true, sawSide: false).direction, .tiltDown,
+                       "too shallow for the 45° view → tilt down")
+        XCTAssertEqual(q.tiltGuidance(forwardY: -0.7, sawTop: true, sawSide: false).direction, .hold,
+                       "inside the oblique pose gate → hold")
+    }
+
+    /// The HUD's hold band must be exactly the band that unlocks the stepwise
+    /// capture buttons.
+    func testStepwiseGuidanceAgreesWithPoseBands() {
+        let q = ScanQuality.topOblique
+        let bands = q.stepwisePoseBands
+        var fwdY: Float = -1.0
+        while fwdY <= 0 {
+            let step1 = q.tiltGuidance(forwardY: fwdY, sawTop: false, sawSide: false)
+            XCTAssertEqual(step1.direction == .hold, bands.isTop(fwdY),
+                           "step-1 hold disagrees with the pose gate at fwdY \(fwdY)")
+            let step2 = q.tiltGuidance(forwardY: fwdY, sawTop: true, sawSide: false)
+            XCTAssertEqual(step2.direction == .hold, bands.isSecondary(fwdY),
+                           "step-2 hold disagrees with the pose gate at fwdY \(fwdY)")
+            fwdY += 0.005
+        }
+    }
+
+    /// The stepwise pose gates must keep the historical ScanControlsView
+    /// literals (deliberately looser than the keyframe bands).
+    func testStepwisePoseBandLiterals() {
+        let bands = ScanQuality.topOblique.stepwisePoseBands
+        XCTAssertEqual(bands.topMax, -0.75)
+        XCTAssertEqual(bands.secondaryMin, -0.88)
+        XCTAssertEqual(bands.secondaryMax, -0.45)
+    }
+
+    // MARK: Direction — passive-latch mode (.topSide)
+
+    func testTopSideDirectionsUseLatchBands() {
+        let q = ScanQuality.topSide
+        XCTAssertEqual(q.tiltGuidance(forwardY: -0.4, sawTop: false, sawSide: false).direction, .tiltDown,
+                       "above the -0.6 top latch → tilt down")
+        XCTAssertEqual(q.tiltGuidance(forwardY: -0.7, sawTop: false, sawSide: false).direction, .hold,
+                       "inside the top latch band → hold")
+        XCTAssertEqual(q.tiltGuidance(forwardY: -0.5, sawTop: true, sawSide: false).direction, .tiltUp,
+                       "below the -0.35 side latch floor → tilt up toward the side view")
+        XCTAssertEqual(q.tiltGuidance(forwardY: -0.2, sawTop: true, sawSide: false).direction, .hold,
+                       "inside the side latch band → hold")
+    }
+
+    // MARK: No-target phases
+
+    func testNoDirectionWhenNoTarget() {
+        XCTAssertEqual(ScanQuality.quick.tiltGuidance(forwardY: -0.9, sawTop: false, sawSide: false).direction, .none,
+                       ".quick has no viewpoint target")
+        XCTAssertEqual(ScanQuality.topOblique.tiltGuidance(forwardY: -0.9, sawTop: true, sawSide: true).direction, .none,
+                       "both views latched → nothing left to correct")
+    }
+}

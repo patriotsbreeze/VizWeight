@@ -211,6 +211,66 @@ enum ScanQuality: Equatable, CaseIterable {
         case .topOblique, .photoOnly: return "angle"
         }
     }
+
+    /// Pose gates for the stepwise capture buttons — deliberately looser than
+    /// `keyframeBands` (top ≤ −0.90 was strict enough that hand jitter could
+    /// keep it from ever firing): the user is explicitly declaring the pose,
+    /// the gate only stops obviously-wrong taps (e.g. "top view" while looking
+    /// sideways). Also drives the live tilt-guidance HUD so the readout agrees
+    /// exactly with when the capture button unlocks.
+    var stepwisePoseBands: ViewpointBands {
+        ViewpointBands(topMax: -0.75, secondaryMin: -0.88, secondaryMax: -0.45)
+    }
+
+    /// Live tilt readout for the scan HUD: the camera pitch in whole degrees
+    /// below horizontal (0° = level, 45° = oblique, 90° = straight down) plus
+    /// the tilt correction that moves the phone toward the current phase's
+    /// target band. Bands match the ones gating capture (`stepwisePoseBands`
+    /// for stepwise modes, `latchBands` otherwise) so "angle good" never
+    /// disagrees with the capture button.
+    func tiltGuidance(forwardY: Float, sawTop: Bool, sawSide: Bool) -> TiltGuidance {
+        // fwdY = -sin(pitch below horizontal); clamp the upward-facing case to 0°.
+        let degrees = Int((asin(max(0, min(1, -forwardY))) * 180 / Float.pi).rounded())
+        let direction: TiltGuidance.Direction
+        if !requiresTwoViews {
+            direction = .none
+        } else {
+            let bands = stepwiseCapture ? stepwisePoseBands : latchBands
+            if !sawTop {
+                direction = bands.isTop(forwardY) ? .hold : .tiltDown
+            } else if !sawSide {
+                if bands.isSecondary(forwardY) {
+                    direction = .hold
+                } else if forwardY <= bands.secondaryMin {
+                    direction = .tiltUp
+                } else {
+                    direction = .tiltDown
+                }
+            } else {
+                direction = .none
+            }
+        }
+        return TiltGuidance(degrees: degrees, direction: direction)
+    }
+}
+
+/// Output of `ScanQuality.tiltGuidance` — what the scan HUD's angle indicator
+/// renders.
+struct TiltGuidance: Equatable {
+    enum Direction: Equatable {
+        /// Pitch the camera further toward the plate.
+        case tiltDown
+        /// Raise the camera back toward horizontal.
+        case tiltUp
+        /// Pose is inside the current phase's target band.
+        case hold
+        /// No pitch target right now (`.quick`, or both views already latched).
+        case none
+    }
+
+    /// Whole-degree camera pitch below horizontal (0…90).
+    let degrees: Int
+    let direction: Direction
 }
 
 /// Lets a selected quality drive `.sheet(item:)` presentation directly — an
