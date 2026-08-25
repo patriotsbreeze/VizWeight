@@ -19,6 +19,31 @@ struct ScanView: View {
     var quality: ScanQuality = .quick
     var onFrameCaptured: ((CapturedFrame) -> Void)?
 
+    /// Live tilt guidance for the top-of-screen angle indicator.
+    private var tiltGuidance: TiltGuidance {
+        quality.tiltGuidance(forwardY: currentForwardY, sawTop: sawTop, sawSide: sawSide)
+    }
+
+    /// Human phrasing of the tilt correction, naming the target angle so the
+    /// user knows where "enough" is.
+    private var tiltMessage: String {
+        switch tiltGuidance.direction {
+        case .tiltDown:
+            return sawTop ? "Tilt down toward \(secondaryTargetLabel)" : "Tilt down — aim straight down (90°)"
+        case .tiltUp:
+            return "Tilt up toward \(secondaryTargetLabel)"
+        case .hold:
+            return "Angle good — hold steady"
+        case .none:
+            return ""
+        }
+    }
+
+    /// What the secondary viewpoint is called for this mode.
+    private var secondaryTargetLabel: String {
+        quality.stepwiseCapture ? "45°" : "a side view"
+    }
+
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
@@ -65,6 +90,13 @@ struct ScanView: View {
             }
 
             VStack {
+                // Top of the screen, clear of the controls card and the plate:
+                // the food and the green scan frame stay unobstructed while the
+                // user reads the angle.
+                if viewModel.isLiDARAvailable && viewModel.scanState == .scanning {
+                    TiltIndicatorView(guidance: tiltGuidance, message: tiltMessage)
+                        .padding(.top, 8)
+                }
                 Spacer()
                 ScanControlsView(
                     scanState: viewModel.scanState,
@@ -74,7 +106,6 @@ struct ScanView: View {
                     sawTop: sawTop,
                     sawSide: sawSide,
                     currentForwardY: currentForwardY,
-                    tiltAvailable: viewModel.isLiDARAvailable,
                     onCaptureTop: {
                         // Step 1 tap: pin the top keyframe at the current pose
                         // and advance to the 45° step.
@@ -151,12 +182,8 @@ struct ScanControlsView: View {
     var quality: ScanQuality = .quick
     var sawTop: Bool = false
     var sawSide: Bool = false
-    /// Live camera pitch (−1 = straight down) — drives the stepwise pose gates
-    /// and the tilt-guidance indicator.
+    /// Live camera pitch (−1 = straight down) — drives the stepwise pose gates.
     var currentForwardY: Float = 0
-    /// Whether a real camera is feeding `currentForwardY` (false in the
-    /// simulator, where the angle readout would be a frozen 0°).
-    var tiltAvailable: Bool = true
     /// Step-1 tap for stepwise modes: pin the top keyframe and advance.
     var onCaptureTop: (() -> Void)? = nil
     let onCapture: () -> Void
@@ -209,31 +236,6 @@ struct ScanControlsView: View {
         return quality.captureHint
     }
 
-    /// Live tilt guidance for the angle indicator.
-    private var tiltGuidance: TiltGuidance {
-        quality.tiltGuidance(forwardY: currentForwardY, sawTop: sawTop, sawSide: sawSide)
-    }
-
-    /// Human phrasing of the tilt correction, naming the target angle so the
-    /// user knows where "enough" is.
-    private var tiltMessage: String {
-        switch tiltGuidance.direction {
-        case .tiltDown:
-            return sawTop ? "Tilt down toward \(secondaryTargetLabel)" : "Tilt down — aim straight down (90°)"
-        case .tiltUp:
-            return "Tilt up toward \(secondaryTargetLabel)"
-        case .hold:
-            return "Angle good — hold steady"
-        case .none:
-            return ""
-        }
-    }
-
-    /// What the secondary viewpoint is called for this mode.
-    private var secondaryTargetLabel: String {
-        quality.stepwiseCapture ? "45°" : "a side view"
-    }
-
     /// Scanning-phase hint under the status pills.
     private var scanHint: String {
         guard quality.requiresTwoViews else { return quality.guidance }
@@ -249,10 +251,6 @@ struct ScanControlsView: View {
 
     var body: some View {
         VStack(spacing: 16) {
-            if tiltAvailable && scanState == .scanning {
-                TiltIndicatorView(guidance: tiltGuidance, message: tiltMessage)
-            }
-
             HStack(spacing: 12) {
                 StatusPill(
                     icon: "cube.transparent",
@@ -365,6 +363,10 @@ struct TiltIndicatorView: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
         .background(tint.opacity(0.15))
+        // Opaque backing: the pill floats over the AR feed and the green
+        // scan-frame border runs behind it — without this the line shows
+        // through the translucent tint wash and cuts across the readout.
+        .background(Color.black.opacity(0.85))
         .cornerRadius(12)
         .overlay(
             RoundedRectangle(cornerRadius: 12)
