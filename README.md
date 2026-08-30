@@ -53,7 +53,15 @@ Validated against per-food gram-scale ground truth across five weighed sessions 
 xcodebuild test -project VizNutrition3.xcodeproj -scheme VizNutrition3 -destination 'platform=iOS Simulator,name=iPhone 17 Pro'
 ```
 
-The tests exercise pure geometry/logic only — no networking, no ARKit, no UI — but the bundle is **not** a standalone logic bundle: it sets `TEST_HOST`/`BUNDLE_LOADER` against `VizNutrition3.app`, so the simulator has to launch the host app for the suite to run. It also does `@testable import VizNutrition3`, so a missing `APIConfig.swift` fails the test build too.
+The tests exercise pure geometry/logic only — no networking, no ARKit, no UI — with one opt-in exception (below). The bundle is **not** a standalone logic bundle: it sets `TEST_HOST`/`BUNDLE_LOADER` against `VizNutrition3.app`, so the simulator has to launch the host app for the suite to run. It also does `@testable import VizNutrition3`, so a missing `APIConfig.swift` fails the test build too.
+
+The exception is `PipelineScoringTests`, which scores the **real** name + grams → calories conversion (live USDA search, Gemini row adjudication, CoFID tier, SR-28 refuse, tenths-grid scaling) against the 20-meal-pair validation workbook, holding grams fixed so only nutrition-row choice and refuse contribute error. It is networked and non-deterministic, so it self-skips unless explicitly requested:
+
+```bash
+RUN_SCORING=1 xcodebuild test -project VizNutrition3.xcodeproj -scheme VizNutrition3 -only-testing:VizNutrition3Tests/PipelineScoringTests -destination 'platform=iOS Simulator,name=iPhone 17 Pro' CODE_SIGN_IDENTITY=-
+```
+
+Note that Gemini row adjudication frequently exceeds `FoodMatchService`'s 12 s timeout (the model routinely takes 23–35 s), in which case the deterministic token pick is silently kept — reruns can resolve the same food to different rows (observed: "Apple, candied" instead of "Apple, raw").
 
 If the simulator refuses to launch the app with a "Security policy issue" / `RequestDenied`, the CLI build came out unsigned (no matching signing identity for the project's team) — append `CODE_SIGN_IDENTITY=-` to the command for an ad-hoc signature, and wipe `~/Library/Developer/Xcode/DerivedData/VizNutrition3-*` first if an older unsigned product lingers.
 
@@ -87,16 +95,33 @@ Tips for a good scan:
 ## How it works (pipeline)
 
 1. **Capture** — ARKit LiDAR depth frames fuse into a world-registered point cloud (4 mm voxel grid, 300k point cap, depth clipped 5–80 cm, frames only accumulated while tracking is `.normal`); top and 45° keyframes are saved for visual-hull carving.
-2. **Identify** — Gemini names each food with a bounding box, a granularity flag, and an `inedible_parts` flag (pit/peel/shell/bone present); the user confirms/corrects.
+2. **Identify** — Gemini names each food with a bounding box, a granularity flag, and an `inedible_parts` flag (pit/peel/shell/bone present); the user confirms/corrects. The flag no longer drives the refuse correction (step 7) — it only suppresses hidden-fat attribution on composite objects, where Δρ measures the pit/shell rather than absorbed oil.
 3. **Segment** — Vision subject-lift masks + visual-hull carving isolate each food's points; the table plane is detected as a Y-histogram mode restricted to within 40 cm of the top of the scene, and per-item plate/junk sheets are shed iteratively with geometric guards (a cut is only kept if the footprint shrinks ≥15% and enough points survive, and shedding may never cut more than 22 mm above the item's original base).
 4. **Volume** — per-food estimator: `TopSideVolume` elliptical-slice integration (the shipping modes), mesh integration, convex-hull-by-slices (granular foods), or height-map fallback. A photo-only counterfactual volume re-integrates from each item's own support surface, bounded by the physical "slab clamp" (raising the base by *h* can remove at most footprint × *h*). It is computed in **every** mode, so a weighted validation scan carries both the scale ground truth and the photo-only counterfactual for the same item.
 5. **Mass** — two independent estimates per item: geometry (volume × density prior) and a Gemini **portion estimate** (grams from the photo, inedible parts included). `PhotoOnlyFusion` blends them by inverse variance in log space, with a shared base-plane bias term, a trust gate (estimate ratio 0.6–1.6) and a physical plausibility check (portion ÷ volume must not exceed the food's density-band ceiling).
    - **With a scale (H2 hybrid)**: the fused masses set the *split*; the scale sets the *total* (`PhotoOnlyFusion.allocate`). Falls back to Bayesian reconciliation (`BayesianOptimizer`, hard Σρ·V = W constraint) when no LLM signal is available.
    - **Without a scale**: the fused masses are the result.
 6. **Nutrition** — USDA FoodData Central search with head-noun/preparation-aware ranking, a Gemini **row adjudication** step for hard cases (regional dishes; the model may also veto all candidates, which discards the deterministic pick too), CoFID (McCance & Widdowson 2021) fallback, and a hardcoded flagged-estimate last resort.
-7. **Refuse adjustment** — when the plate holds inedible parts, macros are computed on edible mass only (USDA SR-28 refuse fractions: egg shell 12%, avocado skin+seed 26%, bone-in rack 26%, …). Displayed grams stay whole-object — that's what the scale sees.
+7. **Refuse adjustment** — macros are computed on edible mass only, applied **uniformly**: any food name containing a row's keywords takes that row's SR-28 refuse fraction (egg shell 12%, avocado skin+seed 26%, bone-in rack 26%, …). No vision-model flag, no edible-form wording list, no head-noun position rule. The deduction is not allowed to depend on a heuristic that can silently decline to fire, because a missed deduction puts the whole refuse mass back into the calorie total and nothing downstream can detect it. Displayed grams stay whole-object — that's what the scale sees.
 
-Bundled data: `FoodDensityDatabase.json` (curated), `FAODensityDatabase.json` (FAO/INFOODS measured densities), `CoFIDNutrition.json`. Regeneration scripts are in `scripts/` with raw sources under `datasets/` (gitignored).
+   One guard remains, and it is not a policy exception: a CoFID row reading "…, weighed with skin and stone" is already per 100 g of the whole object, so the fraction is inside the per-100g numbers and deducting again would apply it twice. Uniform means once. In the before/after flow the discount also only lands on *consumed* mass when the item is finished — if the pit is still on the plate at the after scan, `before − after` is already flesh-only.
+
+   **Cost of the uniform policy.** SR-28 refuse is a property of a food *as purchased*, so an ingredient name inside a prepared dish now inherits its fraction: `banana bread` 0.64, `orange chicken` 0.73, `peanut butter` 0.68, `limeade` 0.84, `avocado toast` 0.74, `boneless chicken thigh` 0.79. Six names in the validation corpus disagree with the ground truth's as-weighed refuse column — `fried egg` (0.88 vs 1.00), `beef short rib (galbi)` (0.73 vs 1.00), and four `cherry tomato` variants (0.92 vs 1.00, matching the `cherr` row). `testRefuseDivergesFromGroundTruthUnderUniformPolicy` pins all six so the gap stays visible; **a rescore of the corpus against the current build must use these values, not the reference column, or the delta will read as an accuracy change.**
+
+   The rest of the corpus still agrees with the reference, which scores plate calories as `Σ actual grams × (1 − refuse) × USDA row` — the *same* grams → macro conversion the app runs, so the two are only comparable where the refuse conventions match. That column is the inedible fraction of the **as-weighed** object: husked corn 45% (not SR-28's husk-on 64%), red onion 0% (SR's 10% skin "not applicable", scanned peeled), shelled edamame 0%. `testRefuseMatchesValidationGroundTruth` pins those.
+
+   **Refuse comes from USDA SR-28, keyed on the row the app already picked.** `SRRefuse.json` holds the SR-28 refuse fraction for all 1,943 SR Legacy foods that have one, indexed by `fdcId`. Because `NutritionService` already resolved a specific FDC row, the refuse fraction and the per-100g values come from the *same* row — no name matching, so "banana bread" cannot inherit a banana's peel, and `APPLES,RAW,WITHOUT SKIN` correctly takes its own 23% core rather than the 10% of `APPLES,RAW,WITH SKIN`. The 33-row keyword table survives only as tier 2, for rows with no SR entry: CoFID matches, Foundation/FNDDS/Branded rows, and the flagged category estimates.
+
+   Getting that column took some digging, recorded so it is not re-litigated: the **FDC API does not expose refuse** (verified against `/food/171688` — no refuse or yield field at any nesting depth, `foodComponents: []`), and **FDC's own SR Legacy CSV export dropped it too** (none of its 19 tables carry the column; 307 free-text `food_portion.modifier` strings merely mention the word). **CoFID's "Edible proportion" is not SR-28** — different conventions (grapefruit 0.29 vs 0.50, lemon 0.36 vs 0.47) with no row for egg, ginger or tomato. The value survives only in the original SR28 ASCII release, field 53 of `ABBREV.txt`, joined to FDC ids through `sr_legacy_food.csv`. `scripts/convert_sr_refuse.py` does that join; its docstring carries the download URLs.
+
+   **What tier 1 fixed.** Scored against the 1,943 foods SR-28 gives a non-zero refuse, the old keyword table alone would have applied **no deduction at all to 67.6%** of them, a **wrong value to 26.8%**, and a correct one to 5.7%. The wrong values were not small: one `rib` row at 27% covered bone-in beef back ribs whose real refuse is 69%, and one `lamb` row at 26% covered lamb breast at 65% — a single keyword flattened across dozens of cuts with very different bone fractions. Foods that previously got nothing include artichoke 60%, asparagus 47%, kohlrabi 54%, white sweetcorn 64%, durian 68%.
+
+   Table order stays load-bearing for tier 2, where matching is still plain substring: "eggplant" must sit above "egg", "pineapple" above "apple". Tier 2's four in-shell nut rows remain unverified — no validation session has nuts.
+
+
+All macro and calorie values are carried on a **tenths grid**: `MealMacros` rounds to 0.1 at construction and after every sum, and the UI prints one decimal. Nothing is truncated to a whole number.
+
+Bundled data: `FoodDensityDatabase.json` (curated), `FAODensityDatabase.json` (FAO/INFOODS measured densities), `CoFIDNutrition.json`, `SRRefuse.json` (USDA SR-28 refuse fractions, 1,943 foods). Regeneration scripts are in `scripts/` with raw sources under `datasets/` (gitignored).
 
 `BayesianOptimizer`, `PhotoOnlyFusion` (fusion + H2 allocation), `TopSideVolume`, `RefuseAdjustment`, the local support-base detector, the slab clamp, and the USDA/CoFID matcher are pure functions with unit tests. The fusion/allocation constants are pinned to golden vectors generated by the offline reference implementation `scripts/simulate_photoonly_fusion.py`, which also replays validation sessions as hard acceptance gates — never edit the Swift constants without regenerating both together. `MeshVolume`, `HeightMapVolume` and `ConvexHullBySlices` currently have **no** tests.
 
@@ -136,7 +161,7 @@ Paired significance (two-sided paired-swap permutation over meals, plus an exact
 
 Read plainly: **both app modes beat SnapCalorie on per-food grams, significantly.** On plate calories the scale-anchored mode is clearly ahead of photo-only, and ahead of SnapCalorie on the permutation test but not on the sign test (n = 17); **photo-only and SnapCalorie are indistinguishable on plate calories.**
 
-Do not quote the fat column from these workbooks. 5 of the 17 plates have under 1 g of actual fat and 12 of the 51 fat rows sit at exactly −100% because the app reports whole grams and read 0 g, so the fat median measures how often a method zeroes out a sub-gram plate rather than portion accuracy.
+Do not quote the fat column from these workbooks. 5 of the 17 plates have under 1 g of actual fat and 12 of the 51 fat rows sit at exactly −100% because the app reported whole grams and read 0 g, so the fat median measures how often a method zeroes out a sub-gram plate rather than portion accuracy. The whole-gram truncation has since been removed (macros are carried and displayed to 0.1 g), but **these workbooks were scored before that change** — the fat column will only become quotable after a rescore.
 
 Other known limits:
 - Identification wording is the largest uncontrolled error source (a "raw white egg" naming draw once matched the egg-*white* nutrition row, 45 vs 143 kcal/100 g).
@@ -150,9 +175,10 @@ Other known limits:
 - `FoodComponentResult.volumeCM3PhotoOnly` is documented as "0 when no correction was computed", but volumes are floored to 0.1 cm³ upstream, so the `> 0 ? … : …` fallbacks around it are unreachable.
 - `HeightMapVolume`'s header comment says the ellipsoid fit is used as a *floor* ("we take the larger of the two estimates"); the code hard-replaces the height-map value when the shape gates pass.
 - Only `FoodMatchService` sets a request timeout (12 s). Every other network call uses `URLSession.shared`'s 60 s default, and the two Gemini services retry once, so a hung identify call can block a scan for roughly two minutes.
+- That 12 s adjudication timeout is also **shorter than the model's typical latency** (gemini-3.6-flash with `thinkingLevel: "low"` measured at 1.8–35 s on identical requests), so the LLM row adjudication silently loses to the deterministic token pick on most calls. The token pick is sometimes badly wrong where adjudication would have corrected it — measured picks include "Apple, candied" (300 kcal/100 g) for `apple` and "Beverages, carbonated, orange" for `orange`.
 - `NutritionService` caches per process and has no retry, so one transient USDA 5xx pins a CoFID row or a flagged estimate for the rest of the session.
 - No CI. `DensityLookupTests.testAllCasesCoverFourModes` still asserts four `ScanQuality` cases, and nothing tests the list of modes actually offered.
-- `AppIcon.appiconset` declares a 1024×1024 slot with no image file — the app ships without an icon.
+- The app icon declares only the universal (light) appearance; iOS 18+ derives the dark and tinted variants automatically, and the black background makes the tinted derivation muddy.
 
 ## Project layout
 
@@ -170,7 +196,8 @@ VizNutrition3/
 ├── ViewModels/     Consumed (live), Scan, History; Results (orphaned)
 ├── Views/          Home, Scanning, Consumed, History; Results/Input (orphaned)
 └── Resources/      Bundled density/nutrition datasets, Metal shaders
-VizNutrition3Tests/ Unit tests — 158, incl. golden-vector pins for fusion/allocation
+VizNutrition3Tests/ Unit tests — 165, incl. golden-vector pins for fusion/allocation
+                    and the opt-in networked PipelineScoringTests (RUN_SCORING=1)
 scripts/            Data regeneration, workbook builders, paired significance
                     tests, and simulate_photoonly_fusion.py (reference
                     implementation & validation replay gates)
