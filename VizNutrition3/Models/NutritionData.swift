@@ -51,6 +51,15 @@ struct NutritionPer100g {
     }
 }
 
+/// Resolved macros for an item or a whole plate, always carried on a **tenths
+/// grid**: every value is rounded to 0.1 at construction and after every sum,
+/// and the UI prints one decimal to match.
+///
+/// Nothing here may be truncated to a whole number. A 0.4 g plate of fat
+/// displayed through `Int()` reads 0 g, which is not "about right" — it is a
+/// −100% error, and the validation corpus has enough sub-gram rows (one plate
+/// carries 0.385 g of carbohydrate) that whole-number display was measuring
+/// how often a method zeroes out a small plate rather than portion accuracy.
 struct MealMacros {
     var calories: Double
     var protein: Double
@@ -60,6 +69,17 @@ struct MealMacros {
 
     static let zero = MealMacros(calories: 0, protein: 0, carbohydrates: 0, fat: 0, fiber: 0)
 
+    init(calories: Double, protein: Double, carbohydrates: Double, fat: Double, fiber: Double) {
+        self.calories = calories.roundedToTenth
+        self.protein = protein.roundedToTenth
+        self.carbohydrates = carbohydrates.roundedToTenth
+        self.fat = fat.roundedToTenth
+        self.fiber = fiber.roundedToTenth
+    }
+
+    /// Sums re-round: 0.1 has no exact binary representation, so accumulating
+    /// tenths drifts (0.1 + 0.2 = 0.30000000000000004) and a long plate would
+    /// leave the grid without this.
     static func + (lhs: MealMacros, rhs: MealMacros) -> MealMacros {
         MealMacros(
             calories: lhs.calories + rhs.calories,
@@ -69,6 +89,14 @@ struct MealMacros {
             fiber: lhs.fiber + rhs.fiber
         )
     }
+}
+
+extension Double {
+    /// Nearest 0.1. The nutrition grid — see `MealMacros`.
+    var roundedToTenth: Double { (self * 10).rounded() / 10 }
+
+    /// Display form of a macro or calorie value: one decimal, never truncated.
+    var tenthText: String { String(format: "%.1f", self) }
 }
 
 struct DensityEntry: Codable {

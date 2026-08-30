@@ -158,16 +158,16 @@ struct HistoryMealCard: View {
                     .lineLimit(2)
 
                 HStack(spacing: 8) {
-                    MacroBadge(label: "\(Int(meal.totalProtein))g P", color: .vizGreen)
-                    MacroBadge(label: "\(Int(meal.totalCarbs))g C", color: .vizAmber)
-                    MacroBadge(label: "\(Int(meal.totalFat))g F", color: Color(red: 0.3, green: 0.7, blue: 1.0))
+                    MacroBadge(label: "\(meal.totalProtein.tenthText)g P", color: .vizGreen)
+                    MacroBadge(label: "\(meal.totalCarbs.tenthText)g C", color: .vizAmber)
+                    MacroBadge(label: "\(meal.totalFat.tenthText)g F", color: Color(red: 0.3, green: 0.7, blue: 1.0))
                 }
             }
 
             Spacer()
 
             VStack(alignment: .trailing, spacing: 2) {
-                Text("\(Int(meal.totalCalories))")
+                Text(meal.totalCalories.tenthText)
                     .font(.system(size: 20, weight: .bold, design: .monospaced))
                     .foregroundColor(.vizAmber)
                 Text("kcal")

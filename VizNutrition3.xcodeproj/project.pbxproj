@@ -17,6 +17,7 @@
 		1E6FF539529908B1068D7E19 /* ConvexHullBySlices.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3C48E0A8B97AAA61D4D8E700 /* ConvexHullBySlices.swift */; };
 		268E8C02C60C778A730ADD75 /* ResultsViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D344F15B11FA3708E062499 /* ResultsViewModel.swift */; };
 		2C98AAD2F76276834235BA53 /* NutritionParsingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C411D21E2CC5BA1D8BA2525C /* NutritionParsingTests.swift */; };
+		A1B2C3D4E5F60718293A4D01 /* PipelineScoringTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4D02 /* PipelineScoringTests.swift */; };
 		2D8E0829B96EBD8CF64C3C5D /* DensityLookupTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EF9C39445383C96FF79D975 /* DensityLookupTests.swift */; };
 		338C38D8C9750D9F944A55F1 /* HistoryViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 31184CCDCA680FA8D25FEF99 /* HistoryViewModel.swift */; };
 		378262774C1CDEA137746A5B /* FoodConfirmView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 654A79FF8DBE7DEC17E6162D /* FoodConfirmView.swift */; };
@@ -72,6 +73,7 @@
 		E54B0AB1A351DB7CB4E4B207 /* NutritionService.swift in Sources */ = {isa = PBXBuildFile; fileRef = E732436247B69FD4842E09B9 /* NutritionService.swift */; };
 		F008212058A976DE3B834E4E /* AppState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E4CF18972D80D14A5A7A525 /* AppState.swift */; };
 		F998A18EDF6B3523413F48E8 /* CoFIDNutrition.json in Resources */ = {isa = PBXBuildFile; fileRef = F8E6082D13495B99FA660D95 /* CoFIDNutrition.json */; };
+		A1B2C3D4E5F60718293A4C01 /* SRRefuse.json in Resources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4C02 /* SRRefuse.json */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -137,6 +139,7 @@
 		B55C659B9674941552E1B9B7 /* BayesianOptimizerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BayesianOptimizerTests.swift; sourceTree = "<group>"; };
 		BD261ECD7824AC5CC36A3911 /* MeshGeometry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeshGeometry.swift; sourceTree = "<group>"; };
 		C411D21E2CC5BA1D8BA2525C /* NutritionParsingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NutritionParsingTests.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F60718293A4D02 /* PipelineScoringTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PipelineScoringTests.swift; sourceTree = "<group>"; };
 		CCB6A0B343C0ECE7020B9320 /* CoreML.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreML.framework; path = System/Library/Frameworks/CoreML.framework; sourceTree = SDKROOT; };
 		CF78C1EEDCE1C7B6B304B4EE /* FoodDensityDatabase.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = FoodDensityDatabase.json; sourceTree = "<group>"; };
 		D83D0FE0CF33388E499DA76D /* PointCloudMetalView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PointCloudMetalView.swift; sourceTree = "<group>"; };
@@ -152,6 +155,7 @@
 		F3719CD5178E9ECE1D7E4484 /* MeshVolume.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeshVolume.swift; sourceTree = "<group>"; };
 		F71FC062C07EE555BC6376F4 /* ScanViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScanViewModel.swift; sourceTree = "<group>"; };
 		F8E6082D13495B99FA660D95 /* CoFIDNutrition.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = CoFIDNutrition.json; sourceTree = "<group>"; };
+		A1B2C3D4E5F60718293A4C02 /* SRRefuse.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = SRRefuse.json; sourceTree = "<group>"; };
 		FDAFB0954F9B96A119EA35B7 /* ARKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = ARKit.framework; path = System/Library/Frameworks/ARKit.framework; sourceTree = SDKROOT; };
 /* End PBXFileReference section */
 
@@ -262,6 +266,7 @@
 			isa = PBXGroup;
 			children = (
 				F8E6082D13495B99FA660D95 /* CoFIDNutrition.json */,
+				A1B2C3D4E5F60718293A4C02 /* SRRefuse.json */,
 				ED93C8B11F6CB5AFC6583079 /* FAODensityDatabase.json */,
 				CF78C1EEDCE1C7B6B304B4EE /* FoodDensityDatabase.json */,
 				323B61121133CBC16392203F /* Shaders.metal */,
@@ -369,6 +374,7 @@
 				5EF9C39445383C96FF79D975 /* DensityLookupTests.swift */,
 				A1B2C3D4E5F60718293A4B05 /* LocalSupportBaseTests.swift */,
 				C411D21E2CC5BA1D8BA2525C /* NutritionParsingTests.swift */,
+				A1B2C3D4E5F60718293A4D02 /* PipelineScoringTests.swift */,
 				A1B2C3D4E5F60718293A4B09 /* PhotoOnlyFusionTests.swift */,
 				A1B2C3D4E5F60718293A4B07 /* PhotoOnlyVolumeTests.swift */,
 				5840AED475288FE712301F01 /* PointCloudProcessorTests.swift */,
@@ -473,6 +479,7 @@
 			files = (
 				02D9741B6F4F60D5CC7C7472 /* Assets.xcassets in Resources */,
 				F998A18EDF6B3523413F48E8 /* CoFIDNutrition.json in Resources */,
+				A1B2C3D4E5F60718293A4C01 /* SRRefuse.json in Resources */,
 				03C61C4120AD2322EA842D75 /* FAODensityDatabase.json in Resources */,
 				442FE335E0874B929BEE31C9 /* FoodDensityDatabase.json in Resources */,
 			);
@@ -539,6 +546,7 @@
 				2D8E0829B96EBD8CF64C3C5D /* DensityLookupTests.swift in Sources */,
 				A1B2C3D4E5F60718293A4B06 /* LocalSupportBaseTests.swift in Sources */,
 				2C98AAD2F76276834235BA53 /* NutritionParsingTests.swift in Sources */,
+				A1B2C3D4E5F60718293A4D01 /* PipelineScoringTests.swift in Sources */,
 				A1B2C3D4E5F60718293A4B0A /* PhotoOnlyFusionTests.swift in Sources */,
 				A1B2C3D4E5F60718293A4B08 /* PhotoOnlyVolumeTests.swift in Sources */,
 				503F2680028644275DD8A9AB /* PointCloudProcessorTests.swift in Sources */,

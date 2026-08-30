@@ -224,7 +224,7 @@ final class ResultsViewModel: ObservableObject {
                 // never the displayed mass.
                 let edible = RefuseAdjustment.edibleFraction(
                     name: food.name,
-                    hasInedibleParts: food.hasInedibleParts,
+                    fdcId: nutrition.fdcId,
                     matchedDescription: nutrition.matchedDescription)
                 comp.edibleFraction = edible
 
@@ -314,7 +314,7 @@ final class ResultsViewModel: ObservableObject {
                 comp.nutrition = nutrition
                 let edible = RefuseAdjustment.edibleFraction(
                     name: comp.food.name,
-                    hasInedibleParts: comp.food.hasInedibleParts,
+                    fdcId: nutrition.fdcId,
                     matchedDescription: nutrition.matchedDescription)
                 comp.edibleFraction = edible
                 let macros = nutrition.scaled(toGrams: comp.resolvedMassGrams * edible)

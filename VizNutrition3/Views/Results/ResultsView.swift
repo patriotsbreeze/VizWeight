@@ -230,10 +230,10 @@ struct IngredientRow: View {
                 Spacer()
                 if let macros = component.macros {
                     VStack(alignment: .trailing, spacing: 2) {
-                        Text("\(Int(macros.calories)) kcal")
+                        Text("\(macros.calories.tenthText) kcal")
                             .font(.system(size: 14, weight: .bold, design: .monospaced))
                             .foregroundColor(.vizAmber)
-                        Text("\(Int(macros.protein))P · \(Int(macros.carbohydrates))C · \(Int(macros.fat))F")
+                        Text("\(macros.protein.tenthText)P · \(macros.carbohydrates.tenthText)C · \(macros.fat.tenthText)F")
                             .font(.system(size: 11, design: .monospaced))
                             .foregroundColor(.secondary)
                     }
@@ -243,7 +243,7 @@ struct IngredientRow: View {
             if component.hiddenFatGrams >= 2 {
                 ConfidenceBadge(
                     icon: "drop.fill",
-                    text: "Includes ~\(Int(component.hiddenFatGrams))g added fats/oils (weight above expected density)",
+                    text: "Includes ~\(component.hiddenFatGrams.tenthText)g added fats/oils (weight above expected density)",
                     color: .vizAmber
                 )
             }

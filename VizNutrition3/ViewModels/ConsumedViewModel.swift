@@ -341,7 +341,7 @@ final class ConsumedViewModel: ObservableObject {
                     // another sensor.
                     let edible = RefuseAdjustment.edibleFraction(
                         name: c.food.name,
-                        hasInedibleParts: c.food.hasInedibleParts,
+                        fdcId: nutrition.fdcId,
                         matchedDescription: nutrition.matchedDescription)
                     let itemFinished = self.declaredFinished
                         || (afterResult != nil && (afterVolByKey[self.canonicalKey(c.food.name)] ?? 0) <= 0)

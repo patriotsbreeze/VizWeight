@@ -24,7 +24,7 @@ struct ConsumedResultsView: View {
     private var consumedCard: some View {
         VStack(spacing: 20) {
             VStack(spacing: 4) {
-                Text("\(Int(vm.consumedMacros.calories))")
+                Text(vm.consumedMacros.calories.tenthText)
                     .font(.system(size: 52, weight: .bold, design: .rounded))
                     .foregroundColor(.vizText)
                 Text("calories consumed")
@@ -115,7 +115,7 @@ struct ConsumedResultsView: View {
                                 .foregroundColor(.secondary)
                         }
                         Spacer()
-                        Text("\(Int(comp.consumedMacros.calories)) kcal")
+                        Text("\(comp.consumedMacros.calories.tenthText) kcal")
                             .font(.system(size: 14, weight: .bold, design: .monospaced))
                             .foregroundColor(.vizAmber)
                     }
@@ -143,7 +143,7 @@ struct ConsumedResultsView: View {
                 .font(.subheadline)
                 .foregroundColor(.vizText)
             Spacer()
-            Text("\(Int(macros.calories)) kcal")
+            Text("\(macros.calories.tenthText) kcal")
                 .font(.system(size: 14, weight: .bold, design: .monospaced))
                 .foregroundColor(.secondary)
         }
