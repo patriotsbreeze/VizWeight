@@ -121,17 +121,13 @@ struct ConsumedResultsView: View {
         .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.vizBorder, lineWidth: 1))
     }
 
-    /// Serving size the nutrition source knows for this food — the Brand
-    /// Database row picked on the confirm screen, or the barcode hit behind a
-    /// label scan. Lets the slider talk in label servings as well as grams.
-    private func servingInfo(for comp: ConsumedComponent) -> (grams: Double, text: String?)? {
-        guard let res = vm.resolutions[comp.canonicalKey],
-              let row = res.brandRow ?? res.labelScan?.barcodeProduct,
-              let size = row.servingSize, size > 0 else { return nil }
-        // ml counts as grams (1 g/ml), the same assumption the label reader makes.
-        let unit = (row.servingSizeUnit ?? "g").lowercased()
-        guard ["g", "gm", "grm", "gram", "grams", "ml", "mlt"].contains(unit) else { return nil }
-        return (size, row.servingText)
+    /// The label serving the nutrition source knows for this food: the line
+    /// printed on a scanned panel first, else the Brand Database row picked on
+    /// the confirm screen, else the barcode hit behind the scan. Lets the
+    /// slider talk in that serving's own unit ("2 cookies") as well as grams.
+    private func servingInfo(for comp: ConsumedComponent) -> ServingSize? {
+        guard let res = vm.resolutions[comp.canonicalKey] else { return nil }
+        return res.labelScan?.servingSize ?? res.brandRow?.serving ?? res.labelScan?.barcodeProduct?.serving
     }
 
     // MARK: Additional information (served / leftover)
@@ -243,8 +239,8 @@ struct ConsumedFoodRow: View {
     let component: ConsumedComponent
     /// Consumed grams; writes go to `ConsumedViewModel.setConsumedMass`.
     @Binding var grams: Double
-    /// Label serving size (g) and its printed text, when the source knows one.
-    var serving: (grams: Double, text: String?)? = nil
+    /// The food's label serving, when the source knows one.
+    var serving: ServingSize? = nil
     let onScanLabel: () -> Void
 
     var body: some View {
@@ -282,8 +278,7 @@ struct ConsumedFoodRow: View {
 
             PortionSlider(estimateGrams: component.estimatedConsumedMassGrams,
                           grams: $grams,
-                          servingGrams: serving?.grams,
-                          servingText: serving?.text)
+                          serving: serving)
                 .padding(.top, 2)
 
             if component.nutrition.isEstimate {

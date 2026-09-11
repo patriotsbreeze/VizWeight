@@ -230,35 +230,104 @@ final class FoodResolutionTests: XCTestCase {
         XCTAssertEqual(rescanned.consumedMacros.calories, 300, accuracy: 1e-9, "300 g × 100 kcal/100 g, edible-basis")
     }
 
-    // MARK: - Portion slider helpers
+    // MARK: - Portion slider scale
 
-    func testDefaultPortionRangeIsRoundAndHoldsTheEstimateMidTrack() {
-        XCTAssertEqual(PortionRange.defaultUpperBound(forEstimate: 40), 100, "never narrower than 0–100 g")
-        XCTAssertEqual(PortionRange.defaultUpperBound(forEstimate: 187), 400)
-        XCTAssertEqual(PortionRange.defaultUpperBound(forEstimate: 600), 1200)
-        XCTAssertEqual(PortionRange.defaultUpperBound(forEstimate: 1500), 3000)
-        XCTAssertEqual(PortionRange.defaultUpperBound(forEstimate: 0), 100)
-        XCTAssertEqual(PortionRange.defaultUpperBound(forEstimate: .nan), 100)
-        XCTAssertEqual(PortionRange.defaultRange(forEstimate: 187).lowerBound, 0)
+    func testPortionScaleCentresTheEstimateAndStepsInQuartersThenWholes() {
+        XCTAssertEqual(Array(PortionScale.stops.prefix(9)), [0, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2])
+        XCTAssertEqual(PortionScale.stops[PortionScale.estimateIndex], 1)
+        XCTAssertEqual(PortionScale.defaultMaxIndex, 8, "default window 0…2×")
+        XCTAssertEqual(PortionScale.estimateIndex * 2, PortionScale.defaultMaxIndex, "1× sits dead centre")
+        XCTAssertTrue(PortionScale.stops.dropFirst(9).allSatisfy { $0 == $0.rounded() }, "whole numbers past 2×")
+        XCTAssertEqual(PortionScale.stops, PortionScale.stops.sorted())
+        XCTAssertTrue(PortionScale.minMaxIndex > PortionScale.estimateIndex, "1× can never be retracted off the track")
     }
 
-    func testNiceCeilingSteps() {
-        XCTAssertEqual(PortionRange.niceCeiling(1), 50)
-        XCTAssertEqual(PortionRange.niceCeiling(500), 500)
-        XCTAssertEqual(PortionRange.niceCeiling(501), 600)
-        XCTAssertEqual(PortionRange.niceCeiling(2001), 2500)
-        XCTAssertEqual(PortionRange.niceCeiling(0), 100)
+    func testPortionScaleNearestAndCoveringIndex() {
+        XCTAssertEqual(PortionScale.nearestIndex(toMultiplier: 1.0), 4)
+        XCTAssertEqual(PortionScale.nearestIndex(toMultiplier: 0.6), 2, "½")
+        XCTAssertEqual(PortionScale.nearestIndex(toMultiplier: 2.4), 8, "2 is closer than 3")
+        XCTAssertEqual(PortionScale.nearestIndex(toMultiplier: 2.6), 9, "3")
+        XCTAssertEqual(PortionScale.nearestIndex(toMultiplier: 99), PortionScale.stops.count - 1)
+        XCTAssertEqual(PortionScale.nearestIndex(toMultiplier: .nan), PortionScale.estimateIndex)
+        XCTAssertEqual(PortionScale.indexCovering(multiplier: 2.0), 8)
+        XCTAssertEqual(PortionScale.indexCovering(multiplier: 2.1), 9)
+        XCTAssertEqual(PortionScale.indexCovering(multiplier: 50), PortionScale.stops.count - 1)
     }
 
-    func testPortionTextParsingAndServingsLabel() {
+    func testPortionScaleLabels() {
+        XCTAssertEqual(PortionScale.label(for: 0), "0")
+        XCTAssertEqual(PortionScale.label(for: 0.25), "¼")
+        XCTAssertEqual(PortionScale.label(for: 0.75), "¾")
+        XCTAssertEqual(PortionScale.label(for: 1), "1×")
+        XCTAssertEqual(PortionScale.label(for: 1.5), "1½")
+        XCTAssertEqual(PortionScale.label(for: 2), "2")
+        XCTAssertEqual(PortionScale.label(for: 3), "3")
+    }
+
+    func testPortionTextParsing() {
         XCTAssertEqual(PortionSlider.parse("187"), 187)
         XCTAssertEqual(PortionSlider.parse(" 187.5 "), 187.5)
         XCTAssertEqual(PortionSlider.parse("187,5"), 187.5, "European decimal comma")
         XCTAssertNil(PortionSlider.parse("abc"))
         XCTAssertNil(PortionSlider.parse(""))
         XCTAssertEqual(PortionSlider.text(187.4), "187")
-        XCTAssertEqual(PortionSlider.servingsLabel(1.0), "1.0 serving")
-        XCTAssertEqual(PortionSlider.servingsLabel(1.41), "1.4 servings")
-        XCTAssertEqual(PortionSlider.servingsLabel(12.3), "12 servings")
+    }
+
+    // MARK: - ServingSize
+
+    func testHouseholdParsing() {
+        XCTAssertEqual(ServingSize.parseHousehold("3 COOKIES")?.count, 3)
+        XCTAssertEqual(ServingSize.parseHousehold("3 COOKIES")?.unit, "cookies")
+        XCTAssertEqual(ServingSize.parseHousehold("1 cup (240ml)")?.unit, "cup")
+        XCTAssertEqual(ServingSize.parseHousehold("ABOUT 15 CHIPS")?.count, 15)
+        XCTAssertEqual(ServingSize.parseHousehold("1/2 cup")?.count, 0.5)
+        XCTAssertEqual(ServingSize.parseHousehold("1 1/2 cups")?.count, 1.5)
+        XCTAssertEqual(ServingSize.parseHousehold("1½ cups")?.count, 1.5)
+        XCTAssertEqual(ServingSize.parseHousehold("2 TBSP")?.unit, "tbsp")
+        XCTAssertNil(ServingSize.parseHousehold("container"), "no leading quantity")
+        XCTAssertNil(ServingSize.parseHousehold("1 serving"), "a serving is not a household unit")
+        XCTAssertNil(ServingSize.parseHousehold(nil))
+        XCTAssertNil(ServingSize.parseHousehold(""))
+    }
+
+    func testServingEquivalenceInCookies() {
+        let s = ServingSize(grams: 51, householdText: "3 cookies")
+        XCTAssertEqual(s.oneServingText, "1 serving = 3 cookies (51 g)")
+        XCTAssertEqual(s.portionText(forGrams: 34), "≈ 0.7 servings · 2 cookies (34 g)")
+        XCTAssertEqual(s.portionText(forGrams: 17), "≈ 0.3 servings · 1 cookie (17 g)")
+        XCTAssertEqual(s.portionText(forGrams: 42), "≈ 0.8 servings · 2½ cookies (42 g)")
+        XCTAssertEqual(s.portionText(forGrams: 2), "≈ 0.0 servings · <½ cookie (2 g)")
+    }
+
+    func testServingEquivalenceInMeasuresAndContainers() {
+        let cup = ServingSize(grams: 245, householdText: "1 cup (245g)")
+        XCTAssertEqual(cup.portionText(forGrams: 163), "≈ 0.7 servings · ⅔ cup (163 g)")
+        XCTAssertEqual(cup.portionText(forGrams: 368), "≈ 1.5 servings · 1½ cups (368 g)")
+        XCTAssertEqual(cup.portionText(forGrams: 343), "≈ 1.4 servings · 1.4 cups (343 g)")
+        let tub = ServingSize(grams: 170, householdText: "1 CONTAINER")
+        XCTAssertEqual(tub.portionText(forGrams: 340), "≈ 2.0 servings · 2 containers (340 g)")
+        XCTAssertEqual(tub.oneServingText, "1 serving = 1 container (170 g)")
+        let tbsp = ServingSize(grams: 32, householdText: "2 tbsp")
+        XCTAssertEqual(tbsp.portionText(forGrams: 48), "≈ 1.5 servings · 3 tbsp (48 g)")
+        let plain = ServingSize(grams: 170, householdText: nil)
+        XCTAssertEqual(plain.portionText(forGrams: 120), "≈ 0.7 servings (120 g)")
+        XCTAssertEqual(plain.oneServingText, "1 serving = 170 g")
+    }
+
+    func testServingFromBrandRowAndLabelReading() {
+        XCTAssertEqual(chobani.serving?.grams, 170)
+        XCTAssertEqual(chobani.serving?.count, 1)
+        XCTAssertEqual(chobani.serving?.unit, "container")
+        let ounces = BrandedFood(fdcId: 1, description: "X", brandOwner: nil, brandName: nil, gtinUpc: nil,
+                                 servingSize: 1, servingSizeUnit: "oz", householdServingFullText: "1 bar",
+                                 nutrition: NutritionPer100g(foodName: "x", calories: 1, protein: 0, carbohydrates: 0, fat: 0, fiber: 0))
+        XCTAssertNil(ounces.serving, "a non-metric FDC serving unit is not converted")
+        var reading = LabelReading(found: true, productName: nil, brand: nil, servingSizeText: "1 cup (245g)",
+                                   servingSizeGrams: 245, servingSizeML: nil, perServing: nil, per100: nil,
+                                   per100Basis: nil, notes: nil)
+        XCTAssertEqual(reading.serving?.unit, "cup")
+        XCTAssertEqual(reading.serving?.grams, 245)
+        reading.servingSizeGrams = nil
+        XCTAssertNil(reading.serving)
     }
 }

@@ -31,6 +31,9 @@ struct LabelScanOutcome: Equatable {
     var warnings: [String]
     var productName: String?
     var barcodeProduct: BrandedFood?
+    /// The serving line — printed on the panel when the label was read, else
+    /// the barcode row's — so the portion slider can talk in label servings.
+    var servingSize: ServingSize? = nil
 }
 
 /// Reads a photographed Nutrition Facts panel with Gemini and turns it into a
@@ -159,7 +162,8 @@ final class NutritionLabelService {
     /// - Label implausible, no barcode → still the label, warned: the review
     ///   sheet shows the numbers so the user can retake.
     /// - Nothing → nil.
-    static func merge(label: NutritionPer100g?, labelWarnings: [String], barcode: BrandedFood?, foodName: String) -> LabelScanOutcome? {
+    static func merge(label: NutritionPer100g?, labelWarnings: [String], barcode: BrandedFood?, foodName: String,
+                      serving: ServingSize? = nil) -> LabelScanOutcome? {
         var warnings = labelWarnings
         if var n = label {
             let plausible = n.atwaterPlausible()
@@ -168,7 +172,8 @@ final class NutritionLabelService {
                 bn.foodName = foodName
                 warnings.append("Label read looked inconsistent (calories vs macros) — using the scanned product's database values instead.")
                 return LabelScanOutcome(nutrition: bn, warnings: warnings,
-                                        productName: b.description.capitalized, barcodeProduct: b)
+                                        productName: b.description.capitalized, barcodeProduct: b,
+                                        servingSize: serving ?? b.serving)
             }
             if !plausible {
                 warnings.append("Calories don't match the macros on this label read — check the values or retake.")
@@ -187,14 +192,16 @@ final class NutritionLabelService {
                 }
             }
             return LabelScanOutcome(nutrition: n, warnings: warnings,
-                                    productName: n.matchedDescription, barcodeProduct: barcode)
+                                    productName: n.matchedDescription, barcodeProduct: barcode,
+                                    servingSize: serving ?? barcode?.serving)
         }
         if let b = barcode {
             var bn = b.nutrition
             bn.foodName = foodName
             warnings.append("Label could not be read reliably — using the database values for the scanned barcode.")
             return LabelScanOutcome(nutrition: bn, warnings: warnings,
-                                    productName: b.description.capitalized, barcodeProduct: b)
+                                    productName: b.description.capitalized, barcodeProduct: b,
+                                    servingSize: serving ?? b.serving)
         }
         return nil
     }

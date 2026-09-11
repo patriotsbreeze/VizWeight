@@ -1,147 +1,193 @@
 import SwiftUI
 
-/// Default endpoints for a portion slider. Pure so the tests can pin them.
-enum PortionRange {
-    /// 0 … a round number at least twice the estimate and never under 100 g,
-    /// so a 40 g garnish and a 600 g bowl both land mid-track with room to
-    /// move either way.
-    static func defaultRange(forEstimate grams: Double) -> ClosedRange<Double> {
-        0...defaultUpperBound(forEstimate: grams)
+/// The multiplier stops the portion slider snaps to, as fractions of the app's
+/// estimate. Quarter steps up to 2× — where real portions actually vary —
+/// then whole numbers. The default window is 0 … 2× with 1× (the estimate)
+/// dead centre; the right end extends one stop at a time. Pure, for the tests.
+enum PortionScale {
+    static let stops: [Double] = [0, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 3, 4, 5, 6, 8, 10]
+    /// Index of 1× — the app's estimate.
+    static let estimateIndex = 4
+    /// Default right end: 2×, so the estimate sits in the middle of the track.
+    static let defaultMaxIndex = 8
+    /// The track never shrinks past 1¼×, so 1× stays on it.
+    static let minMaxIndex = 5
+
+    static func nearestIndex(toMultiplier m: Double) -> Int {
+        guard m.isFinite else { return estimateIndex }
+        return stops.indices.min(by: { abs(stops[$0] - m) < abs(stops[$1] - m) }) ?? estimateIndex
     }
 
-    static func defaultUpperBound(forEstimate grams: Double) -> Double {
-        let estimate = grams.isFinite ? max(grams, 0) : 0
-        return niceCeiling(max(estimate * 2, 100))
+    /// First stop at or above the multiplier; the last stop when none is.
+    static func indexCovering(multiplier m: Double) -> Int {
+        guard m.isFinite else { return estimateIndex }
+        return stops.firstIndex(where: { $0 >= m }) ?? stops.count - 1
     }
 
-    /// Rounds up to the next 50 g under 500 g, 100 g under 2 kg, 500 g above.
-    static func niceCeiling(_ value: Double) -> Double {
-        guard value.isFinite, value > 0 else { return 100 }
-        let step: Double = value <= 500 ? 50 : (value <= 2000 ? 100 : 500)
-        return (value / step).rounded(.up) * step
+    /// "0", "¼", "½", "¾", "1×", "1¼", "1½", "1¾", "2", "3" …
+    static func label(for m: Double) -> String {
+        if m == 1 { return "1×" }
+        let whole = Int(m.rounded(.down))
+        let frac = m - Double(whole)
+        var glyph = ""
+        if frac == 0.25 { glyph = "¼" } else if frac == 0.5 { glyph = "½" } else if frac == 0.75 { glyph = "¾" }
+        if whole == 0 && !glyph.isEmpty { return glyph }
+        return "\(whole)\(glyph)"
     }
 }
 
-/// Per-food portion control on the consumed results screen: a slider that
-/// starts on the app's mass estimate, an editable grams value, and editable
-/// endpoints. Typing a value past an endpoint widens the track; narrowing the
-/// track past the value pulls the value in. Every change flows straight back
-/// through `grams`, so macros and plate totals follow the thumb live.
+/// Per-food portion control on the consumed results screen. The slider is a
+/// multiplier scale centred on the app's estimate (0 … 2× by default, 1× in
+/// the middle; the right end extends to 3×, 4× …), with the grams typeable
+/// beside it and, when the food's label serving is known, the portion spelled
+/// out in that serving's own unit ("2 cookies (34 g)") next to what one
+/// serving is. Every change flows straight back through `grams`, so the row's
+/// macros and the plate totals follow the thumb live.
 struct PortionSlider: View {
-    /// What the pipeline estimated — named under the track and restored by Reset.
+    /// What the pipeline estimated — the 1× stop, and what Reset restores.
     let estimateGrams: Double
     @Binding var grams: Double
-    /// Metric serving size when the nutrition source knows one (a Brand
-    /// Database row): shows "≈ 1.4 servings" and a one-tap "1 serving".
-    var servingGrams: Double? = nil
-    var servingText: String? = nil
+    var serving: ServingSize? = nil
 
-    @State private var lower: Double
-    @State private var upper: Double
+    @State private var maxIndex: Int
     @State private var gramsText = ""
-    @State private var lowerText = ""
-    @State private var upperText = ""
-    @FocusState private var focused: Field?
+    @FocusState private var focused: Bool
 
-    private enum Field: Hashable { case grams, lower, upper }
-
-    init(estimateGrams: Double, grams: Binding<Double>, servingGrams: Double? = nil, servingText: String? = nil) {
+    init(estimateGrams: Double, grams: Binding<Double>, serving: ServingSize? = nil) {
         self.estimateGrams = estimateGrams
         self._grams = grams
-        self.servingGrams = servingGrams
-        self.servingText = servingText
+        self.serving = serving
         // @State initial values only apply the first time this row exists;
-        // later re-renders keep whatever endpoints the user has set.
-        let range = PortionRange.defaultRange(forEstimate: max(estimateGrams, grams.wrappedValue))
-        _lower = State(initialValue: range.lowerBound)
-        _upper = State(initialValue: range.upperBound)
+        // later re-renders keep whatever window the user extended to.
+        let start = PortionScale.indexCovering(multiplier: grams.wrappedValue / Self.base(for: estimateGrams))
+        _maxIndex = State(initialValue: max(PortionScale.defaultMaxIndex, start))
     }
 
+    /// 1× in grams. A zero estimate (nothing measured) falls back to 50 g so
+    /// the scale still means something.
+    private static func base(for estimate: Double) -> Double {
+        estimate.isFinite && estimate > 0 ? estimate : 50
+    }
+
+    private var base: Double { Self.base(for: estimateGrams) }
     private var isAdjusted: Bool { abs(grams - estimateGrams) >= 0.5 }
+    private var currentIndex: Int { min(PortionScale.nearestIndex(toMultiplier: grams / base), maxIndex) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .center, spacing: 8) {
-                Label("Portion eaten", systemImage: "slider.horizontal.3")
-                    .font(.caption.weight(.semibold))
-                    .foregroundColor(.vizText)
-                Spacer()
-                if focused != nil {
-                    Button("Done") { focused = nil }
-                        .font(.caption.weight(.semibold))
-                        .foregroundColor(.vizGreen)
-                }
-                HStack(spacing: 3) {
-                    TextField("g", text: $gramsText)
-                        .keyboardType(.decimalPad)
-                        .focused($focused, equals: .grams)
-                        .multilineTextAlignment(.trailing)
-                        .font(.system(size: 15, weight: .bold, design: .monospaced))
-                        .foregroundColor(.vizText)
-                        .frame(width: 64)
-                        .onSubmit(commitGrams)
-                    Text("g")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundColor(.secondary)
-                }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .background(Color.vizCard)
-                .cornerRadius(8)
-                .overlay(RoundedRectangle(cornerRadius: 8)
-                    .stroke(isAdjusted ? Color.vizGreen.opacity(0.7) : Color.vizBorder, lineWidth: 1))
-            }
-
-            Slider(value: sliderValue, in: lower...upper, step: 1)
+            header
+            Slider(value: sliderIndex, in: 0...Double(maxIndex), step: 1)
                 .tint(.vizGreen)
-
+            tickLabels
             HStack(alignment: .center) {
-                endpointField($lowerText, placeholder: "min", field: .lower, commit: commitLower)
-                Spacer(minLength: 4)
+                rangeControl
+                Spacer(minLength: 8)
                 estimateCaption
-                Spacer(minLength: 4)
-                endpointField($upperText, placeholder: "max", field: .upper, commit: commitUpper)
             }
-
-            if let servingGrams, servingGrams > 0 {
-                servingRow(servingGrams)
+            if let serving {
+                servingBlock(serving)
             }
         }
-        .onAppear(perform: syncTexts)
+        .onAppear { gramsText = Self.text(grams) }
         .onChange(of: grams) { _, newValue in
-            // Reset, "1 serving", or a value typed past the track: keep the
-            // track around the value instead of letting the thumb pin.
-            if newValue > upper {
-                upper = PortionRange.niceCeiling(newValue)
-                upperText = Self.text(upper)
+            // Reset, "1 serving", or a typed value past the track: widen the
+            // window so the thumb lands on a real stop instead of pinning.
+            if newValue / base > PortionScale.stops[maxIndex] {
+                maxIndex = PortionScale.indexCovering(multiplier: newValue / base)
             }
-            if newValue < lower {
-                lower = max(newValue.rounded(.down), 0)
-                lowerText = Self.text(lower)
-            }
-            if focused != .grams { gramsText = Self.text(newValue) }
+            if !focused { gramsText = Self.text(newValue) }
         }
-        .onChange(of: focused) { old, _ in
+        .onChange(of: focused) { _, isFocused in
             // The decimal pad has no Return key, so losing focus is the commit.
-            switch old {
-            case .grams?: commitGrams()
-            case .lower?: commitLower()
-            case .upper?: commitUpper()
-            case nil: break
-            }
+            if !isFocused { commitGrams() }
         }
     }
 
-    /// The thumb never leaves the track even if the value briefly does.
-    private var sliderValue: Binding<Double> {
+    // MARK: Pieces
+
+    private var header: some View {
+        HStack(alignment: .center, spacing: 8) {
+            Label("Portion eaten", systemImage: "slider.horizontal.3")
+                .font(.caption.weight(.semibold))
+                .foregroundColor(.vizText)
+            Spacer()
+            if focused {
+                Button("Done") { focused = false }
+                    .font(.caption.weight(.semibold))
+                    .foregroundColor(.vizGreen)
+            }
+            HStack(spacing: 3) {
+                TextField("g", text: $gramsText)
+                    .keyboardType(.decimalPad)
+                    .focused($focused)
+                    .multilineTextAlignment(.trailing)
+                    .font(.system(size: 15, weight: .bold, design: .monospaced))
+                    .foregroundColor(.vizText)
+                    .frame(width: 64)
+                    .onSubmit(commitGrams)
+                Text("g")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(.secondary)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(Color.vizCard)
+            .cornerRadius(8)
+            .overlay(RoundedRectangle(cornerRadius: 8)
+                .stroke(isAdjusted ? Color.vizGreen.opacity(0.7) : Color.vizBorder, lineWidth: 1))
+        }
+    }
+
+    /// Thumb position ↔ grams. Setting snaps to the stop's grams; 1× restores
+    /// the exact estimate so the row reads as unadjusted again.
+    private var sliderIndex: Binding<Double> {
         Binding(
-            get: { min(max(grams, lower), upper) },
-            set: { grams = $0.rounded() })
+            get: { Double(currentIndex) },
+            set: { raw in
+                let stop = PortionScale.stops[min(max(Int(raw.rounded()), 0), maxIndex)]
+                grams = stop == 1 && estimateGrams > 0 ? estimateGrams : (base * stop).rounded()
+            })
+    }
+
+    /// One label per stop: 0 ¼ ½ ¾ 1× 1¼ 1½ 1¾ 2 (3 4 …). Past eleven stops
+    /// the quarter marks thin to dots so the row stays legible.
+    private var tickLabels: some View {
+        HStack(spacing: 0) {
+            ForEach(0...maxIndex, id: \.self) { i in
+                let stop = PortionScale.stops[i]
+                let isEstimate = i == PortionScale.estimateIndex
+                let isCurrent = i == currentIndex
+                let showsLabel = maxIndex <= 10 || stop == stop.rounded()
+                Text(showsLabel ? PortionScale.label(for: stop) : "·")
+                    .font(.system(size: 9, weight: isEstimate ? .bold : (isCurrent ? .semibold : .regular)))
+                    .foregroundColor(isEstimate ? .vizGreen : (isCurrent ? .vizText : .secondary))
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity)
+            }
+        }
+        .padding(.horizontal, 6)
+    }
+
+    /// "Track 0 – 2×  ⊖ ⊕": the right end steps through the stops (3×, 4× …).
+    private var rangeControl: some View {
+        HStack(spacing: 6) {
+            Text("Track 0 – \(PortionScale.label(for: PortionScale.stops[maxIndex]).replacingOccurrences(of: "×", with: ""))×")
+                .font(.caption2)
+                .foregroundColor(.secondary)
+                .lineLimit(1)
+            Button(action: retract) { Image(systemName: "minus.circle") }
+                .disabled(maxIndex <= PortionScale.minMaxIndex)
+            Button(action: extend) { Image(systemName: "plus.circle") }
+                .disabled(maxIndex >= PortionScale.stops.count - 1)
+        }
+        .font(.system(size: 15))
+        .foregroundColor(.vizGreen)
+        .buttonStyle(.plain)
     }
 
     private var estimateCaption: some View {
         HStack(spacing: 6) {
-            Text(isAdjusted ? "App estimate \(Self.text(estimateGrams)) g" : "App estimate · drag to adjust")
+            Text(isAdjusted ? "App estimate \(Self.text(estimateGrams)) g" : "1× = app estimate")
                 .font(.caption2)
                 .foregroundColor(.secondary)
                 .lineLimit(1)
@@ -153,79 +199,44 @@ struct PortionSlider: View {
         }
     }
 
-    private func servingRow(_ serving: Double) -> some View {
-        HStack(spacing: 8) {
-            Text("≈ \(Self.servingsLabel(grams / serving))" + (servingText.map { " · \($0)" } ?? ""))
-                .font(.caption2)
-                .foregroundColor(.secondary)
-                .lineLimit(1)
-            Spacer(minLength: 4)
-            Button("1 serving") { grams = serving }
-                .font(.caption2.weight(.semibold))
-                .foregroundColor(.vizGreen)
+    /// "≈ 0.7 servings · 2 cookies (34 g)" over "1 serving = 3 cookies (51 g)".
+    private func servingBlock(_ serving: ServingSize) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(serving.portionText(forGrams: grams))
+                .font(.caption2.weight(.medium))
+                .foregroundColor(.vizText)
+                .lineLimit(2)
+            HStack(spacing: 8) {
+                Text(serving.oneServingText)
+                    .font(.caption2)
+                    .foregroundColor(.secondary)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                Button("1 serving") { grams = serving.grams }
+                    .font(.caption2.weight(.semibold))
+                    .foregroundColor(.vizGreen)
+            }
         }
+        .padding(.top, 2)
     }
 
-    private func endpointField(_ text: Binding<String>, placeholder: String, field: Field,
-                               commit: @escaping () -> Void) -> some View {
-        HStack(spacing: 2) {
-            TextField(placeholder, text: text)
-                .keyboardType(.decimalPad)
-                .focused($focused, equals: field)
-                .font(.system(size: 11, design: .monospaced))
-                .foregroundColor(.secondary)
-                .multilineTextAlignment(field == .lower ? .leading : .trailing)
-                .frame(width: 44)
-                .onSubmit(commit)
-            Text("g")
-                .font(.system(size: 10))
-                .foregroundColor(.secondary)
-        }
+    // MARK: Actions
+
+    private func extend() {
+        maxIndex = min(maxIndex + 1, PortionScale.stops.count - 1)
     }
 
-    // MARK: Commits
-
-    private func syncTexts() {
-        gramsText = Self.text(grams)
-        lowerText = Self.text(lower)
-        upperText = Self.text(upper)
+    /// Narrowing the track past the value pulls the value in.
+    private func retract() {
+        maxIndex = max(maxIndex - 1, PortionScale.minMaxIndex)
+        let ceiling = base * PortionScale.stops[maxIndex]
+        if grams > ceiling { grams = ceiling.rounded() }
     }
 
     private func commitGrams() {
         guard let value = Self.parse(gramsText) else { gramsText = Self.text(grams); return }
-        let clamped = max(value, 0)
-        if clamped > upper {
-            upper = PortionRange.niceCeiling(clamped)
-            upperText = Self.text(upper)
-        }
-        if clamped < lower {
-            lower = clamped.rounded(.down)
-            lowerText = Self.text(lower)
-        }
-        grams = clamped
-        gramsText = Self.text(clamped)
-    }
-
-    private func commitLower() {
-        guard let value = Self.parse(lowerText) else { lowerText = Self.text(lower); return }
-        lower = max(value, 0)
-        if upper <= lower {
-            upper = lower + 10
-            upperText = Self.text(upper)
-        }
-        if grams < lower { grams = lower }
-        lowerText = Self.text(lower)
-    }
-
-    private func commitUpper() {
-        guard let value = Self.parse(upperText) else { upperText = Self.text(upper); return }
-        upper = max(value, 1)
-        if lower >= upper {
-            lower = max(upper - 10, 0)
-            lowerText = Self.text(lower)
-        }
-        if grams > upper { grams = upper }
-        upperText = Self.text(upper)
+        grams = max(value, 0)          // onChange(of: grams) widens the track if needed
+        gramsText = Self.text(grams)
     }
 
     // MARK: Formatting (static so the tests can pin them)
@@ -238,10 +249,4 @@ struct PortionSlider: View {
     }
 
     static func text(_ v: Double) -> String { String(format: "%.0f", v) }
-
-    /// "1.0 serving", "1.4 servings", "12 servings".
-    static func servingsLabel(_ n: Double) -> String {
-        let s = n < 10 ? String(format: "%.1f", n) : String(format: "%.0f", n)
-        return s == "1.0" || s == "1" ? "\(s) serving" : "\(s) servings"
-    }
 }
