@@ -28,6 +28,9 @@ final class FoodComponent {
     var matchedDescription: String = ""
     /// Brand owner (Brand Database, Nutrition Label) or web domain (Web Search).
     var sourceDetail: String = ""
+    /// True when the user moved the results-screen portion slider off the
+    /// app's estimate, so `resolvedMassGrams` is their number, not the scan's.
+    var portionAdjusted: Bool = false
 
     init(
         name: String,
@@ -43,7 +46,8 @@ final class FoodComponent {
         volumeDebug: String = "",
         nutritionSource: String = "",
         matchedDescription: String = "",
-        sourceDetail: String = ""
+        sourceDetail: String = "",
+        portionAdjusted: Bool = false
     ) {
         self.id = UUID()
         self.name = name
@@ -60,5 +64,6 @@ final class FoodComponent {
         self.nutritionSource = nutritionSource
         self.matchedDescription = matchedDescription
         self.sourceDetail = sourceDetail
+        self.portionAdjusted = portionAdjusted
     }
 }

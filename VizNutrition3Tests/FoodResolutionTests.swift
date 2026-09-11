@@ -189,4 +189,76 @@ final class FoodResolutionTests: XCTestCase {
         XCTAssertEqual(updated.consumedMassGrams, 200, "masses never change")
         XCTAssertEqual(updated.nutrition.source, .nutritionLabel)
     }
+
+    func testWithConsumedMassRecomputesConsumedOnlyAndKeepsIdentity() {
+        let usda = NutritionPer100g(foodName: "whole avocado", calories: 160, protein: 2, carbohydrates: 8.5, fat: 14.7, fiber: 6.7)
+        let original = component(nutrition: usda)
+        XCTAssertFalse(original.portionAdjusted)
+        XCTAssertEqual(original.estimatedConsumedMassGrams, 200, "defaults to the initial consumed mass")
+
+        let more = original.withConsumedMass(300)
+        XCTAssertEqual(more.id, original.id)
+        XCTAssertEqual(more.consumedMassGrams, 300)
+        XCTAssertEqual(more.estimatedConsumedMassGrams, 200, "the app's estimate is remembered for Reset")
+        XCTAssertTrue(more.portionAdjusted)
+        XCTAssertEqual(more.consumedMacros.calories, 480, accuracy: 1e-9, "unfinished → no refuse on consumed")
+        XCTAssertEqual(more.servedMassGrams, 250, "served stays the scan's estimate")
+        XCTAssertEqual(more.servedMacros.calories, original.servedMacros.calories, accuracy: 1e-9)
+
+        let back = more.withConsumedMass(200)
+        XCTAssertFalse(back.portionAdjusted)
+        XCTAssertEqual(back.consumedMacros.calories, original.consumedMacros.calories, accuracy: 1e-9)
+    }
+
+    func testWithConsumedMassKeepsRefuseForFinishedItemsAndClampsAtZero() {
+        let usda = NutritionPer100g(foodName: "whole avocado", calories: 160, protein: 2, carbohydrates: 8.5, fat: 14.7, fiber: 6.7)
+        let finished = component(nutrition: usda, finished: true).withConsumedMass(300)
+        XCTAssertEqual(finished.consumedMacros.calories, (300 * 0.74 * 1.6).roundedToTenth, accuracy: 1e-9)
+
+        let negative = component(nutrition: usda).withConsumedMass(-40)
+        XCTAssertEqual(negative.consumedMassGrams, 0)
+        XCTAssertEqual(negative.consumedMacros.calories, 0, accuracy: 1e-9)
+        XCTAssertEqual(component(nutrition: usda).withConsumedMass(.nan).consumedMassGrams, 0)
+    }
+
+    func testLabelRescanAfterPortionChangeKeepsTheAdjustedGrams() {
+        let usda = NutritionPer100g(foodName: "whole avocado", calories: 160, protein: 2, carbohydrates: 8.5, fat: 14.7, fiber: 6.7)
+        let label = NutritionPer100g(foodName: "x", calories: 100, protein: 5, carbohydrates: 10, fat: 4, fiber: 1, source: .nutritionLabel)
+        let rescanned = component(nutrition: usda).withConsumedMass(300).recomputed(with: label, warnings: [])
+        XCTAssertEqual(rescanned.consumedMassGrams, 300)
+        XCTAssertTrue(rescanned.portionAdjusted)
+        XCTAssertEqual(rescanned.consumedMacros.calories, 300, accuracy: 1e-9, "300 g × 100 kcal/100 g, edible-basis")
+    }
+
+    // MARK: - Portion slider helpers
+
+    func testDefaultPortionRangeIsRoundAndHoldsTheEstimateMidTrack() {
+        XCTAssertEqual(PortionRange.defaultUpperBound(forEstimate: 40), 100, "never narrower than 0–100 g")
+        XCTAssertEqual(PortionRange.defaultUpperBound(forEstimate: 187), 400)
+        XCTAssertEqual(PortionRange.defaultUpperBound(forEstimate: 600), 1200)
+        XCTAssertEqual(PortionRange.defaultUpperBound(forEstimate: 1500), 3000)
+        XCTAssertEqual(PortionRange.defaultUpperBound(forEstimate: 0), 100)
+        XCTAssertEqual(PortionRange.defaultUpperBound(forEstimate: .nan), 100)
+        XCTAssertEqual(PortionRange.defaultRange(forEstimate: 187).lowerBound, 0)
+    }
+
+    func testNiceCeilingSteps() {
+        XCTAssertEqual(PortionRange.niceCeiling(1), 50)
+        XCTAssertEqual(PortionRange.niceCeiling(500), 500)
+        XCTAssertEqual(PortionRange.niceCeiling(501), 600)
+        XCTAssertEqual(PortionRange.niceCeiling(2001), 2500)
+        XCTAssertEqual(PortionRange.niceCeiling(0), 100)
+    }
+
+    func testPortionTextParsingAndServingsLabel() {
+        XCTAssertEqual(PortionSlider.parse("187"), 187)
+        XCTAssertEqual(PortionSlider.parse(" 187.5 "), 187.5)
+        XCTAssertEqual(PortionSlider.parse("187,5"), 187.5, "European decimal comma")
+        XCTAssertNil(PortionSlider.parse("abc"))
+        XCTAssertNil(PortionSlider.parse(""))
+        XCTAssertEqual(PortionSlider.text(187.4), "187")
+        XCTAssertEqual(PortionSlider.servingsLabel(1.0), "1.0 serving")
+        XCTAssertEqual(PortionSlider.servingsLabel(1.41), "1.4 servings")
+        XCTAssertEqual(PortionSlider.servingsLabel(12.3), "12 servings")
+    }
 }

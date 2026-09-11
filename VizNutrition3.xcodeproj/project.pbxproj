@@ -66,6 +66,7 @@
 		CCDA9020B67B520E83ACF81B /* Vision.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 5884223637530B7E4DFD3957 /* Vision.framework */; };
 		D19DEB999B76CA2994DE3976 /* DensityDatabaseService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 61CB0199BA1290C55243EF20 /* DensityDatabaseService.swift */; };
 		D34BF0FD260AAA97B3470FBF /* ConsumedResultsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A7E7BC72A24A4A6D1EEDD19 /* ConsumedResultsView.swift */; };
+		A1B2C3D4E5F60718293A4E22 /* PortionSliderView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4E21 /* PortionSliderView.swift */; };
 		D7B5EC510A0C20664F0378D0 /* ARScanViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B0310C8911A7BF8E0BAF233 /* ARScanViewController.swift */; };
 		DC28DE00BC3B5E380856F13D /* ScanQuality.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9EA880FBD84E4844BDF86058 /* ScanQuality.swift */; };
 		DDD7FBD1DD67FFC784CC05F2 /* APIConfig.swift in Sources */ = {isa = PBXBuildFile; fileRef = 259E63AD5C1A4C46DE3198FD /* APIConfig.swift */; };
@@ -124,6 +125,7 @@
 		5840AED475288FE712301F01 /* PointCloudProcessorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PointCloudProcessorTests.swift; sourceTree = "<group>"; };
 		5884223637530B7E4DFD3957 /* Vision.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Vision.framework; path = System/Library/Frameworks/Vision.framework; sourceTree = SDKROOT; };
 		5A7E7BC72A24A4A6D1EEDD19 /* ConsumedResultsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConsumedResultsView.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F60718293A4E21 /* PortionSliderView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PortionSliderView.swift; sourceTree = "<group>"; };
 		5EF9C39445383C96FF79D975 /* DensityLookupTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DensityLookupTests.swift; sourceTree = "<group>"; };
 		61BA8AFB6CD0DEF197BDF186 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		61CB0199BA1290C55243EF20 /* DensityDatabaseService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DensityDatabaseService.swift; sourceTree = "<group>"; };
@@ -359,6 +361,7 @@
 			children = (
 				DB9C41C7A9A425D51077616E /* ConsumedFlowView.swift */,
 				5A7E7BC72A24A4A6D1EEDD19 /* ConsumedResultsView.swift */,
+				A1B2C3D4E5F60718293A4E21 /* PortionSliderView.swift */,
 			);
 			path = Consumed;
 			sourceTree = "<group>";
@@ -542,6 +545,7 @@
 				755CEDAD5D0CE90785925917 /* BayesianOptimizer.swift in Sources */,
 				0A497F8A2E85F9454E703821 /* ConsumedFlowView.swift in Sources */,
 				D34BF0FD260AAA97B3470FBF /* ConsumedResultsView.swift in Sources */,
+				A1B2C3D4E5F60718293A4E22 /* PortionSliderView.swift in Sources */,
 				66BE854D16A69A802B0F81B6 /* ConsumedViewModel.swift in Sources */,
 				1E6FF539529908B1068D7E19 /* ConvexHullBySlices.swift in Sources */,
 				D19DEB999B76CA2994DE3976 /* DensityDatabaseService.swift in Sources */,

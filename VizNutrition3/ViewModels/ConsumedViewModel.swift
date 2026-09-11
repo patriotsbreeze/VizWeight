@@ -3,8 +3,9 @@ import Combine
 
 /// One identified food's consumed/served breakdown for the "calories consumed"
 /// mode. Carries the per-100 g profile and edible fraction it was scaled with,
-/// so a results-screen label scan can swap the profile and re-derive the macros
-/// from the stored masses without re-running geometry (`recomputed(with:)`).
+/// so the results screen can re-derive the macros without re-running geometry:
+/// a label scan swaps the profile (`recomputed(with:)`), the portion slider
+/// swaps the consumed mass (`withConsumedMass`).
 struct ConsumedComponent: Identifiable {
     let id: UUID
     /// Display name — the brand product when one was picked, else the food name.
@@ -12,7 +13,12 @@ struct ConsumedComponent: Identifiable {
     /// Generic food name that drove geometry, density and refuse.
     let foodName: String
     let canonicalKey: String
-    let consumedMassGrams: Double
+    /// Grams eaten. Starts as the pipeline's estimate; the results-screen
+    /// portion slider can override it (`withConsumedMass`).
+    private(set) var consumedMassGrams: Double
+    /// What the pipeline estimated was eaten — the slider's default and its
+    /// Reset target. Fixed after `compute()`.
+    let estimatedConsumedMassGrams: Double
     let servedMassGrams: Double
     let volumeBeforeCM3: Double
     let volumeAfterCM3: Double
@@ -31,6 +37,7 @@ struct ConsumedComponent: Identifiable {
          foodName: String,
          canonicalKey: String,
          consumedMassGrams: Double,
+         estimatedConsumedMassGrams: Double? = nil,
          servedMassGrams: Double,
          volumeBeforeCM3: Double,
          volumeAfterCM3: Double,
@@ -43,6 +50,7 @@ struct ConsumedComponent: Identifiable {
         self.foodName = foodName
         self.canonicalKey = canonicalKey
         self.consumedMassGrams = consumedMassGrams
+        self.estimatedConsumedMassGrams = estimatedConsumedMassGrams ?? consumedMassGrams
         self.servedMassGrams = servedMassGrams
         self.volumeBeforeCM3 = volumeBeforeCM3
         self.volumeAfterCM3 = volumeAfterCM3
@@ -75,6 +83,26 @@ struct ConsumedComponent: Identifiable {
         c.warnings = warnings
         let m = Self.macros(nutrition: nutrition, edibleFraction: c.edibleFraction,
                             consumedMassGrams: consumedMassGrams, servedMassGrams: servedMassGrams,
+                            itemFinished: itemFinished)
+        c.consumedMacros = m.consumed
+        c.servedMacros = m.served
+        return c
+    }
+
+    /// True once the user has moved the portion off the pipeline's estimate.
+    var portionAdjusted: Bool {
+        abs(consumedMassGrams - estimatedConsumedMassGrams) >= 0.5
+    }
+
+    /// Same profile, new consumed mass (the portion slider). Served stays the
+    /// scan's estimate — the user is saying how much they ate, not how much
+    /// was on the plate — so leftover simply clamps at zero if they exceed
+    /// it. Keeps `id` so the results row stays put.
+    func withConsumedMass(_ grams: Double) -> ConsumedComponent {
+        var c = self
+        c.consumedMassGrams = grams.isFinite ? max(grams, 0) : 0
+        let m = Self.macros(nutrition: nutrition, edibleFraction: edibleFraction,
+                            consumedMassGrams: c.consumedMassGrams, servedMassGrams: servedMassGrams,
                             itemFinished: itemFinished)
         c.consumedMacros = m.consumed
         c.servedMacros = m.served
@@ -614,6 +642,19 @@ final class ConsumedViewModel: ObservableObject {
         resolution.overrideWarnings = outcome.warnings
         resolution.labelScan = outcome
         resolutions[key] = resolution
+        recomputeTotals()
+    }
+
+    /// Portion slider: the user says how much of one food they actually ate.
+    /// The headline consumed grams becomes the sum of the rows — every
+    /// attribution path already makes the rows sum to it, so this moves the
+    /// total by exactly the user's delta.
+    func setConsumedMass(_ grams: Double, for componentID: UUID) {
+        guard let i = components.firstIndex(where: { $0.id == componentID }) else { return }
+        let updated = components[i].withConsumedMass(grams)
+        guard updated.consumedMassGrams != components[i].consumedMassGrams else { return }
+        components[i] = updated
+        consumedMassGrams = components.reduce(0) { $0 + $1.consumedMassGrams }
         recomputeTotals()
     }
 
