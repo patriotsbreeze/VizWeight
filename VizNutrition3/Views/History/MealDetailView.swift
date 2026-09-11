@@ -202,7 +202,7 @@ struct DetailIngredientRow: View {
                     SourceCaption(
                         source: source,
                         detail: component.sourceDetail.isEmpty ? nil : component.sourceDetail,
-                        description: component.matchedDescription.isEmpty ? nil : component.matchedDescription)
+                        description: NutritionPer100g.displayDescription(from: component.matchedDescription))
                 }
                 if !component.volumeDebug.isEmpty {
                     Text(component.volumeDebug)

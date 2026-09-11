@@ -505,9 +505,12 @@ struct FoodConfirmView: View {
     /// Override precedence: label scan → Branded row → tapped suggestion → none
     /// (the resolver runs with the recorded hint). The geometry name stays
     /// generic; a brand product only changes `displayName`.
-    static func resolve(foods: [FoodIdentification],
-                        items: [UUID: ItemState],
-                        canonicalKey: (String) -> String) -> [ConfirmedFood] {
+    ///
+    /// `nonisolated`: `View` is main-actor-isolated on current SDKs, and this
+    /// pure helper is called from synchronous unit tests.
+    nonisolated static func resolve(foods: [FoodIdentification],
+                                    items: [UUID: ItemState],
+                                    canonicalKey: (String) -> String) -> [ConfirmedFood] {
         foods.compactMap { food -> ConfirmedFood? in
             let s = items[food.id] ?? ItemState(choice: .option(food.name), genericName: food.name)
             var chosenName = food.name

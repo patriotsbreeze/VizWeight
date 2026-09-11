@@ -209,7 +209,11 @@ final class NutritionService {
         // transport/HTTP failure keeps the original fallback (CoFID, else
         // throw — the caller substitutes its flagged estimate); a Branded-leg
         // failure only costs brand candidates.
-        async let brandedLeg: [USDAFood] = (try? await searchUSDA(query: foodName, dataTypes: [.branded])) ?? []
+        // A user-named brand goes into the Branded query itself — FDC ranks
+        // "plain greek yogurt" by the generic words and may return no Chobani
+        // row at all unless the brand is part of the search text.
+        let brandedQuery = hint.brandName.map { "\($0) \(foodName)" } ?? foodName
+        async let brandedLeg: [USDAFood] = (try? await self.searchUSDA(query: brandedQuery, dataTypes: [.branded])) ?? []
         let generic: [USDAFood]
         do {
             generic = try await searchUSDA(query: foodName, dataTypes: USDADataType.generic)
@@ -237,13 +241,22 @@ final class NutritionService {
 
         // Token ranking first: offline, deterministic, and the answer whenever
         // the LLM is unavailable or unsure. With an explicit brand the Branded
-        // rows are ranked by brand+name overlap; otherwise the generic ranker
-        // runs unchanged, and a Branded row is only the stand-in when it finds
+        // rows are ranked by brand+name overlap. When the query itself names a
+        // brand ("oreo cookies") the best Branded row wins if it covers at
+        // least two query words (the brand and the food) — otherwise the
+        // generic ranker would hand "oreo cookies" to a generic cookie row
+        // whenever the adjudicator is unavailable. Else the generic ranker runs
+        // unchanged, with a Branded row only as the stand-in when it finds
         // nothing and the query is brand-aware.
+        let queryWant = Set(Self.tokens(of: foodName)).subtracting(Self.connectiveWords)
         let deterministic: MergedCandidate?
         if case .brand(let brand) = hint,
            let row = selectBestBranded(from: branded, for: foodName, brand: brand) {
             deterministic = MergedCandidate(food: row, isBranded: true)
+        } else if brandFirst, hint.brandName == nil,
+                  let top = merged.first(where: { $0.isBranded }),
+                  Self.brandOverlap(top.food, queryWant) >= 2 {
+            deterministic = top
         } else if let row = selectBestFood(from: generic, for: foodName) {
             deterministic = MergedCandidate(food: row, isBranded: false)
         } else if brandFirst, let row = merged.first(where: { $0.isBranded }) {
@@ -300,8 +313,13 @@ final class NutritionService {
         let nutrition = profile(from: best, name: foodName)
 
         // A parsed row at 0 kcal is a broken row — except a Branded product
-        // that really has no energy (water, diet soda, black coffee).
-        let zeroEnergyProduct = best.isBranded
+        // that really has no energy (water, diet soda, black coffee). That
+        // exemption needs evidence: the row must actually carry an Energy
+        // nutrient, or a nutrient-less row would pass as a 0 kcal food.
+        let reportedEnergy = best.food.foodNutrients.contains {
+            $0.resolvedNumber == "208" || $0.resolvedName?.lowercased().contains("energy") == true
+        }
+        let zeroEnergyProduct = best.isBranded && reportedEnergy
             && nutrition.protein + nutrition.carbohydrates + nutrition.fat < 1
         if nutrition.calories == 0 && !zeroEnergyProduct {
             print("[Nutrition] 0 kcal after parsing '\(best.food.description)' — using fallback")
@@ -395,8 +413,15 @@ final class NutritionService {
     /// nothing overlaps, so the generic ranker gets its turn.
     func selectBestBranded(from branded: [USDAFood], for foodName: String, brand: String) -> USDAFood? {
         let want = Set(Self.tokens(of: brand + " " + foodName)).subtracting(Self.connectiveWords)
+        let brandWant = Set(Self.tokens(of: brand)).subtracting(BrandedFoodService.corporateStopwords)
         var best: (row: USDAFood, overlap: Int)? = nil
         for row in branded {
+            // The row must actually be this brand — food-word overlap alone
+            // would hand a Chobani request to a Fage row.
+            let rowBrand = BrandedFoodService.brandTokens(row)
+            guard brandWant.isEmpty || rowBrand.contains(where: { t in brandWant.contains { Self.stemEqual($0, t) } }) else {
+                continue
+            }
             let overlap = Self.brandOverlap(row, want)
             if overlap > 0, best == nil || overlap > best!.overlap {
                 best = (row, overlap)

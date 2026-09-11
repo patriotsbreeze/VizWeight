@@ -222,7 +222,12 @@ final class NutritionLabelService {
         guard longest > maxEdge, longest > 0 else { return image.jpegData(compressionQuality: 0.8) }
         let scale = maxEdge / longest
         let target = CGSize(width: size.width * scale, height: size.height * scale)
-        let scaled = UIGraphicsImageRenderer(size: target).image { _ in
+        // 1 pt = 1 px: the default renderer format uses the screen scale (2x/3x),
+        // which would turn this "downscale" into a 3200–4800 px upload.
+        let format = UIGraphicsImageRendererFormat.default()
+        format.scale = 1
+        format.opaque = true
+        let scaled = UIGraphicsImageRenderer(size: target, format: format).image { _ in
             image.draw(in: CGRect(origin: .zero, size: target))
         }
         return scaled.jpegData(compressionQuality: 0.8)

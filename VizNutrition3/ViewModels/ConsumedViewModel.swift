@@ -179,18 +179,24 @@ final class ConsumedViewModel: ObservableObject {
         }
     }
 
-    /// An after-scan decision only overrides the before-scan one where it adds
-    /// something — a brand row, a label scan, an override — so a plain
-    /// re-confirm of the same name never erases the earlier pick.
+    /// The after-confirm card is pre-seeded with the before-scan decision
+    /// (`FoodConfirmView.defaultState`), so what comes back is authoritative —
+    /// a deselected brand row or a cleared label scan must stick. The one
+    /// thing the card cannot re-seed is a tapped generic suggestion (it has no
+    /// row to show), so that override is carried forward when the name is
+    /// unchanged and nothing replaced it.
     private func mergeResolution(_ new: FoodResolution, forKey key: String) {
-        guard var merged = resolutions[key] else {
+        guard let existing = resolutions[key] else {
             resolutions[key] = new
             return
         }
-        if new.brandRow != nil { merged.brandRow = new.brandRow; merged.hint = new.hint }
-        if new.labelScan != nil { merged.labelScan = new.labelScan }
-        if new.override != nil { merged.override = new.override; merged.overrideWarnings = new.overrideWarnings }
-        if new.displayName != nil { merged.displayName = new.displayName }
+        var merged = new
+        if merged.override == nil, merged.brandRow == nil, merged.labelScan == nil,
+           existing.brandRow == nil, existing.labelScan == nil,
+           let prior = existing.override, prior.source == .usda,
+           merged.chosenName.caseInsensitiveCompare(existing.chosenName) == .orderedSame {
+            merged.override = prior
+        }
         resolutions[key] = merged
     }
 

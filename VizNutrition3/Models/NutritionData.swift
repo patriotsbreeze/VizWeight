@@ -60,10 +60,14 @@ struct NutritionPer100g: Equatable {
     /// `matchedDescription` for display. The legacy "CoFID: " prefix stays in
     /// storage (RefuseAdjustment and tests read it) but is redundant next to a
     /// Source caption, so it is stripped here.
-    var displayDescription: String? {
-        guard let d = matchedDescription else { return nil }
+    var displayDescription: String? { Self.displayDescription(from: matchedDescription) }
+
+    /// Same stripping for a persisted `FoodComponent.matchedDescription`, so
+    /// History rows never read "Source: CoFID · CoFID: …".
+    static func displayDescription(from raw: String?) -> String? {
+        guard let raw, !raw.isEmpty else { return nil }
         let prefix = "CoFID: "
-        return d.hasPrefix(prefix) ? String(d.dropFirst(prefix.count)) : d
+        return raw.hasPrefix(prefix) ? String(raw.dropFirst(prefix.count)) : raw
     }
 
     init(

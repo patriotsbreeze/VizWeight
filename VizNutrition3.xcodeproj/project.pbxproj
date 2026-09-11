@@ -308,7 +308,7 @@
 				7D657C677B88C0C6025CF8F5 /* NutritionData.swift */,
 				77376946135C11F46B50B186 /* PointCloud.swift */,
 				9EA880FBD84E4844BDF86058 /* ScanQuality.swift */,
-					A1B2C3D4E5F60718293A4E01 /* FoodResolution.swift */,
+				A1B2C3D4E5F60718293A4E01 /* FoodResolution.swift */,
 			);
 			path = Models;
 			sourceTree = "<group>";
@@ -335,10 +335,10 @@
 				E732436247B69FD4842E09B9 /* NutritionService.swift */,
 				38412D88BDF1BBD1C9B4B4D1 /* PointCloudProcessor.swift */,
 				A1B2C3D4E5F60718293A4B03 /* PortionEstimationService.swift */,
-					A1B2C3D4E5F60718293A4E03 /* GeminiClient.swift */,
-					A1B2C3D4E5F60718293A4E05 /* BrandedFoodService.swift */,
-					A1B2C3D4E5F60718293A4E07 /* NutritionLabelService.swift */,
-					A1B2C3D4E5F60718293A4E09 /* WebNutritionSearchService.swift */,
+				A1B2C3D4E5F60718293A4E03 /* GeminiClient.swift */,
+				A1B2C3D4E5F60718293A4E05 /* BrandedFoodService.swift */,
+				A1B2C3D4E5F60718293A4E07 /* NutritionLabelService.swift */,
+				A1B2C3D4E5F60718293A4E09 /* WebNutritionSearchService.swift */,
 			);
 			path = Services;
 			sourceTree = "<group>";
@@ -349,7 +349,7 @@
 				654A79FF8DBE7DEC17E6162D /* FoodConfirmView.swift */,
 				52D04DAD4372D23136E41CA0 /* MacroRingView.swift */,
 				1C05D54707F4742FA852AADE /* ResultsView.swift */,
-					A1B2C3D4E5F60718293A4E0F /* BrandedProductPickerView.swift */,
+				A1B2C3D4E5F60718293A4E0F /* BrandedProductPickerView.swift */,
 			);
 			path = Results;
 			sourceTree = "<group>";
@@ -411,10 +411,10 @@
 				A1B2C3D4E5F60718293A4B0B /* PortionParsingTests.swift */,
 				7C6BACB75095A37AEEF43A0C /* SegmentMaskTests.swift */,
 				E92B8B429D246B0C84E02FD4 /* TopSideVolumeTests.swift */,
-					A1B2C3D4E5F60718293A4E11 /* BrandedFoodTests.swift */,
-					A1B2C3D4E5F60718293A4E13 /* NutritionLabelParsingTests.swift */,
-					A1B2C3D4E5F60718293A4E15 /* WebNutritionSearchTests.swift */,
-					A1B2C3D4E5F60718293A4E17 /* FoodResolutionTests.swift */,
+				A1B2C3D4E5F60718293A4E11 /* BrandedFoodTests.swift */,
+				A1B2C3D4E5F60718293A4E13 /* NutritionLabelParsingTests.swift */,
+				A1B2C3D4E5F60718293A4E15 /* WebNutritionSearchTests.swift */,
+				A1B2C3D4E5F60718293A4E17 /* FoodResolutionTests.swift */,
 			);
 			path = VizNutrition3Tests;
 			sourceTree = "<group>";
@@ -428,7 +428,7 @@
 				D78E6A35C6761D7BD7995215 /* Input */,
 				BA1F23003E0D28D9A9181CA1 /* Results */,
 				80FA25B1E34D93FF16038B16 /* Scanning */,
-					A1B2C3D4E5F60718293A4E20 /* LabelScan */,
+				A1B2C3D4E5F60718293A4E20 /* LabelScan */,
 			);
 			path = Views;
 			sourceTree = "<group>";
@@ -436,8 +436,8 @@
 		A1B2C3D4E5F60718293A4E20 /* LabelScan */ = {
 			isa = PBXGroup;
 			children = (
-					A1B2C3D4E5F60718293A4E0B /* LabelCameraController.swift */,
-					A1B2C3D4E5F60718293A4E0D /* LabelScanView.swift */,
+				A1B2C3D4E5F60718293A4E0B /* LabelCameraController.swift */,
+				A1B2C3D4E5F60718293A4E0D /* LabelScanView.swift */,
 			);
 			path = LabelScan;
 			sourceTree = "<group>";

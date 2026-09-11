@@ -259,7 +259,10 @@ final class LabelScanCoordinator: ObservableObject {
     @Published var phase: Phase = .scanning
     @Published var cameraAvailable = true
     @Published var barcodeProduct: BrandedFood?
-    @Published var barcodeLookupPending = false
+    /// Lookups in flight. A counter, not a Bool: two distinct codes can drift
+    /// through the viewfinder and both be resolving when the shutter fires.
+    @Published private(set) var pendingLookups = 0
+    var barcodeLookupPending: Bool { pendingLookups > 0 }
 
     private let labelService = NutritionLabelService()
     private let brandedService: BrandedFoodService
@@ -286,9 +289,9 @@ final class LabelScanCoordinator: ObservableObject {
         let digits = BrandedFoodService.normalizeGTIN(code)
         guard digits.count >= 8, !lookedUp.contains(digits), barcodeProduct == nil else { return }
         lookedUp.insert(digits)
-        barcodeLookupPending = true
-        defer { barcodeLookupPending = false }
-        if let product = try? await brandedService.lookup(gtin: digits) {
+        pendingLookups += 1
+        defer { pendingLookups -= 1 }
+        if let product = try? await brandedService.lookup(gtin: digits), barcodeProduct == nil {
             barcodeProduct = product
         }
     }
@@ -302,8 +305,13 @@ final class LabelScanCoordinator: ObservableObject {
             phase = .failed("That photo could not be opened.")
             return
         }
-        if barcodeProduct == nil, let code = LabelCameraController.detectBarcode(in: image) {
-            await handleBarcode(code)
+        if barcodeProduct == nil {
+            // Vision on a full-size library photo takes a few hundred ms; keep it
+            // off the main actor so the sheet stays responsive.
+            let code = await Task.detached(priority: .userInitiated) {
+                LabelCameraController.detectBarcode(in: image)
+            }.value
+            if let code { await handleBarcode(code) }
         }
         await read(image, foodName: foodName)
     }
@@ -332,7 +340,7 @@ final class LabelScanCoordinator: ObservableObject {
         // A barcode seen just before the shutter may still be resolving; give
         // it a moment so the merge can use it.
         var waited = 0
-        while barcodeLookupPending && waited < 15 {
+        while pendingLookups > 0 && waited < 15 {
             try? await Task.sleep(nanoseconds: 200_000_000)
             waited += 1
         }

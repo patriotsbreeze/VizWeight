@@ -66,7 +66,9 @@ final class LabelCameraController: UIViewController {
                 }
             }
         default:
-            onPermissionDenied?()
+            // Deferred like the other paths: this runs inside viewWillAppear during
+            // SwiftUI's update pass, and the callback writes @Published state.
+            DispatchQueue.main.async { [weak self] in self?.onPermissionDenied?() }
         }
     }
 
@@ -103,7 +105,16 @@ final class LabelCameraController: UIViewController {
             device.unlockForConfiguration()
         }
 
-        if session.canAddOutput(photoOutput) { session.addOutput(photoOutput) }
+        if session.canAddOutput(photoOutput) {
+            session.addOutput(photoOutput)
+            // Output connections default to the sensor's landscape angle, so a
+            // portrait-held still would arrive sideways. The label sheet is a
+            // portrait UI; 90° makes the still (and its EXIF) upright.
+            if let connection = photoOutput.connection(with: .video),
+               connection.isVideoRotationAngleSupported(90) {
+                connection.videoRotationAngle = 90
+            }
+        }
         videoOutput.alwaysDiscardsLateVideoFrames = true
         videoOutput.setSampleBufferDelegate(self, queue: sessionQueue)
         if session.canAddOutput(videoOutput) { session.addOutput(videoOutput) }
@@ -118,8 +129,9 @@ final class LabelCameraController: UIViewController {
         }
     }
 
-    /// One-shot barcode detection for a picked photo (no live session).
-    static func detectBarcode(in image: UIImage) -> String? {
+    /// One-shot barcode detection for a picked photo (no live session). Pure
+    /// Vision work, so callers can run it off the main actor.
+    nonisolated static func detectBarcode(in image: UIImage) -> String? {
         guard let cg = image.cgImage else { return nil }
         let request = VNDetectBarcodesRequest()
         request.symbologies = [.ean13, .ean8, .upce]
@@ -128,7 +140,7 @@ final class LabelCameraController: UIViewController {
         return request.results?.compactMap(\.payloadStringValue).first
     }
 
-    static func cgOrientation(_ orientation: UIImage.Orientation) -> CGImagePropertyOrientation {
+    nonisolated static func cgOrientation(_ orientation: UIImage.Orientation) -> CGImagePropertyOrientation {
         switch orientation {
         case .up: return .up
         case .down: return .down
