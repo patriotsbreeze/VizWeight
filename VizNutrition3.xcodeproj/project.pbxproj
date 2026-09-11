@@ -74,6 +74,18 @@
 		F008212058A976DE3B834E4E /* AppState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E4CF18972D80D14A5A7A525 /* AppState.swift */; };
 		F998A18EDF6B3523413F48E8 /* CoFIDNutrition.json in Resources */ = {isa = PBXBuildFile; fileRef = F8E6082D13495B99FA660D95 /* CoFIDNutrition.json */; };
 		A1B2C3D4E5F60718293A4C01 /* SRRefuse.json in Resources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4C02 /* SRRefuse.json */; };
+		A1B2C3D4E5F60718293A4E02 /* FoodResolution.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4E01 /* FoodResolution.swift */; };
+		A1B2C3D4E5F60718293A4E04 /* GeminiClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4E03 /* GeminiClient.swift */; };
+		A1B2C3D4E5F60718293A4E06 /* BrandedFoodService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4E05 /* BrandedFoodService.swift */; };
+		A1B2C3D4E5F60718293A4E08 /* NutritionLabelService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4E07 /* NutritionLabelService.swift */; };
+		A1B2C3D4E5F60718293A4E0A /* WebNutritionSearchService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4E09 /* WebNutritionSearchService.swift */; };
+		A1B2C3D4E5F60718293A4E0C /* LabelCameraController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4E0B /* LabelCameraController.swift */; };
+		A1B2C3D4E5F60718293A4E0E /* LabelScanView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4E0D /* LabelScanView.swift */; };
+		A1B2C3D4E5F60718293A4E10 /* BrandedProductPickerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4E0F /* BrandedProductPickerView.swift */; };
+		A1B2C3D4E5F60718293A4E12 /* BrandedFoodTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4E11 /* BrandedFoodTests.swift */; };
+		A1B2C3D4E5F60718293A4E14 /* NutritionLabelParsingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4E13 /* NutritionLabelParsingTests.swift */; };
+		A1B2C3D4E5F60718293A4E16 /* WebNutritionSearchTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4E15 /* WebNutritionSearchTests.swift */; };
+		A1B2C3D4E5F60718293A4E18 /* FoodResolutionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4E17 /* FoodResolutionTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -157,6 +169,18 @@
 		F8E6082D13495B99FA660D95 /* CoFIDNutrition.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = CoFIDNutrition.json; sourceTree = "<group>"; };
 		A1B2C3D4E5F60718293A4C02 /* SRRefuse.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = SRRefuse.json; sourceTree = "<group>"; };
 		FDAFB0954F9B96A119EA35B7 /* ARKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = ARKit.framework; path = System/Library/Frameworks/ARKit.framework; sourceTree = SDKROOT; };
+		A1B2C3D4E5F60718293A4E01 /* FoodResolution.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FoodResolution.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F60718293A4E03 /* GeminiClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GeminiClient.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F60718293A4E05 /* BrandedFoodService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrandedFoodService.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F60718293A4E07 /* NutritionLabelService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NutritionLabelService.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F60718293A4E09 /* WebNutritionSearchService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebNutritionSearchService.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F60718293A4E0B /* LabelCameraController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LabelCameraController.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F60718293A4E0D /* LabelScanView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LabelScanView.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F60718293A4E0F /* BrandedProductPickerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrandedProductPickerView.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F60718293A4E11 /* BrandedFoodTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrandedFoodTests.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F60718293A4E13 /* NutritionLabelParsingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NutritionLabelParsingTests.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F60718293A4E15 /* WebNutritionSearchTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebNutritionSearchTests.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F60718293A4E17 /* FoodResolutionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FoodResolutionTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -284,6 +308,7 @@
 				7D657C677B88C0C6025CF8F5 /* NutritionData.swift */,
 				77376946135C11F46B50B186 /* PointCloud.swift */,
 				9EA880FBD84E4844BDF86058 /* ScanQuality.swift */,
+					A1B2C3D4E5F60718293A4E01 /* FoodResolution.swift */,
 			);
 			path = Models;
 			sourceTree = "<group>";
@@ -310,6 +335,10 @@
 				E732436247B69FD4842E09B9 /* NutritionService.swift */,
 				38412D88BDF1BBD1C9B4B4D1 /* PointCloudProcessor.swift */,
 				A1B2C3D4E5F60718293A4B03 /* PortionEstimationService.swift */,
+					A1B2C3D4E5F60718293A4E03 /* GeminiClient.swift */,
+					A1B2C3D4E5F60718293A4E05 /* BrandedFoodService.swift */,
+					A1B2C3D4E5F60718293A4E07 /* NutritionLabelService.swift */,
+					A1B2C3D4E5F60718293A4E09 /* WebNutritionSearchService.swift */,
 			);
 			path = Services;
 			sourceTree = "<group>";
@@ -320,6 +349,7 @@
 				654A79FF8DBE7DEC17E6162D /* FoodConfirmView.swift */,
 				52D04DAD4372D23136E41CA0 /* MacroRingView.swift */,
 				1C05D54707F4742FA852AADE /* ResultsView.swift */,
+					A1B2C3D4E5F60718293A4E0F /* BrandedProductPickerView.swift */,
 			);
 			path = Results;
 			sourceTree = "<group>";
@@ -381,6 +411,10 @@
 				A1B2C3D4E5F60718293A4B0B /* PortionParsingTests.swift */,
 				7C6BACB75095A37AEEF43A0C /* SegmentMaskTests.swift */,
 				E92B8B429D246B0C84E02FD4 /* TopSideVolumeTests.swift */,
+					A1B2C3D4E5F60718293A4E11 /* BrandedFoodTests.swift */,
+					A1B2C3D4E5F60718293A4E13 /* NutritionLabelParsingTests.swift */,
+					A1B2C3D4E5F60718293A4E15 /* WebNutritionSearchTests.swift */,
+					A1B2C3D4E5F60718293A4E17 /* FoodResolutionTests.swift */,
 			);
 			path = VizNutrition3Tests;
 			sourceTree = "<group>";
@@ -394,8 +428,18 @@
 				D78E6A35C6761D7BD7995215 /* Input */,
 				BA1F23003E0D28D9A9181CA1 /* Results */,
 				80FA25B1E34D93FF16038B16 /* Scanning */,
+					A1B2C3D4E5F60718293A4E20 /* LabelScan */,
 			);
 			path = Views;
+			sourceTree = "<group>";
+		};
+		A1B2C3D4E5F60718293A4E20 /* LabelScan */ = {
+			isa = PBXGroup;
+			children = (
+					A1B2C3D4E5F60718293A4E0B /* LabelCameraController.swift */,
+					A1B2C3D4E5F60718293A4E0D /* LabelScanView.swift */,
+			);
+			path = LabelScan;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -535,6 +579,14 @@
 				68BEECC93865F7DD0A9D1F87 /* TopSideVolume.swift in Sources */,
 				6B374BBA2881ACD2600F2A57 /* VizNutrition3App.swift in Sources */,
 				6937F6072239DF0C59A85B01 /* WeightInputView.swift in Sources */,
+				A1B2C3D4E5F60718293A4E02 /* FoodResolution.swift in Sources */,
+				A1B2C3D4E5F60718293A4E04 /* GeminiClient.swift in Sources */,
+				A1B2C3D4E5F60718293A4E06 /* BrandedFoodService.swift in Sources */,
+				A1B2C3D4E5F60718293A4E08 /* NutritionLabelService.swift in Sources */,
+				A1B2C3D4E5F60718293A4E0A /* WebNutritionSearchService.swift in Sources */,
+				A1B2C3D4E5F60718293A4E0C /* LabelCameraController.swift in Sources */,
+				A1B2C3D4E5F60718293A4E0E /* LabelScanView.swift in Sources */,
+				A1B2C3D4E5F60718293A4E10 /* BrandedProductPickerView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -553,6 +605,10 @@
 				A1B2C3D4E5F60718293A4B0C /* PortionParsingTests.swift in Sources */,
 				B57BE062B06C881E19D9F07E /* SegmentMaskTests.swift in Sources */,
 				43E1B2503C0B5684952BD30D /* TopSideVolumeTests.swift in Sources */,
+				A1B2C3D4E5F60718293A4E12 /* BrandedFoodTests.swift in Sources */,
+				A1B2C3D4E5F60718293A4E14 /* NutritionLabelParsingTests.swift in Sources */,
+				A1B2C3D4E5F60718293A4E16 /* WebNutritionSearchTests.swift in Sources */,
+				A1B2C3D4E5F60718293A4E18 /* FoodResolutionTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

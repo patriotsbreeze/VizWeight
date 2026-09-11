@@ -222,10 +222,7 @@ final class ResultsViewModel: ObservableObject {
                 // Refuse: the scan weighed/measured the whole object, but the
                 // nutrition profile is per 100 g edible — discount the grams,
                 // never the displayed mass.
-                let edible = RefuseAdjustment.edibleFraction(
-                    name: food.name,
-                    fdcId: nutrition.fdcId,
-                    matchedDescription: nutrition.matchedDescription)
+                let edible = RefuseAdjustment.edibleFraction(for: nutrition, name: food.name)
                 comp.edibleFraction = edible
 
                 let foodGrams = result.resolvedMassGrams - hiddenFatGrams
@@ -312,10 +309,7 @@ final class ResultsViewModel: ObservableObject {
 
                 let nutrition = await fetchNutritionOrEstimate(for: comp.food.name)
                 comp.nutrition = nutrition
-                let edible = RefuseAdjustment.edibleFraction(
-                    name: comp.food.name,
-                    fdcId: nutrition.fdcId,
-                    matchedDescription: nutrition.matchedDescription)
+                let edible = RefuseAdjustment.edibleFraction(for: nutrition, name: comp.food.name)
                 comp.edibleFraction = edible
                 let macros = nutrition.scaled(toGrams: comp.resolvedMassGrams * edible)
                 comp.macros = macros

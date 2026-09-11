@@ -196,6 +196,14 @@ struct DetailIngredientRow: View {
                 Text("\(String(format: "%.0f", component.resolvedMassGrams))g · \(String(format: "%.0f", component.volumeCM3)) cm³ · density \(String(format: "%.2f", component.densityGPerCM3)) g/cm³")
                     .font(.caption)
                     .foregroundColor(.secondary)
+                // Meals saved before provenance existed carry "" and show no
+                // caption — better than inventing a source after the fact.
+                if let source = NutritionSource(rawValue: component.nutritionSource) {
+                    SourceCaption(
+                        source: source,
+                        detail: component.sourceDetail.isEmpty ? nil : component.sourceDetail,
+                        description: component.matchedDescription.isEmpty ? nil : component.matchedDescription)
+                }
                 if !component.volumeDebug.isEmpty {
                     Text(component.volumeDebug)
                         .font(.system(size: 10, design: .monospaced))

@@ -1,6 +1,35 @@
 import Foundation
 
-struct NutritionPer100g {
+/// Where a per-100 g profile's numbers came from. Surfaced under every food
+/// row as "Source: …" so a guessed or web-sourced profile is never mistaken
+/// for a database match, and persisted on `FoodComponent` for history.
+enum NutritionSource: String, Codable, Equatable {
+    /// USDA FoodData Central generic row (Foundation / SR Legacy / FNDDS).
+    case usda
+    /// USDA FoodData Central Branded Foods row (manufacturer label data).
+    case brandDB
+    /// Read off the product's printed Nutrition Facts panel by the label scanner.
+    case nutritionLabel
+    /// Gemini Google-Search-grounded lookup; `sourceDetail` carries the domain.
+    case webSearch
+    /// Bundled CoFID (McCance & Widdowson 2021) lab data.
+    case cofid
+    /// Hardcoded category guess — no database matched.
+    case estimate
+
+    var displayName: String {
+        switch self {
+        case .usda: return "USDA"
+        case .brandDB: return "Brand Database"
+        case .nutritionLabel: return "Nutrition Label"
+        case .webSearch: return "Web Search"
+        case .cofid: return "CoFID"
+        case .estimate: return "Estimate"
+        }
+    }
+}
+
+struct NutritionPer100g: Equatable {
     var foodName: String
     var calories: Double
     var protein: Double
@@ -16,6 +45,26 @@ struct NutritionPer100g {
     /// broilers or fryers, breast, meat only, cooked, roasted"). Shown in the UI
     /// so the user can catch a wrong match.
     var matchedDescription: String?
+    /// Which tier produced these numbers. Defaults from `isEstimate` so the
+    /// pre-provenance call sites (USDA rows, flagged guesses) need no change.
+    var source: NutritionSource
+    /// Brand owner (Brand Database / Nutrition Label) or web domain (Web
+    /// Search). Nil for USDA generic, CoFID and estimates.
+    var sourceDetail: String?
+
+    /// Brand-DB and label profiles describe the product as sold/eaten — per
+    /// 100 g of what is in the package — so the SR-28/keyword refuse discount
+    /// (a property of whole raw foods as purchased) must not be applied.
+    var isEdibleBasis: Bool { source == .brandDB || source == .nutritionLabel }
+
+    /// `matchedDescription` for display. The legacy "CoFID: " prefix stays in
+    /// storage (RefuseAdjustment and tests read it) but is redundant next to a
+    /// Source caption, so it is stripped here.
+    var displayDescription: String? {
+        guard let d = matchedDescription else { return nil }
+        let prefix = "CoFID: "
+        return d.hasPrefix(prefix) ? String(d.dropFirst(prefix.count)) : d
+    }
 
     init(
         foodName: String,
@@ -26,7 +75,9 @@ struct NutritionPer100g {
         fiber: Double,
         fdcId: Int? = nil,
         isEstimate: Bool = false,
-        matchedDescription: String? = nil
+        matchedDescription: String? = nil,
+        source: NutritionSource? = nil,
+        sourceDetail: String? = nil
     ) {
         self.foodName = foodName
         self.calories = calories
@@ -37,6 +88,8 @@ struct NutritionPer100g {
         self.fdcId = fdcId
         self.isEstimate = isEstimate
         self.matchedDescription = matchedDescription
+        self.source = source ?? (isEstimate ? .estimate : .usda)
+        self.sourceDetail = sourceDetail
     }
 
     func scaled(toGrams grams: Double) -> MealMacros {
@@ -48,6 +101,21 @@ struct NutritionPer100g {
             fat: fat * factor,
             fiber: fiber * factor
         )
+    }
+
+    /// Energy-vs-macros sanity check (Atwater 4/4/9). Catches a misread label
+    /// digit or a hallucinated web figure: kcal must sit within `tolerance` of
+    /// 4P + 4C + 9F, or within 15 kcal for low-energy foods. Near-zero-energy
+    /// profiles (water, diet soda) pass only with near-zero macros. Fibre sits
+    /// inside carbohydrate on US labels and alcohol is never listed, so the
+    /// tolerance is deliberately loose; a beer-like profile still fails.
+    func atwaterPlausible(tolerance: Double = 0.25) -> Bool {
+        guard calories.isFinite, protein.isFinite, carbohydrates.isFinite, fat.isFinite,
+              calories >= 0, protein >= 0, carbohydrates >= 0, fat >= 0 else { return false }
+        let computed = protein * 4 + carbohydrates * 4 + fat * 9
+        if calories < 5 { return protein + carbohydrates + fat < 2 }
+        let diff = abs(calories - computed)
+        return diff <= tolerance * calories || diff <= 15
     }
 }
 

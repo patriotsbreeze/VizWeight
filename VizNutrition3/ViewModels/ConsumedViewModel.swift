@@ -1,16 +1,85 @@
 import SwiftUI
 import Combine
 
-/// One identified food's consumed/served breakdown for the "calories consumed" mode.
+/// One identified food's consumed/served breakdown for the "calories consumed"
+/// mode. Carries the per-100 g profile and edible fraction it was scaled with,
+/// so a results-screen label scan can swap the profile and re-derive the macros
+/// from the stored masses without re-running geometry (`recomputed(with:)`).
 struct ConsumedComponent: Identifiable {
-    let id = UUID()
+    let id: UUID
+    /// Display name — the brand product when one was picked, else the food name.
     let name: String
+    /// Generic food name that drove geometry, density and refuse.
+    let foodName: String
+    let canonicalKey: String
     let consumedMassGrams: Double
-    let consumedMacros: MealMacros
     let servedMassGrams: Double
-    let servedMacros: MealMacros
     let volumeBeforeCM3: Double
     let volumeAfterCM3: Double
+    /// Whether the refuse discount applies to the consumed mass — see the
+    /// comment in `ConsumedViewModel.compute()`.
+    let itemFinished: Bool
+    var nutrition: NutritionPer100g
+    var edibleFraction: Double
+    /// Caveats from a label scan or brand lookup, shown under the row.
+    var warnings: [String]
+    var consumedMacros: MealMacros
+    var servedMacros: MealMacros
+
+    init(id: UUID = UUID(),
+         name: String,
+         foodName: String,
+         canonicalKey: String,
+         consumedMassGrams: Double,
+         servedMassGrams: Double,
+         volumeBeforeCM3: Double,
+         volumeAfterCM3: Double,
+         itemFinished: Bool,
+         nutrition: NutritionPer100g,
+         edibleFraction: Double,
+         warnings: [String] = []) {
+        self.id = id
+        self.name = name
+        self.foodName = foodName
+        self.canonicalKey = canonicalKey
+        self.consumedMassGrams = consumedMassGrams
+        self.servedMassGrams = servedMassGrams
+        self.volumeBeforeCM3 = volumeBeforeCM3
+        self.volumeAfterCM3 = volumeAfterCM3
+        self.itemFinished = itemFinished
+        self.nutrition = nutrition
+        self.edibleFraction = edibleFraction
+        self.warnings = warnings
+        let m = Self.macros(nutrition: nutrition, edibleFraction: edibleFraction,
+                            consumedMassGrams: consumedMassGrams, servedMassGrams: servedMassGrams,
+                            itemFinished: itemFinished)
+        self.consumedMacros = m.consumed
+        self.servedMacros = m.served
+    }
+
+    /// Served is always geometric whole-object mass → always discounted.
+    /// Consumed is discounted only when the item was finished (its refuse left
+    /// the plate with it); otherwise before − after is already flesh-only.
+    static func macros(nutrition: NutritionPer100g, edibleFraction: Double,
+                       consumedMassGrams: Double, servedMassGrams: Double,
+                       itemFinished: Bool) -> (consumed: MealMacros, served: MealMacros) {
+        (nutrition.scaled(toGrams: consumedMassGrams * (itemFinished ? edibleFraction : 1.0)),
+         nutrition.scaled(toGrams: servedMassGrams * edibleFraction))
+    }
+
+    /// Same masses, new profile. Keeps `id` so the results row stays put.
+    func recomputed(with nutrition: NutritionPer100g, warnings: [String]) -> ConsumedComponent {
+        var c = self
+        c.nutrition = nutrition
+        c.edibleFraction = RefuseAdjustment.edibleFraction(for: nutrition, name: foodName)
+        c.warnings = warnings
+        let m = Self.macros(nutrition: nutrition, edibleFraction: c.edibleFraction,
+                            consumedMassGrams: consumedMassGrams, servedMassGrams: servedMassGrams,
+                            itemFinished: itemFinished)
+        c.consumedMacros = m.consumed
+        c.servedMacros = m.served
+        return c
+    }
 }
 
 @MainActor
@@ -44,6 +113,10 @@ final class ConsumedViewModel: ObservableObject {
     /// of re-identifying at compute time.
     private(set) var beforeFoods: [FoodIdentification]?
     private(set) var afterFoods: [FoodIdentification]?
+    /// What the confirm screens decided beyond names — brand picks, label
+    /// scans, typed brands — keyed by `canonicalKey` so the "before" decision
+    /// carries to the "after" confirm and into `compute()`.
+    @Published private(set) var resolutions: [String: FoodResolution] = [:]
 
     // Results
     @Published var consumedMassGrams: Double = 0
@@ -79,8 +152,9 @@ final class ConsumedViewModel: ObservableObject {
         identify(frame: frame, into: .before)
     }
 
-    func confirmBeforeFoods(_ foods: [FoodIdentification]) {
-        beforeFoods = foods
+    func confirmBeforeFoods(_ foods: [ConfirmedFood]) {
+        beforeFoods = foods.map(\.food)
+        for f in foods { resolutions[canonicalKey(f.food.name)] = f.resolution }
         // Photo-only skips the scale entirely.
         step = quality.requiresWeight ? .weighBefore : .scanAfter
     }
@@ -95,13 +169,29 @@ final class ConsumedViewModel: ObservableObject {
         identify(frame: frame, into: .after)
     }
 
-    func confirmAfterFoods(_ foods: [FoodIdentification]) {
-        afterFoods = foods
+    func confirmAfterFoods(_ foods: [ConfirmedFood]) {
+        afterFoods = foods.map(\.food)
+        for f in foods { mergeResolution(f.resolution, forKey: canonicalKey(f.food.name)) }
         if quality.requiresWeight {
             step = .weighAfter
         } else {
             compute()
         }
+    }
+
+    /// An after-scan decision only overrides the before-scan one where it adds
+    /// something — a brand row, a label scan, an override — so a plain
+    /// re-confirm of the same name never erases the earlier pick.
+    private func mergeResolution(_ new: FoodResolution, forKey key: String) {
+        guard var merged = resolutions[key] else {
+            resolutions[key] = new
+            return
+        }
+        if new.brandRow != nil { merged.brandRow = new.brandRow; merged.hint = new.hint }
+        if new.labelScan != nil { merged.labelScan = new.labelScan }
+        if new.override != nil { merged.override = new.override; merged.overrideWarnings = new.overrideWarnings }
+        if new.displayName != nil { merged.displayName = new.displayName }
+        resolutions[key] = merged
     }
 
     private enum Phase { case before, after }
@@ -149,6 +239,7 @@ final class ConsumedViewModel: ObservableObject {
         beforeFoods = nil
         afterFoods = nil
         pendingFoods = []
+        resolutions = [:]
         weightBeforeGrams = 0
         weightAfterGrams = 0
         consumedMassGrams = 0
@@ -319,15 +410,17 @@ final class ConsumedViewModel: ObservableObject {
                 }
 
                 // Per-food masses → nutrition → macros.
-                var consumedTotal = MealMacros.zero
-                var servedTotal = MealMacros.zero
                 var comps: [ConsumedComponent] = []
 
                 for (i, c) in before.enumerated() {
                     let consumedMass = consumedMasses[i]
                     let servedMass = servedMasses[i]
+                    let key = self.canonicalKey(c.food.name)
+                    let resolution = self.resolutions[key]
 
-                    let nutrition = await self.nutrition(for: c.food.name)
+                    let nutrition = await self.nutrition(for: c.food.name,
+                                                         resolution: resolution,
+                                                         isPackaged: c.food.isPackaged)
                     // Refuse: served is always geometric whole-object mass, so
                     // its macros always take the edible discount. Consumed is
                     // subtler — when the remnants (pit, skin, bones) are still
@@ -339,39 +432,30 @@ final class ConsumedViewModel: ObservableObject {
                     // declared finished with bones actually left on it
                     // undercounts by the refuse fraction — unknowable without
                     // another sensor.
-                    let edible = RefuseAdjustment.edibleFraction(
-                        name: c.food.name,
-                        fdcId: nutrition.fdcId,
-                        matchedDescription: nutrition.matchedDescription)
+                    // Brand-Database and Nutrition-Label profiles are already
+                    // edible-basis (the product as sold) and skip the discount.
+                    let edible = RefuseAdjustment.edibleFraction(for: nutrition, name: c.food.name)
                     let itemFinished = self.declaredFinished
-                        || (afterResult != nil && (afterVolByKey[self.canonicalKey(c.food.name)] ?? 0) <= 0)
-                    let cMacros = nutrition.scaled(toGrams: consumedMass * (itemFinished ? edible : 1.0))
-                    let sMacros = nutrition.scaled(toGrams: servedMass * edible)
-                    consumedTotal = consumedTotal + cMacros
-                    servedTotal = servedTotal + sMacros
+                        || (afterResult != nil && (afterVolByKey[key] ?? 0) <= 0)
 
                     comps.append(ConsumedComponent(
-                        name: c.food.name,
+                        name: resolution?.displayName ?? c.food.name,
+                        foodName: c.food.name,
+                        canonicalKey: key,
                         consumedMassGrams: consumedMass,
-                        consumedMacros: cMacros,
                         servedMassGrams: servedMass,
-                        servedMacros: sMacros,
                         volumeBeforeCM3: volumeOf(c),
-                        volumeAfterCM3: afterVolByKey[self.canonicalKey(c.food.name)] ?? 0
+                        volumeAfterCM3: afterVolByKey[key] ?? 0,
+                        itemFinished: itemFinished,
+                        nutrition: nutrition,
+                        edibleFraction: edible,
+                        warnings: resolution?.overrideWarnings ?? []
                     ))
                 }
 
                 self.usedHybrid = hybrid
-                self.consumedMacros = consumedTotal
-                self.servedMacros = servedTotal
-                self.leftoverMacros = MealMacros(
-                    calories: max(servedTotal.calories - consumedTotal.calories, 0),
-                    protein: max(servedTotal.protein - consumedTotal.protein, 0),
-                    carbohydrates: max(servedTotal.carbohydrates - consumedTotal.carbohydrates, 0),
-                    fat: max(servedTotal.fat - consumedTotal.fat, 0),
-                    fiber: max(servedTotal.fiber - consumedTotal.fiber, 0)
-                )
                 self.components = comps
+                self.recomputeTotals()
                 self.step = .results
             } catch {
                 self.step = .error(error.localizedDescription)
@@ -493,9 +577,58 @@ final class ConsumedViewModel: ObservableObject {
         DensityDatabaseService.shared.lookup(foodName: name)?.name.lowercased() ?? name.lowercased()
     }
 
-    private func nutrition(for name: String) async -> NutritionPer100g {
-        if let n = try? await nutritionService.fetchNutrition(for: name) { return n }
+    /// Per-100 g profile for one confirmed food: the confirm screen's override
+    /// (brand row, label scan, tapped suggestion) when present, else the
+    /// brand-aware resolver with whatever hint the screen recorded.
+    private func nutrition(for name: String, resolution: FoodResolution?, isPackaged: Bool) async -> NutritionPer100g {
+        if var override = resolution?.override {
+            override.foodName = name
+            return override
+        }
+        let hint = resolution?.hint ?? (isPackaged ? .packaged : .none)
+        if let n = try? await nutritionService.fetchNutrition(for: name, hint: hint) { return n }
         // Flagged as an estimate so downstream UI never shows it as real data.
         return NutritionPer100g(foodName: name, calories: 150, protein: 8, carbohydrates: 18, fat: 5, fiber: 2, isEstimate: true)
+    }
+
+    // MARK: - Results-screen overrides
+
+    /// A label scanned from the results list replaces that food's profile and
+    /// re-derives its macros and the plate totals from the stored masses — no
+    /// geometry rerun. Recorded in `resolutions` too, so Save persists it.
+    func applyNutritionOverride(_ outcome: LabelScanOutcome, to componentID: UUID) {
+        guard let i = components.firstIndex(where: { $0.id == componentID }) else { return }
+        var nutrition = outcome.nutrition
+        nutrition.foodName = components[i].foodName
+        components[i] = components[i].recomputed(with: nutrition, warnings: outcome.warnings)
+
+        let key = components[i].canonicalKey
+        var resolution = resolutions[key] ?? FoodResolution(chosenName: components[i].foodName)
+        resolution.override = nutrition
+        resolution.overrideWarnings = outcome.warnings
+        resolution.labelScan = outcome
+        resolutions[key] = resolution
+        recomputeTotals()
+    }
+
+    /// Plate totals from the components. Leftover is clamped at zero per
+    /// macro: consumed can exceed served when the scale total outruns the
+    /// geometric served estimate.
+    private func recomputeTotals() {
+        var consumedTotal = MealMacros.zero
+        var servedTotal = MealMacros.zero
+        for c in components {
+            consumedTotal = consumedTotal + c.consumedMacros
+            servedTotal = servedTotal + c.servedMacros
+        }
+        consumedMacros = consumedTotal
+        servedMacros = servedTotal
+        leftoverMacros = MealMacros(
+            calories: max(servedTotal.calories - consumedTotal.calories, 0),
+            protein: max(servedTotal.protein - consumedTotal.protein, 0),
+            carbohydrates: max(servedTotal.carbohydrates - consumedTotal.carbohydrates, 0),
+            fat: max(servedTotal.fat - consumedTotal.fat, 0),
+            fiber: max(servedTotal.fiber - consumedTotal.fiber, 0)
+        )
     }
 }

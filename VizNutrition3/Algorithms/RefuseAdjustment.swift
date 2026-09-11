@@ -142,4 +142,17 @@ enum RefuseAdjustment {
         }
         return 1.0
     }
+
+    /// Edible fraction for the profile actually used. Brand-Database and
+    /// Nutrition-Label profiles are per 100 g of the product as sold/eaten;
+    /// SR-28 refuse describes whole raw foods as purchased, and the keyword
+    /// tier would otherwise deduct 32% from "Jif peanut butter" or 36% from a
+    /// branded banana bread. USDA generic, CoFID, web-search and estimate
+    /// profiles keep the uniform policy above unchanged.
+    static func edibleFraction(for nutrition: NutritionPer100g, name: String) -> Double {
+        if nutrition.isEdibleBasis { return 1.0 }
+        return edibleFraction(name: name,
+                              fdcId: nutrition.fdcId,
+                              matchedDescription: nutrition.matchedDescription)
+    }
 }

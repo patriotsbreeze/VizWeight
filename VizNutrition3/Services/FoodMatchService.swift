@@ -19,21 +19,27 @@ struct FoodMatchService {
         let description: String
         let dataType: String
         let kcalPer100g: Double?
+        /// Brand owner/name for Branded rows, shown so the model can tell a
+        /// packaged product from a generic food. Nil for generic rows.
+        var brand: String? = nil
     }
 
     /// Builds the adjudication prompt. Static and pure so tests can pin the
-    /// wording without a network call.
-    static func buildPrompt(foodName: String, candidates: [Candidate]) -> String {
+    /// wording without a network call. `brandContext` is an optional note
+    /// about the item being packaged or user-identified as a brand.
+    static func buildPrompt(foodName: String, candidates: [Candidate], brandContext: String? = nil) -> String {
         var lines = ""
         for (i, c) in candidates.enumerated() {
             let kcal = c.kcalPer100g.map { String(format: "%.0f kcal/100g", $0) } ?? "kcal unknown"
-            lines += "\(i): \(c.description) [\(c.dataType), \(kcal)]\n"
+            let brand = c.brand.map { ", \($0)" } ?? ""
+            lines += "\(i): \(c.description) [\(c.dataType)\(brand), \(kcal)]\n"
         }
+        let note = brandContext.map { "\n\($0)\n" } ?? ""
         return """
         You are matching a food from a photo to the correct USDA food-database row.
 
         The food was identified as: "\(foodName)"
-
+        \(note)
         Candidate rows:
         \(lines)
         Pick the row whose FOOD and PREPARATION best match "\(foodName)".
@@ -50,6 +56,12 @@ struct FoodMatchService {
         - Prefer plain single-food rows over mixes, salads, soups and unprepared/dry mixes, \
         unless the name asks for one.
         - Meat substitutes ("meatless", "vegetarian", "imitation") are NOT the real food.
+        - Rows marked [Branded, …] are specific packaged products from one manufacturer. \
+        Choose a Branded row ONLY when the food name names a brand or a specific commercial \
+        product (Oreo, Clif Bar, Chobani vanilla Greek yogurt), or the note above says the \
+        item is packaged. For generic foods (grilled chicken breast, steamed rice, banana) \
+        prefer the non-Branded rows even when a Branded row shares the words. Row order is \
+        not a recommendation.
 
         If NO candidate is a reasonable match for this food, answer -1 — that is better \
         than a wrong food.
@@ -116,12 +128,12 @@ struct FoodMatchService {
 
     /// Asks the model to adjudicate. `.unavailable` on any failure or when no
     /// API key is configured, so the caller keeps its deterministic choice.
-    func decide(foodName: String, candidates: [Candidate]) async -> Decision {
+    func decide(foodName: String, candidates: [Candidate], brandContext: String? = nil) async -> Decision {
         guard !candidates.isEmpty else { return .unavailable }
         guard APIConfig.geminiAPIKey != "YOUR_GEMINI_KEY_HERE" else { return .unavailable }
 
         let requestBody: [String: Any] = [
-            "contents": [["parts": [["text": Self.buildPrompt(foodName: foodName, candidates: candidates)]]]],
+            "contents": [["parts": [["text": Self.buildPrompt(foodName: foodName, candidates: candidates, brandContext: brandContext)]]]],
             "generationConfig": [
                 "temperature": 0.0,
                 // Text-only adjudication: a small answer, and gemini-3.x rejects

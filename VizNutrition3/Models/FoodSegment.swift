@@ -16,6 +16,14 @@ struct FoodIdentification: Codable, Identifiable {
     /// `RefuseAdjustment` — the scan measures whole-object mass, but nutrition
     /// profiles are per 100 g edible.
     let hasInedibleParts: Bool
+    /// True when the identifier saw a commercial packaged/branded product
+    /// (packaging, label, or a distinctive branded shape). Turns on the
+    /// "Branded product?" block in the confirm step and tells the nutrition
+    /// resolver a Branded row may be the right one.
+    let isPackaged: Bool
+    /// Likely brand + product names read off the packaging, most specific
+    /// first ("Chobani Plain Nonfat Greek Yogurt"). Empty for unbranded foods.
+    let brandCandidates: [String]
 
     init(
         name: String,
@@ -23,7 +31,9 @@ struct FoodIdentification: Codable, Identifiable {
         isGranular: Bool,
         confidence: Double = 1.0,
         alternatives: [String] = [],
-        hasInedibleParts: Bool = false
+        hasInedibleParts: Bool = false,
+        isPackaged: Bool = false,
+        brandCandidates: [String] = []
     ) {
         self.id = UUID()
         self.name = name
@@ -32,13 +42,15 @@ struct FoodIdentification: Codable, Identifiable {
         self.confidence = confidence
         self.alternatives = alternatives
         self.hasInedibleParts = hasInedibleParts
+        self.isPackaged = isPackaged
+        self.brandCandidates = brandCandidates
     }
 
     /// Returns a copy with a corrected name (same geometry / granularity), used
     /// when the user picks a different label in the confirm step. The physical
-    /// state (`hasInedibleParts`) carries through — a rename relabels the same
-    /// object; RefuseAdjustment's edible-only keywords handle renames that
-    /// assert an edible-basis food.
+    /// state (`hasInedibleParts`, `isPackaged`, `brandCandidates`) carries
+    /// through — a rename relabels the same object; RefuseAdjustment's
+    /// edible-only keywords handle renames that assert an edible-basis food.
     func renamed(to newName: String) -> FoodIdentification {
         FoodIdentification(
             name: newName,
@@ -46,12 +58,15 @@ struct FoodIdentification: Codable, Identifiable {
             isGranular: isGranular,
             confidence: confidence,
             alternatives: alternatives,
-            hasInedibleParts: hasInedibleParts
+            hasInedibleParts: hasInedibleParts,
+            isPackaged: isPackaged,
+            brandCandidates: brandCandidates
         )
     }
 
     private enum CodingKeys: String, CodingKey {
-        case name, normalizedBoundingBox, isGranular, confidence, alternatives, hasInedibleParts
+        case name, normalizedBoundingBox, isGranular, confidence, alternatives, hasInedibleParts,
+             isPackaged, brandCandidates
     }
 
     init(from decoder: Decoder) throws {
@@ -62,6 +77,8 @@ struct FoodIdentification: Codable, Identifiable {
         hasInedibleParts = try container.decodeIfPresent(Bool.self, forKey: .hasInedibleParts) ?? false
         confidence = try container.decodeIfPresent(Double.self, forKey: .confidence) ?? 1.0
         alternatives = try container.decodeIfPresent([String].self, forKey: .alternatives) ?? []
+        isPackaged = try container.decodeIfPresent(Bool.self, forKey: .isPackaged) ?? false
+        brandCandidates = try container.decodeIfPresent([String].self, forKey: .brandCandidates) ?? []
 
         if let rect = try? container.decode(CGRect.self, forKey: .normalizedBoundingBox) {
             normalizedBoundingBox = rect
