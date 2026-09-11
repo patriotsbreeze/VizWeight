@@ -11,10 +11,13 @@ struct GeminiFoodItem: Decodable {
     let isGranular: Bool?
     let alternatives: [String]?
     let inedibleParts: Bool?
+    let isPackaged: Bool?
+    let brandCandidates: [String]?
 
     private enum CodingKeys: String, CodingKey {
         case name, bbox, isGranular = "is_granular", alternatives,
-             inedibleParts = "inedible_parts"
+             inedibleParts = "inedible_parts", isPackaged = "is_packaged",
+             brandCandidates = "brand_candidates"
     }
 }
 
@@ -30,10 +33,12 @@ final class FoodIdentificationService {
     - "is_granular": boolean, true for loose/granular/porous foods (rice, pasta, salad, beans, nuts), false for solid items (meat, cheese, bread)
     - "alternatives": array of 2-3 strings, the next most likely food names for this same item (also with prep state), best guess first, EXCLUDING the one already in "name". These let the user correct a misidentification. If you are certain, still give the closest visually-plausible alternatives.
     - "inedible_parts": boolean, true ONLY when the item as shown includes parts that will not be eaten: fruit still in its peel (whole banana, whole orange, unpeeled lychee), fruit with its pit/stone present (whole avocado, cherries with pits, whole mango), egg in its shell, bone-in meat (ribs, wings, chops, rack of lamb, whole fish), shell-on nuts or shellfish, corn on the cob. False for flesh-only servings: sliced or peeled fruit, boneless meat, shelled nuts, fried or scrambled eggs. If unsure, use false.
+    - "is_packaged": boolean, true when the item is a commercial packaged or branded product: shown in or beside its packaging (wrapper, cup, tub, box, bottle, can, visible label), or a distinctive branded product recognisable by shape or markings (an Oreo, a Clif Bar, a Pop-Tart). False for home-cooked dishes and unbranded whole foods (a banana, grilled chicken, a bowl of rice). If unsure, use false.
+    - "brand_candidates": array of 0-3 strings, ONLY when is_packaged is true or brand text is legible: the most likely brand + product names, most specific first, reading visible packaging text verbatim when you can (e.g. "Chobani Plain Nonfat Greek Yogurt", "Fage Total 0% Greek Yogurt"). Empty array otherwise. Never guess a brand for an unbranded whole food.
 
     Return ONLY a valid JSON object with a top-level "items" array containing each food item. No markdown, no explanation.
 
-    Example: {"items": [{"name": "grilled chicken breast", "bbox": [100, 200, 600, 700], "is_granular": false, "alternatives": ["grilled turkey breast", "roasted pork loin"], "inedible_parts": false}, {"name": "steamed white rice", "bbox": [100, 700, 600, 950], "is_granular": true, "alternatives": ["cooked couscous", "steamed jasmine rice"], "inedible_parts": false}]}
+    Example: {"items": [{"name": "grilled chicken breast", "bbox": [100, 200, 600, 700], "is_granular": false, "alternatives": ["grilled turkey breast", "roasted pork loin"], "inedible_parts": false, "is_packaged": false, "brand_candidates": []}, {"name": "plain greek yogurt", "bbox": [100, 700, 600, 950], "is_granular": false, "alternatives": ["vanilla greek yogurt", "sour cream"], "inedible_parts": false, "is_packaged": true, "brand_candidates": ["Chobani Plain Nonfat Greek Yogurt", "Fage Total 0% Greek Yogurt"]}]}
     """
 
     func identify(image: UIImage) async throws -> [FoodIdentification] {
@@ -142,14 +147,24 @@ final class FoodIdentificationService {
             } else {
                 bbox = CGRect(x: 0.1, y: 0.1, width: 0.8, height: 0.8)
             }
+            let alternatives = (item.alternatives ?? []).filter {
+                $0.caseInsensitiveCompare(item.name) != .orderedSame
+            }
+            // Brand candidates: trimmed, de-duplicated (case-insensitive), and
+            // never a repeat of the generic name/alternatives.
+            var seen = Set(([item.name] + alternatives).map { $0.lowercased() })
+            let brandCandidates = (item.brandCandidates ?? [])
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty && seen.insert($0.lowercased()).inserted }
             return FoodIdentification(
                 name: item.name,
                 normalizedBoundingBox: bbox,
                 isGranular: item.isGranular ?? false,
-                alternatives: (item.alternatives ?? []).filter {
-                    $0.caseInsensitiveCompare(item.name) != .orderedSame
-                },
-                hasInedibleParts: item.inedibleParts ?? false
+                alternatives: alternatives,
+                hasInedibleParts: item.inedibleParts ?? false,
+                // Legible brand text implies packaging even if the flag was missed.
+                isPackaged: (item.isPackaged ?? false) || !brandCandidates.isEmpty,
+                brandCandidates: brandCandidates
             )
         }
     }
@@ -178,6 +193,17 @@ final class FoodIdentificationService {
                 confidence: 0.9,
                 alternatives: ["green mango", "papaya"],
                 hasInedibleParts: true
+            ),
+            // Exercises the "Branded product?" block and brand-aware lookup
+            // on the no-API-key path.
+            FoodIdentification(
+                name: "plain greek yogurt",
+                normalizedBoundingBox: CGRect(x: 0.6, y: 0.55, width: 0.3, height: 0.35),
+                isGranular: false,
+                confidence: 0.9,
+                alternatives: ["vanilla greek yogurt", "sour cream"],
+                isPackaged: true,
+                brandCandidates: ["Chobani Plain Nonfat Greek Yogurt", "Fage Total 0% Greek Yogurt"]
             )
         ]
     }

@@ -4,19 +4,70 @@ import SwiftUI
 /// the user can correct a misidentification before it drives density/nutrition
 /// lookups. Wrong food ID is a garbage-in error the geometry can't recover from,
 /// so a one-tap correction here is the cheapest accuracy win in the pipeline.
+///
+/// Brand-aware: when the identifier saw packaging, a "Branded product?" block
+/// offers tappable brand candidates backed by the USDA Branded database; the
+/// free-text field suggests both generic and branded matches as you type; and
+/// every card can scan the product's Nutrition Facts panel, which then becomes
+/// that food's nutrition (Source: Nutrition Label).
 struct FoodConfirmView: View {
     let foods: [FoodIdentification]
-    let onConfirm: ([FoodIdentification]) -> Void
+    /// Choices made at an earlier confirm step (the "before" scan), keyed by
+    /// canonical name, so the same food is pre-selected on the "after" scan.
+    var initialResolutions: [String: FoodResolution] = [:]
+    var canonicalKey: (String) -> String = { $0.lowercased() }
+    let onConfirm: ([ConfirmedFood]) -> Void
+    var nutritionService: NutritionService = NutritionService()
 
-    /// Chosen name per food id (defaults to the identifier's best guess).
-    @State private var selection: [UUID: String] = [:]
-    /// Free-text override per food id, used when the user taps "Something else".
-    @State private var customName: [UUID: String] = [:]
-    @State private var editingCustomFor: UUID? = nil
-    @FocusState private var customFocused: Bool
-    /// Items the user marked as "nothing here" — the scanner hallucinated food
-    /// where there is none (napkin, shadow, empty plate). Excluded on confirm.
-    @State private var removed: Set<UUID> = []
+    /// One row of the live free-text search.
+    struct SearchSuggestion: Equatable, Identifiable {
+        enum Kind: Equatable { case generic, branded }
+        let id: String
+        let kind: Kind
+        let title: String
+        let subtitle: String
+        let nutrition: NutritionPer100g
+        let brandRow: BrandedFood?
+    }
+
+    /// Everything the card knows about one food. Replaces the old
+    /// selection/customName/removed dictionaries plus the single
+    /// `editingCustomFor`, whose one-at-a-time nature silently dropped the
+    /// typed name of every food but the last one edited.
+    struct ItemState {
+        enum Choice: Equatable {
+            case option(String)
+            case brand(BrandedFood)
+            case custom
+            case removed
+        }
+        var choice: Choice
+        /// Last generic option selected — the geometry/density name when a
+        /// brand row is chosen on top of it.
+        var genericName: String
+        var customText: String = ""
+        var suggestions: [SearchSuggestion] = []
+        var pickedSuggestion: SearchSuggestion? = nil
+        var labelScan: LabelScanOutcome? = nil
+        var searching = false
+    }
+
+    private struct ProductPickerRequest: Identifiable {
+        let id = UUID()
+        let foodID: UUID
+        let query: String
+    }
+
+    private struct FoodIDBox: Identifiable {
+        let id: UUID
+    }
+
+    @State private var items: [UUID: ItemState] = [:]
+    /// Focus only — never consulted when resolving names.
+    @FocusState private var focusedField: UUID?
+    @State private var productPicker: ProductPickerRequest?
+    @State private var labelScanFor: FoodIDBox?
+    @State private var searchTasks: [UUID: Task<Void, Never>] = [:]
 
     var body: some View {
         ScrollView {
@@ -24,7 +75,7 @@ struct FoodConfirmView: View {
                 Text("Confirm each item")
                     .font(.title3.bold())
                     .foregroundColor(.vizText)
-                Text("Tap to correct anything the scanner got wrong. Accurate names mean accurate calories.")
+                Text("Tap to correct anything the scanner got wrong. For packaged foods, pick the brand or scan the label — accurate names mean accurate calories.")
                     .font(.subheadline)
                     .foregroundColor(.secondary)
                     .multilineTextAlignment(.center)
@@ -35,7 +86,7 @@ struct FoodConfirmView: View {
                 }
 
                 Button(action: confirm) {
-                    Text(removed.count == foods.count ? "Nothing to Log" : "Looks Good")
+                    Text(removedCount == foods.count ? "Nothing to Log" : "Looks Good")
                         .font(.system(size: 17, weight: .semibold))
                         .frame(maxWidth: .infinity)
                         .frame(height: 56)
@@ -48,6 +99,66 @@ struct FoodConfirmView: View {
             .padding(20)
         }
         .background(Color.vizBackground.ignoresSafeArea())
+        .onAppear(perform: seedStates)
+        .sheet(item: $productPicker) { request in
+            BrandedProductPickerView(
+                initialQuery: request.query,
+                service: BrandedFoodService(nutritionService: nutritionService)
+            ) { row in
+                if let food = foods.first(where: { $0.id == request.foodID }) {
+                    update(food) { $0.choice = .brand(row); $0.pickedSuggestion = nil }
+                }
+                focusedField = nil
+            }
+        }
+        .sheet(item: $labelScanFor) { box in
+            if let food = foods.first(where: { $0.id == box.id }) {
+                LabelScanView(foodName: scanName(for: food)) { outcome in
+                    update(food) { $0.labelScan = outcome }
+                }
+            }
+        }
+    }
+
+    // MARK: - State helpers
+
+    private func seedStates() {
+        for food in foods where items[food.id] == nil {
+            items[food.id] = defaultState(for: food)
+        }
+    }
+
+    /// Fresh state, or the carried-over decision from an earlier confirm step.
+    private func defaultState(for food: FoodIdentification) -> ItemState {
+        var state = ItemState(choice: .option(food.name), genericName: food.name)
+        guard let prior = initialResolutions[canonicalKey(food.name)] else { return state }
+        if let row = prior.brandRow {
+            state.choice = .brand(row)
+            state.genericName = prior.chosenName
+        } else if options(for: food).contains(where: { $0.caseInsensitiveCompare(prior.chosenName) == .orderedSame }) {
+            state.choice = .option(prior.chosenName)
+            state.genericName = prior.chosenName
+        } else {
+            state.choice = .custom
+            state.customText = prior.chosenName
+            state.genericName = prior.chosenName
+        }
+        state.labelScan = prior.labelScan
+        return state
+    }
+
+    private func state(for food: FoodIdentification) -> ItemState {
+        items[food.id] ?? defaultState(for: food)
+    }
+
+    private func update(_ food: FoodIdentification, _ change: (inout ItemState) -> Void) {
+        var s = state(for: food)
+        change(&s)
+        items[food.id] = s
+    }
+
+    private var removedCount: Int {
+        foods.filter { state(for: $0).choice == .removed }.count
     }
 
     /// Best guess first, then alternatives, de-duplicated (case-insensitive).
@@ -56,60 +167,101 @@ struct FoodConfirmView: View {
         return ([food.name] + food.alternatives).filter { seen.insert($0.lowercased()).inserted }
     }
 
-    private func customRowLabel(for food: FoodIdentification) -> String {
-        let typed = (customName[food.id] ?? "").trimmingCharacters(in: .whitespaces)
-        if editingCustomFor == food.id && !typed.isEmpty { return typed }
+    private func isOptionSelected(_ option: String, in s: ItemState) -> Bool {
+        if case .option(let chosen) = s.choice {
+            return chosen.caseInsensitiveCompare(option) == .orderedSame
+        }
+        return false
+    }
+
+    private func customLabel(_ s: ItemState) -> String {
+        let typed = s.customText.trimmingCharacters(in: .whitespaces)
+        if s.choice == .custom, !typed.isEmpty { return typed }
         return "Something else…"
     }
 
+    /// Name handed to the label scanner (its per-100 g profile is keyed by it).
+    private func scanName(for food: FoodIdentification) -> String {
+        let s = state(for: food)
+        switch s.choice {
+        case .option(let name): return name
+        case .brand(let row): return "\(row.displayBrand) \(row.description.capitalized)"
+        case .custom:
+            let typed = s.customText.trimmingCharacters(in: .whitespaces)
+            return typed.isEmpty ? s.genericName : typed
+        case .removed: return food.name
+        }
+    }
+
+    // MARK: - Card
+
     @ViewBuilder
     private func foodCard(_ food: FoodIdentification) -> some View {
-        let chosen = selection[food.id] ?? food.name
-        let isCustom = editingCustomFor == food.id
+        let s = state(for: food)
+        let removed = s.choice == .removed
 
         VStack(alignment: .leading, spacing: 10) {
             ForEach(options(for: food), id: \.self) { option in
                 choiceRow(
-                    label: option,
-                    selected: !isCustom && !removed.contains(food.id) && chosen.caseInsensitiveCompare(option) == .orderedSame,
+                    label: option.capitalized,
+                    selected: isOptionSelected(option, in: s),
                     action: {
-                        selection[food.id] = option
-                        editingCustomFor = nil
-                        customFocused = false
-                        removed.remove(food.id)
+                        update(food) {
+                            $0.choice = .option(option)
+                            $0.genericName = option
+                            $0.pickedSuggestion = nil
+                        }
+                        focusedField = nil
                     }
                 )
             }
 
-            // Free-text escape hatch.
+            if food.isPackaged || !food.brandCandidates.isEmpty || isBrandChoice(s) {
+                brandBlock(food, s)
+            }
+
+            // Free-text escape hatch, with live generic + branded suggestions.
             choiceRow(
-                label: customRowLabel(for: food),
-                selected: isCustom,
+                label: customLabel(s),
+                selected: s.choice == .custom,
                 action: {
-                    editingCustomFor = food.id
-                    customFocused = true
-                    removed.remove(food.id)
+                    update(food) { $0.choice = .custom }
+                    focusedField = food.id
                 }
             )
 
-            if isCustom {
-                TextField("Type the food name", text: Binding(
-                    get: { customName[food.id] ?? "" },
-                    set: { customName[food.id] = $0 }
+            if s.choice == .custom {
+                TextField("Type a food or a brand product", text: Binding(
+                    get: { state(for: food).customText },
+                    set: { newValue in
+                        update(food) { $0.customText = newValue; $0.pickedSuggestion = nil }
+                        scheduleSearch(food, query: newValue)
+                    }
                 ))
                 .textFieldStyle(.roundedBorder)
                 .autocorrectionDisabled()
-                .focused($customFocused)
+                .focused($focusedField, equals: food.id)
+
+                if s.searching {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text("Searching USDA and brands…").font(.caption).foregroundColor(.secondary)
+                    }
+                }
+                ForEach(s.suggestions) { suggestion in
+                    suggestionRow(food, suggestion, selected: s.pickedSuggestion == suggestion)
+                }
             }
+
+            labelScanRow(food, s)
 
             // Hallucination escape hatch: nothing is actually there.
             choiceRow(
                 label: "Nothing here — not a food",
-                selected: removed.contains(food.id),
+                selected: removed,
                 action: {
-                    removed.insert(food.id)
-                    editingCustomFor = nil
-                    customFocused = false
+                    update(food) { $0.choice = .removed }
+                    focusedField = nil
                 }
             )
         }
@@ -117,15 +269,220 @@ struct FoodConfirmView: View {
         .background(Color.vizCard)
         .cornerRadius(16)
         .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.vizBorder, lineWidth: 1))
-        .opacity(removed.contains(food.id) ? 0.55 : 1)
+        .opacity(removed ? 0.55 : 1)
     }
+
+    private func isBrandChoice(_ s: ItemState) -> Bool {
+        if case .brand = s.choice { return true }
+        return false
+    }
+
+    // MARK: Brand block
+
+    @ViewBuilder
+    private func brandBlock(_ food: FoodIdentification, _ s: ItemState) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label("Branded product?", systemImage: "tag")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundColor(.secondary)
+
+            if case .brand(let row) = s.choice {
+                Button(action: {
+                    productPicker = ProductPickerRequest(foodID: food.id, query: "\(row.displayBrand) \(row.description.capitalized)")
+                }) {
+                    HStack(alignment: .top, spacing: 10) {
+                        Image(systemName: "largecircle.fill.circle").foregroundColor(.vizGreen)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(row.displayBrand)
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundColor(.vizText)
+                            Text(row.description.capitalized)
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                                .multilineTextAlignment(.leading)
+                            Text(brandDetail(row))
+                                .font(.system(size: 10))
+                                .foregroundColor(.secondary.opacity(0.8))
+                        }
+                        Spacer()
+                        Text("Change").font(.caption).foregroundColor(.vizGreen)
+                    }
+                }
+            }
+
+            ForEach(food.brandCandidates, id: \.self) { candidate in
+                Button(action: { productPicker = ProductPickerRequest(foodID: food.id, query: candidate) }) {
+                    HStack(spacing: 10) {
+                        Image(systemName: "tag.fill")
+                            .font(.system(size: 13))
+                            .foregroundColor(.vizAmber)
+                        Text(candidate)
+                            .font(.system(size: 15))
+                            .foregroundColor(.vizText)
+                            .multilineTextAlignment(.leading)
+                        Spacer()
+                        Image(systemName: "chevron.right").font(.caption).foregroundColor(.secondary)
+                    }
+                }
+            }
+
+            Button(action: {
+                productPicker = ProductPickerRequest(foodID: food.id, query: food.brandCandidates.first ?? s.genericName)
+            }) {
+                HStack(spacing: 10) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 13))
+                        .foregroundColor(.secondary)
+                    Text("Search brands…")
+                        .font(.system(size: 15))
+                        .foregroundColor(.vizText)
+                    Spacer()
+                }
+            }
+        }
+        .padding(10)
+        .background(Color.vizBackground.opacity(0.7))
+        .cornerRadius(10)
+    }
+
+    private func brandDetail(_ row: BrandedFood) -> String {
+        var parts = ["Source: Brand Database", "\(row.nutrition.calories.tenthText) kcal/100 g"]
+        if let serving = row.servingText { parts.append("serving \(serving)") }
+        return parts.joined(separator: " · ")
+    }
+
+    // MARK: Suggestions
+
+    private func suggestionRow(_ food: FoodIdentification, _ suggestion: SearchSuggestion, selected: Bool) -> some View {
+        Button(action: {
+            update(food) {
+                $0.pickedSuggestion = suggestion
+                $0.customText = suggestion.title
+            }
+            focusedField = nil
+        }) {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: 13))
+                    .foregroundColor(selected ? .vizGreen : .secondary)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(suggestion.title)
+                        .font(.system(size: 14))
+                        .foregroundColor(.vizText)
+                        .multilineTextAlignment(.leading)
+                    Text(suggestion.subtitle)
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+                Spacer()
+                Text(suggestion.kind == .branded ? "Brand" : "Generic")
+                    .font(.system(size: 10, weight: .semibold))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background((suggestion.kind == .branded ? Color.vizAmber : Color.vizGreen).opacity(0.15))
+                    .foregroundColor(suggestion.kind == .branded ? .vizAmber : .vizGreen)
+                    .cornerRadius(4)
+            }
+        }
+    }
+
+    /// 350 ms debounce, ≥ 2 characters, one generic and one Branded USDA
+    /// search in parallel. Brand rows lead when the text reads like a brand.
+    private func scheduleSearch(_ food: FoodIdentification, query: String) {
+        searchTasks[food.id]?.cancel()
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count >= 2 else {
+            update(food) { $0.suggestions = []; $0.searching = false }
+            return
+        }
+        let service = nutritionService
+        let brandedService = BrandedFoodService(nutritionService: service)
+        searchTasks[food.id] = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 350_000_000)
+            if Task.isCancelled { return }
+            update(food) { $0.searching = true }
+
+            async let genericRows: [USDAFood] = (try? await service.searchUSDA(query: trimmed, dataTypes: USDADataType.generic, pageSize: 5)) ?? []
+            async let brandedRows: [USDAFood] = (try? await service.searchUSDA(query: trimmed, dataTypes: [.branded], pageSize: 5)) ?? []
+            let generic = await genericRows
+            let branded = await brandedRows
+            if Task.isCancelled { return }
+
+            let brandedSuggestions: [SearchSuggestion] = branded.map { row in
+                let product = brandedService.brandedFood(from: row, queryName: trimmed)
+                return SearchSuggestion(
+                    id: "b:\(row.fdcId)",
+                    kind: .branded,
+                    title: row.description.capitalized,
+                    subtitle: "\(product.displayBrand) · \(product.nutrition.calories.tenthText) kcal/100 g",
+                    nutrition: product.nutrition,
+                    brandRow: product)
+            }
+            let genericSuggestions: [SearchSuggestion] = generic.map { row in
+                var n = service.extractNutrition(from: row, name: trimmed)
+                n.matchedDescription = row.description
+                return SearchSuggestion(
+                    id: "g:\(row.fdcId)",
+                    kind: .generic,
+                    title: row.description,
+                    subtitle: "USDA · \(n.calories.tenthText) kcal/100 g",
+                    nutrition: n,
+                    brandRow: nil)
+            }
+            let brandFirst = NutritionService.brandSignal(query: trimmed, hint: .none, branded: branded, generic: generic)
+            let ordered = brandFirst ? brandedSuggestions + genericSuggestions : genericSuggestions + brandedSuggestions
+            update(food) { $0.suggestions = ordered; $0.searching = false }
+        }
+    }
+
+    // MARK: Label scan
+
+    @ViewBuilder
+    private func labelScanRow(_ food: FoodIdentification, _ s: ItemState) -> some View {
+        if let scan = s.labelScan {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 8) {
+                    Image(systemName: "checkmark.seal.fill").foregroundColor(.vizGreen)
+                    Text("Label scanned · \(scan.nutrition.calories.tenthText) kcal/100 g")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundColor(.vizText)
+                    Spacer()
+                    Button("Rescan") { labelScanFor = FoodIDBox(id: food.id) }
+                        .font(.caption)
+                        .foregroundColor(.vizGreen)
+                    Button("Clear") { update(food) { $0.labelScan = nil } }
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+                SourceCaption(source: scan.nutrition.source,
+                              detail: scan.nutrition.sourceDetail,
+                              description: scan.nutrition.displayDescription)
+                ForEach(Array(scan.warnings.enumerated()), id: \.offset) { _, warning in
+                    ConfidenceBadge(icon: "exclamationmark.triangle.fill", text: warning, color: .vizAmber)
+                }
+            }
+        } else {
+            Button(action: { labelScanFor = FoodIDBox(id: food.id) }) {
+                Label("Scan nutrition label", systemImage: "barcode.viewfinder")
+                    .font(.system(size: 14, weight: .semibold))
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 40)
+                    .background(Color.vizBackground)
+                    .foregroundColor(.vizText)
+                    .cornerRadius(10)
+                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.vizBorder, lineWidth: 1))
+            }
+        }
+    }
+
+    // MARK: Rows
 
     private func choiceRow(label: String, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 10) {
                 Image(systemName: selected ? "largecircle.fill.circle" : "circle")
                     .foregroundColor(selected ? .vizGreen : .secondary)
-                Text(label.capitalized)
+                Text(label)
                     .font(.system(size: 15, weight: selected ? .semibold : .regular))
                     .foregroundColor(.vizText)
                     .multilineTextAlignment(.leading)
@@ -134,19 +491,82 @@ struct FoodConfirmView: View {
         }
     }
 
+    // MARK: - Resolution
+
     private func confirm() {
-        let corrected = foods.filter { !removed.contains($0.id) }.map { food -> FoodIdentification in
-            let resolved: String
-            if editingCustomFor == food.id {
-                let custom = (customName[food.id] ?? "").trimmingCharacters(in: .whitespaces)
-                resolved = custom.isEmpty ? (selection[food.id] ?? food.name) : custom
-            } else {
-                resolved = selection[food.id] ?? food.name
+        focusedField = nil
+        for task in searchTasks.values { task.cancel() }
+        onConfirm(Self.resolve(foods: foods, items: items, canonicalKey: canonicalKey))
+    }
+
+    /// Pure: card states → confirmed foods. Reads every food's own state, so a
+    /// typed name on one card can no longer be lost by editing another.
+    ///
+    /// Override precedence: label scan → Branded row → tapped suggestion → none
+    /// (the resolver runs with the recorded hint). The geometry name stays
+    /// generic; a brand product only changes `displayName`.
+    ///
+    /// `nonisolated`: `View` is main-actor-isolated on current SDKs, and this
+    /// pure helper is called from synchronous unit tests.
+    nonisolated static func resolve(foods: [FoodIdentification],
+                                    items: [UUID: ItemState],
+                                    canonicalKey: (String) -> String) -> [ConfirmedFood] {
+        foods.compactMap { food -> ConfirmedFood? in
+            let s = items[food.id] ?? ItemState(choice: .option(food.name), genericName: food.name)
+            var chosenName = food.name
+            var resolution = FoodResolution(chosenName: food.name,
+                                            hint: food.isPackaged ? .packaged : .none)
+
+            switch s.choice {
+            case .removed:
+                return nil
+
+            case .option(let name):
+                chosenName = name
+
+            case .brand(let row):
+                chosenName = s.genericName
+                resolution.hint = .brand(row.displayBrand)
+                resolution.brandRow = row
+                resolution.override = row.nutrition
+                resolution.displayName = "\(row.displayBrand) \(row.description.capitalized)"
+
+            case .custom:
+                let typed = s.customText.trimmingCharacters(in: .whitespacesAndNewlines)
+                if let suggestion = s.pickedSuggestion {
+                    chosenName = suggestion.title
+                    resolution.override = suggestion.nutrition
+                    if suggestion.kind == .branded, let row = suggestion.brandRow {
+                        resolution.hint = .brand(row.displayBrand)
+                        resolution.brandRow = row
+                        resolution.displayName = "\(row.displayBrand) \(row.description.capitalized)"
+                    }
+                } else {
+                    chosenName = typed.isEmpty ? s.genericName : typed
+                }
             }
-            return resolved.caseInsensitiveCompare(food.name) == .orderedSame
+
+            if let scan = s.labelScan {
+                resolution.override = scan.nutrition
+                resolution.overrideWarnings = scan.warnings
+                resolution.labelScan = scan
+                if resolution.displayName == nil, let product = scan.productName, !product.isEmpty {
+                    resolution.displayName = product
+                }
+                if resolution.hint == BrandHint.none, let brand = scan.nutrition.sourceDetail {
+                    resolution.hint = .brand(brand)
+                }
+            }
+
+            resolution.chosenName = chosenName
+            if var override = resolution.override {
+                override.foodName = chosenName
+                resolution.override = override
+            }
+            let identified = chosenName.caseInsensitiveCompare(food.name) == .orderedSame
                 ? food
-                : food.renamed(to: resolved)
+                : food.renamed(to: chosenName)
+            return ConfirmedFood(food: identified, resolution: resolution)
         }
-        onConfirm(corrected)
     }
 }

@@ -21,7 +21,7 @@
 	<key>CFBundleVersion</key>
 	<string>1</string>
 	<key>NSCameraUsageDescription</key>
-	<string>VizNutrition3 needs camera access to scan your food with LiDAR for precise nutritional analysis.</string>
+	<string>VizNutrition3 needs camera access to scan your food with LiDAR and to photograph nutrition labels and barcodes.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

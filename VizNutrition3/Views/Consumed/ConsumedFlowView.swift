@@ -18,7 +18,9 @@ struct ConsumedFlowView: View {
                 case .identifyingBefore:
                     LoadingView(message: "Identifying foods…", icon: "sparkle.magnifyingglass")
                 case .confirmBefore:
-                    FoodConfirmView(foods: vm.pendingFoods, onConfirm: { vm.confirmBeforeFoods($0) })
+                    FoodConfirmView(foods: vm.pendingFoods,
+                                    canonicalKey: vm.canonicalKey,
+                                    onConfirm: { vm.confirmBeforeFoods($0) })
                 case .weighBefore:
                     ConsumedWeightStep(
                         subtitle: "Weigh the plate with your full meal on the scale, then type the grams.",
@@ -50,7 +52,12 @@ struct ConsumedFlowView: View {
                 case .identifyingAfter:
                     LoadingView(message: "Identifying foods…", icon: "sparkle.magnifyingglass")
                 case .confirmAfter:
-                    FoodConfirmView(foods: vm.pendingFoods, onConfirm: { vm.confirmAfterFoods($0) })
+                    // Brand picks and label scans from the "before" confirm are
+                    // pre-selected for the same foods here.
+                    FoodConfirmView(foods: vm.pendingFoods,
+                                    initialResolutions: vm.resolutions,
+                                    canonicalKey: vm.canonicalKey,
+                                    onConfirm: { vm.confirmAfterFoods($0) })
                 case .weighAfter:
                     ConsumedWeightStep(
                         subtitle: "Weigh the SAME plate with whatever is left over, then type the grams.",

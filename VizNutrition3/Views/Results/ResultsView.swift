@@ -162,7 +162,10 @@ struct ResultsView: View {
                 fat: comp.macros?.fat ?? 0,
                 fiber: comp.macros?.fiber ?? 0,
                 algorithmUsed: comp.densityEntry?.algorithm ?? "voxel",
-                volumeDebug: comp.volumeDebug
+                volumeDebug: comp.volumeDebug,
+                nutritionSource: comp.nutrition?.source.rawValue ?? "",
+                matchedDescription: comp.nutrition?.matchedDescription ?? "",
+                sourceDetail: comp.nutrition?.sourceDetail ?? ""
             )
         }
 
@@ -218,13 +221,13 @@ struct IngredientRow: View {
                             .font(.caption)
                             .foregroundColor(.secondary)
                     }
-                    // Show which USDA food this was matched to so a wrong match
-                    // (skin-on vs skinless, raw vs cooked) is catchable at a glance.
-                    if let matched = component.nutrition?.matchedDescription {
-                        Text("USDA: \(matched)")
-                            .font(.system(size: 10))
-                            .foregroundColor(.secondary.opacity(0.8))
-                            .lineLimit(2)
+                    // Show where the numbers came from and which row they were
+                    // matched to, so a wrong match (skin-on vs skinless, raw vs
+                    // cooked) or a guessed profile is catchable at a glance.
+                    if let n = component.nutrition {
+                        SourceCaption(source: n.source,
+                                      detail: n.sourceDetail,
+                                      description: n.displayDescription)
                     }
                 }
                 Spacer()
@@ -316,6 +319,32 @@ struct ConfidenceBadge: View {
         .padding(.vertical, 4)
         .background(color.opacity(0.1))
         .cornerRadius(6)
+    }
+}
+
+/// "Source: USDA · Chicken, broilers or fryers, breast, …" caption under a food
+/// row. One line answers "where did this number come from?" for every tier:
+/// USDA, Brand Database (with brand owner), Nutrition Label, Web Search (with
+/// domain), CoFID, or Estimate — the last in orange so a guess never reads as
+/// data. Used by the results, consumed-results and meal-detail rows.
+struct SourceCaption: View {
+    let source: NutritionSource
+    var detail: String? = nil
+    var description: String? = nil
+
+    private var text: String {
+        var parts = ["Source: \(source.displayName)"]
+        if let detail, !detail.isEmpty { parts.append(detail) }
+        if let description, !description.isEmpty { parts.append(description) }
+        return parts.joined(separator: " · ")
+    }
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: 10))
+            .foregroundColor(source == .estimate ? .orange : .secondary.opacity(0.8))
+            .lineLimit(2)
+            .multilineTextAlignment(.leading)
     }
 }
 

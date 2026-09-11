@@ -9,7 +9,7 @@ Validated against per-food gram-scale ground truth across five weighed sessions 
 - **iPhone with LiDAR** — iPhone 12 Pro or later Pro/Pro Max model. LiDAR is mandatory: `Info.plist` declares `UIRequiredDeviceCapabilities = [arkit, lidar]`, so the app will not install on a non-LiDAR device. The simulator offers only a mock-capture placeholder.
 - iOS 17.0+
 - Xcode 16+ (Swift 5.9; developed against Xcode 26.x)
-- A free [Google AI Studio](https://aistudio.google.com/) API key (Gemini — food identification, portion estimation, and USDA row adjudication) and a free [USDA FoodData Central](https://fdc.nal.usda.gov/api-key-signup.html) API key (nutrition lookup).
+- A free [Google AI Studio](https://aistudio.google.com/) API key (Gemini — food identification, portion estimation, USDA row adjudication, nutrition-label reading, and the web-search fallback) and a free [USDA FoodData Central](https://fdc.nal.usda.gov/api-key-signup.html) API key (nutrition lookup, generic **and** Branded Foods). No additional keys: the brand database is the same FDC API with `dataType=Branded`, and web search is Gemini's Google Search grounding tool on the same endpoint (grounded requests are billed on top of normal generation — see [Google's pricing](https://ai.google.dev/pricing) — and only fire when neither database lines up with a food name).
 
 ## Setup
 
@@ -76,6 +76,16 @@ The Home tab offers **two modes**, both of which run the before/after "Track Con
 
 Flow: scan before → confirm foods → (weigh) → scan after → confirm foods → (weigh) → results → save. At the "after" step there is an **"I ate everything"** button that skips the leftovers scan; weighed modes still take the empty-plate weigh-in, since the scale difference needs it.
 
+**Confirm step.** Each food card offers Gemini's name and alternatives, and three ways to be more specific:
+
+- **Branded product?** — shown when the identifier saw packaging (`is_packaged`) or read a brand off it (`brand_candidates`). Tap a candidate to search USDA **Branded Foods** for it and pick the exact product row (brand owner, description, kcal/100 g, serving); "Search brands…" opens the same picker pre-filled with the first candidate (or the food's generic name). The product's label data becomes that food's nutrition (Source: Brand Database) and the food keeps its generic name for geometry and density.
+- **Something else…** — free text with live suggestions as you type: generic USDA rows and Branded products, each labelled `Generic` / `Brand`. Tapping one pins that row; typing without tapping runs the brand-aware resolver below on the text.
+- **Scan nutrition label** — opens a plain camera (not ARKit) aimed at the Nutrition Facts panel; Gemini reads the printed values and converts per-serving figures to per 100 g using the serving's metric mass. A UPC/EAN barcode that passes through the viewfinder is looked up in Branded Foods passively — it fills in the brand/product name, rescues an unreadable panel, and adds a warning when the two disagree by more than 15% on energy — but you are never asked to find it. A photo from the library works too (simulator path). The values are reviewed before use and become that food's nutrition (Source: Nutrition Label). The same button sits on every row of the results screen, where a scan recomputes that food's macros and the plate totals from the stored grams.
+
+Choices made at the "before" confirm are pre-selected for the same foods at the "after" confirm.
+
+Every per-food row in results and in History carries a **Source:** caption — `USDA`, `Brand Database · <owner>`, `Nutrition Label · <brand>`, `Web Search · <domain>`, `CoFID`, or `Estimate` (orange) — plus the matched row/product, so a wrong match or a guess is visible at a glance.
+
 - **Photo + Weight**: weigh the plate+food before and after with the same plate — the plate weight cancels, so consumed mass is exact. Per-food attribution splits that total by the before/after volume change per item when leftovers match up, and by the fused per-item masses (H2) when they don't.
 - **Photo Only**: no weigh-ins; each scan's per-food masses come from the geometry × LLM-portion fusion, and consumed = before − after in mass space. A food missing from the after scan counts as fully eaten. Zero friction.
 
@@ -101,8 +111,12 @@ Tips for a good scan:
 5. **Mass** — two independent estimates per item: geometry (volume × density prior) and a Gemini **portion estimate** (grams from the photo, inedible parts included). `PhotoOnlyFusion` blends them by inverse variance in log space, with a shared base-plane bias term, a trust gate (estimate ratio 0.6–1.6) and a physical plausibility check (portion ÷ volume must not exceed the food's density-band ceiling).
    - **With a scale (H2 hybrid)**: the fused masses set the *split*; the scale sets the *total* (`PhotoOnlyFusion.allocate`). Falls back to Bayesian reconciliation (`BayesianOptimizer`, hard Σρ·V = W constraint) when no LLM signal is available.
    - **Without a scale**: the fused masses are the result.
-6. **Nutrition** — USDA FoodData Central search with head-noun/preparation-aware ranking, a Gemini **row adjudication** step for hard cases (regional dishes; the model may also veto all candidates, which discards the deterministic pick too), CoFID (McCance & Widdowson 2021) fallback, and a hardcoded flagged-estimate last resort.
+6. **Nutrition** — brand-aware resolution in `NutritionService.fetchNutrition(for:hint:)`. Two FDC searches run in parallel: the generic tiers (Foundation / SR Legacy / FNDDS) and **Branded Foods**. A `brandSignal` decides whether Branded rows are offered at all — an explicit hint from the confirm step (brand tapped, packaging seen), or a query word that appears in the Branded results' brand owner/name but in none of the generic descriptions ("oreo", "chobani" — never "chicken" via *Chicken of the Sea*). Without a signal the candidate list is the generic list exactly as before, so unbranded foods resolve identically; with one, the five best-overlapping Branded rows lead. Then the head-noun/preparation-aware token ranker picks, and the Gemini **row adjudication** step re-decides over the same merged list (Branded rows are labelled with their brand and the prompt says when a Branded row is legitimate; the model may still veto all candidates, which discards the deterministic pick too). When the databases don't line up with the name — a veto, or no head-noun match, or both searches empty — a **web search** runs: Gemini with Google Search grounding, asked for per-100 g figures with the source domain, accepted only if kcal agree with 4P + 4C + 9F within 25%. Then CoFID (McCance & Widdowson 2021), then the hardcoded flagged estimate. A confirm-step override (Branded row, label scan, tapped suggestion) bypasses all of this. Each profile carries its `NutritionSource` and detail for the Source caption and is persisted with the meal.
+
+   The cache key includes the brand hint, so a typed brand never returns a cached generic profile. Filtering the generic leg by `dataType` is a small deliberate change from the unfiltered search the validation workbooks were scored on (it removes Branded noise from the ten candidate slots); rescore with `RUN_SCORING=1` before comparing.
 7. **Refuse adjustment** — macros are computed on edible mass only, applied **uniformly**: any food name containing a row's keywords takes that row's SR-28 refuse fraction (egg shell 12%, avocado skin+seed 26%, bone-in rack 26%, …). No vision-model flag, no edible-form wording list, no head-noun position rule. The deduction is not allowed to depend on a heuristic that can silently decline to fire, because a missed deduction puts the whole refuse mass back into the calorie total and nothing downstream can detect it. Displayed grams stay whole-object — that's what the scale sees.
+
+   Brand-Database and Nutrition-Label profiles skip the discount entirely (`RefuseAdjustment.edibleFraction(for:name:)`): they are per 100 g of the product as sold, and SR-28 refuse describes whole raw foods as purchased — the keyword tier would otherwise take 32% off a jar of peanut butter. USDA generic, CoFID, web-search and estimate profiles keep the uniform policy.
 
    One guard remains, and it is not a policy exception: a CoFID row reading "…, weighed with skin and stone" is already per 100 g of the whole object, so the fraction is inside the per-100g numbers and deducting again would apply it twice. Uniform means once. In the before/after flow the discount also only lands on *consumed* mass when the item is finished — if the pit is still on the plate at the after scan, `before − after` is already flesh-only.
 
@@ -123,7 +137,7 @@ All macro and calorie values are carried on a **tenths grid**: `MealMacros` roun
 
 Bundled data: `FoodDensityDatabase.json` (curated), `FAODensityDatabase.json` (FAO/INFOODS measured densities), `CoFIDNutrition.json`, `SRRefuse.json` (USDA SR-28 refuse fractions, 1,943 foods). Regeneration scripts are in `scripts/` with raw sources under `datasets/` (gitignored).
 
-`BayesianOptimizer`, `PhotoOnlyFusion` (fusion + H2 allocation), `TopSideVolume`, `RefuseAdjustment`, the local support-base detector, the slab clamp, and the USDA/CoFID matcher are pure functions with unit tests. The fusion/allocation constants are pinned to golden vectors generated by the offline reference implementation `scripts/simulate_photoonly_fusion.py`, which also replays validation sessions as hard acceptance gates — never edit the Swift constants without regenerating both together. `MeshVolume`, `HeightMapVolume` and `ConvexHullBySlices` currently have **no** tests.
+`BayesianOptimizer`, `PhotoOnlyFusion` (fusion + H2 allocation), `TopSideVolume`, `RefuseAdjustment`, the local support-base detector, the slab clamp, the USDA/CoFID matcher, the brand signal / candidate merge, label parsing and normalisation, the label-vs-barcode merge, web-search response parsing and the confirm screen's `resolve` step are pure functions with unit tests. The fusion/allocation constants are pinned to golden vectors generated by the offline reference implementation `scripts/simulate_photoonly_fusion.py`, which also replays validation sessions as hard acceptance gates — never edit the Swift constants without regenerating both together. `MeshVolume`, `HeightMapVolume` and `ConvexHullBySlices` currently have **no** tests.
 
 ## Validation results
 
@@ -178,6 +192,9 @@ Other known limits:
 - That 12 s adjudication timeout is also **shorter than the model's typical latency** (gemini-3.6-flash with `thinkingLevel: "low"` measured at 1.8–35 s on identical requests), so the LLM row adjudication silently loses to the deterministic token pick on most calls. The token pick is sometimes badly wrong where adjudication would have corrected it — measured picks include "Apple, candied" (300 kcal/100 g) for `apple` and "Beverages, carbonated, orange" for `orange`.
 - `NutritionService` caches per process and has no retry, so one transient USDA 5xx pins a CoFID row or a flagged estimate for the rest of the session.
 - No CI. `DensityLookupTests.testAllCasesCoverFourModes` still asserts four `ScanQuality` cases, and nothing tests the list of modes actually offered.
+- The brand/label work was written without a live check against the two external APIs: the Gemini grounding request shape (`tools: [{"google_search": {}}]`, citations under `groundingMetadata.groundingChunks[].web`) and the FDC Branded search fields (`brandOwner`, `brandName`, `gtinUpc`, `servingSize`, per-100 g `foodNutrients`) are from the published docs. `BrandedFoodService.lookup(gtin:)` verifies the returned row's own `gtinUpc` rather than trusting search rank, and tries the 13-digit (Vision), 12-digit and 14-digit spellings.
+- Label values printed per 100 ml, or per serving with only an ml size, are treated as 1 g/ml and warned. A label with no metric serving size at all cannot be converted and falls back to the barcode row or a retake.
+- The identification prompt gained two fields (`is_packaged`, `brand_candidates`); name wording — the largest error source — may shift slightly against the pre-brand runs.
 - The app icon declares only the universal (light) appearance; iOS 18+ derives the dark and tinted variants automatically, and the black background makes the tinted derivation muddy.
 
 ## Project layout
@@ -187,17 +204,25 @@ VizNutrition3/
 ├── App/            Entry point, tabs, color tokens (AppState itself is unused)
 ├── Models/         PointCloud, ScanQuality (capture modes + guidance copy),
 │                   MealEntry/FoodComponent (SwiftData), nutrition types
+│                   (NutritionSource provenance), FoodResolution (brand hint / overrides)
 ├── Services/       LiDAR capture, food ID + portion estimation (Gemini),
 │                   masks (Vision), density DB, nutrition (USDA/CoFID),
-│                   FoodMatchService (LLM row adjudication), MealAnalyzer
+│                   FoodMatchService (LLM row adjudication), MealAnalyzer,
+│                   GeminiClient (shared client for the new services),
+│                   BrandedFoodService (USDA Branded: search + GTIN lookup),
+│                   NutritionLabelService (label photo → per 100 g),
+│                   WebNutritionSearchService (Gemini Search grounding fallback)
 ├── Algorithms/     TopSideVolume, MeshVolume, ConvexHullBySlices,
 │                   HeightMapVolume, BayesianOptimizer,
 │                   PhotoOnlyFusion (+ H2 allocate), RefuseAdjustment
 ├── ViewModels/     Consumed (live), Scan, History; Results (orphaned)
-├── Views/          Home, Scanning, Consumed, History; Results/Input (orphaned)
+├── Views/          Home, Scanning, Consumed, History, LabelScan (AVFoundation camera
+│                   + Vision barcode watcher + review sheet); Results/Input (orphaned,
+│                   but FoodConfirmView, BrandedProductPickerView and SourceCaption live here)
 └── Resources/      Bundled density/nutrition datasets, Metal shaders
-VizNutrition3Tests/ Unit tests — 165, incl. golden-vector pins for fusion/allocation
-                    and the opt-in networked PipelineScoringTests (RUN_SCORING=1)
+VizNutrition3Tests/ Unit tests — 165 pre-brand, plus BrandedFoodTests, NutritionLabelParsingTests,
+                    WebNutritionSearchTests and FoodResolutionTests; golden-vector pins for
+                    fusion/allocation and the opt-in networked PipelineScoringTests (RUN_SCORING=1)
 scripts/            Data regeneration, workbook builders, paired significance
                     tests, and simulate_photoonly_fusion.py (reference
                     implementation & validation replay gates)

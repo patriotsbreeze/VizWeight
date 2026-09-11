@@ -174,7 +174,7 @@ final class ResultsViewModel: ObservableObject {
             for (i, result) in results.enumerated() {
                 guard i < components.count else { continue }
                 let food = components[i].food
-                let nutrition = await fetchNutritionOrEstimate(for: food.name)
+                let nutrition = await fetchNutritionOrEstimate(for: food)
 
                 var comp = components[i]
                 comp.resolvedMassGrams = result.resolvedMassGrams
@@ -222,10 +222,7 @@ final class ResultsViewModel: ObservableObject {
                 // Refuse: the scan weighed/measured the whole object, but the
                 // nutrition profile is per 100 g edible — discount the grams,
                 // never the displayed mass.
-                let edible = RefuseAdjustment.edibleFraction(
-                    name: food.name,
-                    fdcId: nutrition.fdcId,
-                    matchedDescription: nutrition.matchedDescription)
+                let edible = RefuseAdjustment.edibleFraction(for: nutrition, name: food.name)
                 comp.edibleFraction = edible
 
                 let foodGrams = result.resolvedMassGrams - hiddenFatGrams
@@ -310,12 +307,9 @@ final class ResultsViewModel: ObservableObject {
                 comp.hiddenFatGrams = 0
                 if !out.debug.isEmpty { comp.volumeDebug += out.debug }
 
-                let nutrition = await fetchNutritionOrEstimate(for: comp.food.name)
+                let nutrition = await fetchNutritionOrEstimate(for: comp.food)
                 comp.nutrition = nutrition
-                let edible = RefuseAdjustment.edibleFraction(
-                    name: comp.food.name,
-                    fdcId: nutrition.fdcId,
-                    matchedDescription: nutrition.matchedDescription)
+                let edible = RefuseAdjustment.edibleFraction(for: nutrition, name: comp.food.name)
                 comp.edibleFraction = edible
                 let macros = nutrition.scaled(toGrams: comp.resolvedMassGrams * edible)
                 comp.macros = macros
@@ -330,10 +324,12 @@ final class ResultsViewModel: ObservableObject {
     }
 
     /// USDA fetch with the generic flagged-estimate fallback on network/API
-    /// failure, so the UI never presents the guess as real data.
-    private func fetchNutritionOrEstimate(for name: String) async -> NutritionPer100g {
+    /// failure, so the UI never presents the guess as real data. The
+    /// identifier's packaging flag becomes the resolver's brand hint.
+    private func fetchNutritionOrEstimate(for food: FoodIdentification) async -> NutritionPer100g {
+        let name = food.name
         do {
-            return try await nutritionService.fetchNutrition(for: name)
+            return try await nutritionService.fetchNutrition(for: name, hint: food.isPackaged ? .packaged : .none)
         } catch {
             return NutritionPer100g(
                 foodName: name,

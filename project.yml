@@ -50,7 +50,7 @@ targets:
     info:
       path: VizNutrition3/Info.plist
       properties:
-        NSCameraUsageDescription: "VizNutrition3 needs camera access to scan your food with LiDAR for precise nutritional analysis."
+        NSCameraUsageDescription: "VizNutrition3 needs camera access to scan your food with LiDAR and to photograph nutrition labels and barcodes."
         NSMicrophoneUsageDescription: "VizNutrition3 uses the microphone so you can speak your food's weight hands-free."
         NSSpeechRecognitionUsageDescription: "VizNutrition3 uses speech recognition to parse spoken weight values."
         UIRequiredDeviceCapabilities:

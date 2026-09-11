@@ -4,11 +4,31 @@ struct USDASearchResponse: Decodable {
     let foods: [USDAFood]
 }
 
+/// FDC `dataType` filter values, spelled exactly as the API expects them.
+enum USDADataType: String, CaseIterable {
+    case foundation = "Foundation"
+    case srLegacy = "SR Legacy"
+    case fndds = "Survey (FNDDS)"
+    /// Manufacturer-submitted packaged products — the app's "Brand Database".
+    case branded = "Branded"
+
+    /// The generic (non-branded) tiers the original pipeline ranks over.
+    static let generic: [USDADataType] = [.foundation, .srLegacy, .fndds]
+}
+
 struct USDAFood: Decodable {
     let fdcId: Int
     let description: String
     let dataType: String?
     let foodNutrients: [USDANutrient]
+    // Branded Foods fields. Absent on generic rows and on legacy fixtures —
+    // synthesized Decodable leaves them nil rather than failing.
+    let brandOwner: String?
+    let brandName: String?
+    let gtinUpc: String?
+    let servingSize: Double?
+    let servingSizeUnit: String?
+    let householdServingFullText: String?
 }
 
 // Handles both FNDDS flat format and Foundation nested format
@@ -64,6 +84,10 @@ final class NutritionService {
     /// Adjudicates the USDA candidate list; see FoodMatchService. Never the sole
     /// source of a match — it only reorders candidates USDA already returned.
     private let matchService = FoodMatchService()
+    /// Web-search fallback (Gemini Google Search grounding). Consulted only
+    /// when neither the Brand Database nor the USDA generic rows line up with
+    /// the name — see `fetchNutrition`.
+    private let webSearch = WebNutritionSearchService()
 
     /// CoFID lab-analyzed nutrition (~2,850 foods), bundled — the offline
     /// fallback tier between USDA and the hardcoded category guesses. Real
@@ -119,81 +143,150 @@ final class NutritionService {
             carbohydrates: match.carbs,
             fat: match.fat,
             fiber: match.fiber,
-            matchedDescription: "CoFID: \(match.name)"
+            matchedDescription: "CoFID: \(match.name)",
+            source: .cofid
         )
     }
 
-    func fetchNutrition(for foodName: String) async throws -> NutritionPer100g {
-        if let cached = cache[foodName.lowercased()] {
+    /// One FDC `/foods/search` call. `dataTypes` nil means no filter (FDC's
+    /// default — all four types). Throws on transport failure and non-200 so
+    /// each caller picks its own fallback; an empty array is a legitimate
+    /// "nothing matched" answer, and an undecodable body reads as empty too.
+    func searchUSDA(query: String, dataTypes: [USDADataType]?, pageSize: Int = 10) async throws -> [USDAFood] {
+        var components = URLComponents(string: "\(APIConfig.usdaBaseURL)/foods/search")!
+        var items = [
+            URLQueryItem(name: "query", value: query),
+            URLQueryItem(name: "api_key", value: APIConfig.usdaAPIKey),
+            URLQueryItem(name: "pageSize", value: String(pageSize))
+        ]
+        if let dataTypes, !dataTypes.isEmpty {
+            items.append(URLQueryItem(name: "dataType", value: dataTypes.map(\.rawValue).joined(separator: ",")))
+        }
+        components.queryItems = items
+        guard let url = components.url else { throw NutritionError.invalidURL }
+
+        let (data, response) = try await session.data(from: url)
+        guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
+            throw NutritionError.apiError(statusCode: (response as? HTTPURLResponse)?.statusCode ?? 0)
+        }
+        guard let decoded = try? JSONDecoder().decode(USDASearchResponse.self, from: data) else {
+            return []
+        }
+        return decoded.foods
+    }
+
+    // MARK: - Brand-aware resolution
+
+    /// One USDA row in the merged candidate list, tagged with its tier so the
+    /// chosen profile gets the right `NutritionSource`.
+    struct MergedCandidate {
+        let food: USDAFood
+        let isBranded: Bool
+    }
+
+    static func cacheKey(_ foodName: String, hint: BrandHint) -> String {
+        "\(foodName.lowercased())|\(hint.cacheKey)"
+    }
+
+    /// Resolves a food name to a per-100 g profile.
+    ///
+    /// Order: Brand Database (USDA Branded) when the query is brand-aware →
+    /// USDA generic rows → web search when neither database lines up with the
+    /// name → CoFID → flagged estimate. "Brand first" is gated by
+    /// `brandSignal`, so a generic food ("grilled chicken breast") never sees a
+    /// Branded row and resolves exactly as it did before brands existed.
+    ///
+    /// - Parameter hint: what the confirm screen knows about the item — the
+    ///   user tapped a brand, the identifier saw packaging, or nothing.
+    func fetchNutrition(for foodName: String, hint: BrandHint = .none) async throws -> NutritionPer100g {
+        let key = Self.cacheKey(foodName, hint: hint)
+        if let cached = cache[key] {
             return cached
         }
 
-        var components = URLComponents(string: "\(APIConfig.usdaBaseURL)/foods/search")!
-        components.queryItems = [
-            URLQueryItem(name: "query", value: foodName),
-            URLQueryItem(name: "api_key", value: APIConfig.usdaAPIKey),
-            URLQueryItem(name: "pageSize", value: "10")
-        ]
-        let urlString = components.url?.absoluteString ?? ""
-
-        guard let url = URL(string: urlString) else {
-            throw NutritionError.invalidURL
-        }
-
-        // Offline / API failure → bundled CoFID before giving up: real lab
-        // data beats both an error and a hardcoded guess.
-        let data: Data
-        let response: URLResponse
+        // Two legs in parallel: the generic tiers the ranker was built for, and
+        // the Branded tier a brand-aware query may prefer. The generic leg's
+        // transport/HTTP failure keeps the original fallback (CoFID, else
+        // throw — the caller substitutes its flagged estimate); a Branded-leg
+        // failure only costs brand candidates.
+        // A user-named brand goes into the Branded query itself — FDC ranks
+        // "plain greek yogurt" by the generic words and may return no Chobani
+        // row at all unless the brand is part of the search text.
+        let brandedQuery = hint.brandName.map { "\($0) \(foodName)" } ?? foodName
+        async let brandedLeg: [USDAFood] = (try? await self.searchUSDA(query: brandedQuery, dataTypes: [.branded])) ?? []
+        let generic: [USDAFood]
         do {
-            (data, response) = try await session.data(from: url)
+            generic = try await searchUSDA(query: foodName, dataTypes: USDADataType.generic)
         } catch {
+            // Offline / API failure → bundled CoFID before giving up: real lab
+            // data beats both an error and a hardcoded guess.
             if let cofid = lookupCoFID(foodName: foodName) {
-                cache[foodName.lowercased()] = cofid
+                cache[key] = cofid
                 return cofid
             }
             throw error
         }
+        let branded = await brandedLeg
 
-        guard let httpResponse = response as? HTTPURLResponse,
-              httpResponse.statusCode == 200 else {
-            let code = (response as? HTTPURLResponse)?.statusCode ?? 0
-            if let cofid = lookupCoFID(foodName: foodName) {
-                cache[foodName.lowercased()] = cofid
-                return cofid
-            }
-            throw NutritionError.apiError(statusCode: code)
-        }
-
-        guard let decoded = try? JSONDecoder().decode(USDASearchResponse.self, from: data),
-              !decoded.foods.isEmpty else {
-            print("[Nutrition] USDA returned no foods for '\(foodName)' — trying CoFID")
-            let fallback = lookupCoFID(foodName: foodName) ?? fallbackNutrition(for: foodName)
-            cache[foodName.lowercased()] = fallback
+        // Neither database knows the name at all → web search before CoFID.
+        if generic.isEmpty && branded.isEmpty {
+            print("[Nutrition] USDA returned no foods for '\(foodName)' — trying web search, then CoFID")
+            let fallback = await webSearchOrLocalFallback(for: foodName, hint: hint)
+            cache[key] = fallback
             return fallback
         }
 
-        // Token ranking first: offline, deterministic, and the answer whenever
-        // the LLM is unavailable or unsure.
-        let deterministic = selectBestFood(from: decoded.foods, for: foodName)
+        let brandFirst = Self.brandSignal(query: foodName, hint: hint, branded: branded, generic: generic)
+        let merged = Self.mergeCandidates(generic: generic, branded: branded, brandFirst: brandFirst, query: foodName)
 
-        // Then let the model adjudicate the same candidate list. Token matching
-        // cannot know that "Korean fried chicken" is chicken and not
+        // Token ranking first: offline, deterministic, and the answer whenever
+        // the LLM is unavailable or unsure. With an explicit brand the Branded
+        // rows are ranked by brand+name overlap. When the query itself names a
+        // brand ("oreo cookies") the best Branded row wins if it covers at
+        // least two query words (the brand and the food) — otherwise the
+        // generic ranker would hand "oreo cookies" to a generic cookie row
+        // whenever the adjudicator is unavailable. Else the generic ranker runs
+        // unchanged, with a Branded row only as the stand-in when it finds
+        // nothing and the query is brand-aware.
+        let queryWant = Set(Self.tokens(of: foodName)).subtracting(Self.connectiveWords)
+        let deterministic: MergedCandidate?
+        if case .brand(let brand) = hint,
+           let row = selectBestBranded(from: branded, for: foodName, brand: brand) {
+            deterministic = MergedCandidate(food: row, isBranded: true)
+        } else if brandFirst, hint.brandName == nil,
+                  let top = merged.first(where: { $0.isBranded }),
+                  Self.brandOverlap(top.food, queryWant) >= 2 {
+            deterministic = top
+        } else if let row = selectBestFood(from: generic, for: foodName) {
+            deterministic = MergedCandidate(food: row, isBranded: false)
+        } else if brandFirst, let row = merged.first(where: { $0.isBranded }) {
+            deterministic = row
+        } else {
+            deterministic = nil
+        }
+
+        // Then let the model adjudicate the same (merged) candidate list. Token
+        // matching cannot know that "Korean fried chicken" is chicken and not
         // "Peppers, sweet, red", or that galbi is a beef short rib; those
         // regional/compound names are where the calorie error is largest. The
-        // model only ever picks FROM these candidates, and any failure or
-        // "none of these" keeps the deterministic choice.
+        // model only ever picks FROM these candidates; any failure keeps the
+        // deterministic choice, while an explicit "none of these" discards it.
         let decision = await matchService.decide(
             foodName: foodName,
-            candidates: decoded.foods.map {
+            candidates: merged.map { c in
                 FoodMatchService.Candidate(
-                    description: $0.description,
-                    dataType: $0.dataType ?? "?",
-                    kcalPer100g: extractNutrition(from: $0, name: foodName).calories)
-            })
+                    description: c.food.description,
+                    dataType: c.food.dataType ?? "?",
+                    kcalPer100g: extractNutrition(from: c.food, name: foodName).calories,
+                    brand: c.isBranded
+                        ? BrandedFood.displayBrand(brandName: c.food.brandName, brandOwner: c.food.brandOwner)
+                        : nil)
+            },
+            brandContext: Self.brandContext(for: hint))
 
-        let chosen: USDAFood?
+        let chosen: MergedCandidate?
         switch decision {
-        case .pick(let i):    chosen = decoded.foods[i]
+        case .pick(let i):    chosen = i < merged.count ? merged[i] : deterministic
         // "None of these" also condemns the token pick: on real scans the ranker
         // confidently returned "Peppers, sweet, red" for Korean fried chicken and
         // soy vermicelli for rice vermicelli, and the model rejected both. A
@@ -206,28 +299,147 @@ final class NutritionService {
             // No candidate even mentions the food's head noun, and the model
             // rejected them too — a real scan matched "raw yellow mango" to
             // "Onions, yellow, raw" because the modifier tokens ("yellow",
-            // "raw") plus dataType priority outvoted relevance. CoFID (real
-            // data) beats a flagged category guess, which beats a confidently
-            // wrong food.
-            print("[Nutrition] No USDA candidate matches '\(foodName)' — trying CoFID")
-            let fallback = lookupCoFID(foodName: foodName) ?? fallbackNutrition(for: foodName)
-            cache[foodName.lowercased()] = fallback
+            // "raw") plus dataType priority outvoted relevance. The databases
+            // do not line up with the name: web search (cited, Atwater-checked)
+            // beats CoFID's crude matcher, CoFID (real data) beats a flagged
+            // category guess, and all three beat a confidently wrong food.
+            print("[Nutrition] No USDA candidate matches '\(foodName)' — trying web search, then CoFID")
+            let fallback = await webSearchOrLocalFallback(for: foodName, hint: hint)
+            cache[key] = fallback
             return fallback
         }
 
-        print("[Nutrition] Using '\(best.description)' (\(best.dataType ?? "?")) for '\(foodName)'")
-        var nutrition = extractNutrition(from: best, name: foodName)
-        nutrition.matchedDescription = best.description
+        print("[Nutrition] Using '\(best.food.description)' (\(best.food.dataType ?? "?")) for '\(foodName)'")
+        let nutrition = profile(from: best, name: foodName)
 
-        if nutrition.calories == 0 {
-            print("[Nutrition] 0 kcal after parsing '\(best.description)' — using fallback")
+        // A parsed row at 0 kcal is a broken row — except a Branded product
+        // that really has no energy (water, diet soda, black coffee). That
+        // exemption needs evidence: the row must actually carry an Energy
+        // nutrient, or a nutrient-less row would pass as a 0 kcal food.
+        let reportedEnergy = best.food.foodNutrients.contains {
+            $0.resolvedNumber == "208" || $0.resolvedName?.lowercased().contains("energy") == true
+        }
+        let zeroEnergyProduct = best.isBranded && reportedEnergy
+            && nutrition.protein + nutrition.carbohydrates + nutrition.fat < 1
+        if nutrition.calories == 0 && !zeroEnergyProduct {
+            print("[Nutrition] 0 kcal after parsing '\(best.food.description)' — using fallback")
             let fallback = fallbackNutrition(for: foodName)
-            cache[foodName.lowercased()] = fallback
+            cache[key] = fallback
             return fallback
         }
 
-        cache[foodName.lowercased()] = nutrition
+        cache[key] = nutrition
         return nutrition
+    }
+
+    /// The tail of the chain once the databases have failed to line up.
+    private func webSearchOrLocalFallback(for foodName: String, hint: BrandHint) async -> NutritionPer100g {
+        if let web = await webSearch.search(foodName: foodName, hint: hint) {
+            return web.nutrition
+        }
+        return lookupCoFID(foodName: foodName) ?? fallbackNutrition(for: foodName)
+    }
+
+    /// Per-100 g profile for a chosen candidate, tagged with its tier.
+    func profile(from candidate: MergedCandidate, name: String) -> NutritionPer100g {
+        var n = extractNutrition(from: candidate.food, name: name)
+        n.matchedDescription = candidate.food.description
+        if candidate.isBranded {
+            n.source = .brandDB
+            n.sourceDetail = BrandedFood.displayBrand(brandName: candidate.food.brandName,
+                                                     brandOwner: candidate.food.brandOwner)
+        } else {
+            n.source = .usda
+        }
+        return n
+    }
+
+    /// Whether Branded rows should be offered, and ranked first, for this query.
+    ///
+    /// An explicit hint decides outright. Otherwise the query must contain a
+    /// *brand* word: a token from the Branded results' brand owner/name that
+    /// does not also appear in any generic description ("CHICKEN OF THE SEA"
+    /// must not fire on "grilled chicken breast"; "oreo", "chobani" survive)
+    /// and is not a preparation, colour, cut or category word.
+    static func brandSignal(query: String, hint: BrandHint, branded: [USDAFood], generic: [USDAFood]) -> Bool {
+        switch hint {
+        case .brand, .packaged: return true
+        case .none: break
+        }
+        guard !branded.isEmpty else { return false }
+        var brandWords = branded.reduce(into: Set<String>()) { $0.formUnion(BrandedFoodService.brandTokens($1)) }
+        for row in generic { brandWords.subtract(tokens(of: row.description)) }
+        brandWords.subtract(modifierWords)
+        brandWords.subtract(prepFormWords)
+        brandWords.subtract(connectiveWords)
+        brandWords.subtract(categoryWords)
+        brandWords.subtract(cutWords)
+        return tokens(of: query).contains { q in
+            q.count >= 3 && brandWords.contains(where: { stemEqual($0, q) })
+        }
+    }
+
+    /// Singular/plural-tolerant equality ("oreo" ~ "oreos").
+    static func stemEqual(_ a: String, _ b: String) -> Bool {
+        a == b || a + "s" == b || b + "s" == a
+    }
+
+    /// The candidate list the adjudicator sees. Without a brand signal it is
+    /// the generic list exactly as before (Branded rows excluded, so generic
+    /// foods resolve byte-identically). With one, the five Branded rows that
+    /// best overlap the query come first, then the top five generic rows.
+    static func mergeCandidates(generic: [USDAFood], branded: [USDAFood], brandFirst: Bool, query: String) -> [MergedCandidate] {
+        guard brandFirst else {
+            return generic.map { MergedCandidate(food: $0, isBranded: false) }
+        }
+        let want = Set(tokens(of: query)).subtracting(connectiveWords)
+        let ranked = branded.enumerated().sorted { a, b in
+            let oa = brandOverlap(a.element, want)
+            let ob = brandOverlap(b.element, want)
+            return oa != ob ? oa > ob : a.offset < b.offset
+        }.map(\.element)
+        return ranked.prefix(5).map { MergedCandidate(food: $0, isBranded: true) }
+            + generic.prefix(5).map { MergedCandidate(food: $0, isBranded: false) }
+    }
+
+    /// How many query tokens a Branded row's brand + description covers.
+    static func brandOverlap(_ row: USDAFood, _ want: Set<String>) -> Int {
+        let have = BrandedFoodService.brandTokens(row).union(tokens(of: row.description))
+        return want.filter { w in have.contains(where: { stemEqual($0, w) }) }.count
+    }
+
+    /// Deterministic Branded pick when the user named a brand: the row whose
+    /// brand + description covers the most of "brand + food name". Nil when
+    /// nothing overlaps, so the generic ranker gets its turn.
+    func selectBestBranded(from branded: [USDAFood], for foodName: String, brand: String) -> USDAFood? {
+        let want = Set(Self.tokens(of: brand + " " + foodName)).subtracting(Self.connectiveWords)
+        let brandWant = Set(Self.tokens(of: brand)).subtracting(BrandedFoodService.corporateStopwords)
+        var best: (row: USDAFood, overlap: Int)? = nil
+        for row in branded {
+            // The row must actually be this brand — food-word overlap alone
+            // would hand a Chobani request to a Fage row.
+            let rowBrand = BrandedFoodService.brandTokens(row)
+            guard brandWant.isEmpty || rowBrand.contains(where: { t in brandWant.contains { Self.stemEqual($0, t) } }) else {
+                continue
+            }
+            let overlap = Self.brandOverlap(row, want)
+            if overlap > 0, best == nil || overlap > best!.overlap {
+                best = (row, overlap)
+            }
+        }
+        return best?.row
+    }
+
+    /// Note for the adjudicator prompt describing the brand hint.
+    static func brandContext(for hint: BrandHint) -> String? {
+        switch hint {
+        case .none:
+            return nil
+        case .packaged:
+            return "Note: the scanner saw this item in commercial packaging, so a Branded row may be the right one."
+        case .brand(let b):
+            return "Note: the user identified this as the branded product \"\(b)\"."
+        }
     }
 
     enum PrepState { case cooked, raw, neutral }
@@ -352,8 +564,10 @@ final class NutritionService {
     /// Ranking: head-noun presence ≫ prep-state match ≫ dataType ≫ USDA relevance.
     func selectBestFood(from foods: [USDAFood], for foodName: String) -> USDAFood? {
         guard !foods.isEmpty else { return nil }
-        // Prefer Foundation > SR Legacy > Survey (FNDDS) > Branded — most accurate first
-        let priority = ["Foundation", "SR Legacy", "Survey (FNDDS)", "Branded Food"]
+        // Prefer Foundation > SR Legacy > Survey (FNDDS) > Branded — most accurate
+        // first. FDC's dataType value for branded rows is "Branded" (the former
+        // "Branded Food" string never matched, so those rows fell to 99 by luck).
+        let priority = ["Foundation", "SR Legacy", "Survey (FNDDS)", "Branded"]
         let wantState = preparationIntent(of: foodName)
         let heads = Self.headNouns(of: foodName)
 
