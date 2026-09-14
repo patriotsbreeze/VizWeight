@@ -189,4 +189,145 @@ final class FoodResolutionTests: XCTestCase {
         XCTAssertEqual(updated.consumedMassGrams, 200, "masses never change")
         XCTAssertEqual(updated.nutrition.source, .nutritionLabel)
     }
+
+    func testWithConsumedMassRecomputesConsumedOnlyAndKeepsIdentity() {
+        let usda = NutritionPer100g(foodName: "whole avocado", calories: 160, protein: 2, carbohydrates: 8.5, fat: 14.7, fiber: 6.7)
+        let original = component(nutrition: usda)
+        XCTAssertFalse(original.portionAdjusted)
+        XCTAssertEqual(original.estimatedConsumedMassGrams, 200, "defaults to the initial consumed mass")
+
+        let more = original.withConsumedMass(300)
+        XCTAssertEqual(more.id, original.id)
+        XCTAssertEqual(more.consumedMassGrams, 300)
+        XCTAssertEqual(more.estimatedConsumedMassGrams, 200, "the app's estimate is remembered for Reset")
+        XCTAssertTrue(more.portionAdjusted)
+        XCTAssertEqual(more.consumedMacros.calories, 480, accuracy: 1e-9, "unfinished → no refuse on consumed")
+        XCTAssertEqual(more.servedMassGrams, 250, "served stays the scan's estimate")
+        XCTAssertEqual(more.servedMacros.calories, original.servedMacros.calories, accuracy: 1e-9)
+
+        let back = more.withConsumedMass(200)
+        XCTAssertFalse(back.portionAdjusted)
+        XCTAssertEqual(back.consumedMacros.calories, original.consumedMacros.calories, accuracy: 1e-9)
+    }
+
+    func testWithConsumedMassKeepsRefuseForFinishedItemsAndClampsAtZero() {
+        let usda = NutritionPer100g(foodName: "whole avocado", calories: 160, protein: 2, carbohydrates: 8.5, fat: 14.7, fiber: 6.7)
+        let finished = component(nutrition: usda, finished: true).withConsumedMass(300)
+        XCTAssertEqual(finished.consumedMacros.calories, (300 * 0.74 * 1.6).roundedToTenth, accuracy: 1e-9)
+
+        let negative = component(nutrition: usda).withConsumedMass(-40)
+        XCTAssertEqual(negative.consumedMassGrams, 0)
+        XCTAssertEqual(negative.consumedMacros.calories, 0, accuracy: 1e-9)
+        XCTAssertEqual(component(nutrition: usda).withConsumedMass(.nan).consumedMassGrams, 0)
+    }
+
+    func testLabelRescanAfterPortionChangeKeepsTheAdjustedGrams() {
+        let usda = NutritionPer100g(foodName: "whole avocado", calories: 160, protein: 2, carbohydrates: 8.5, fat: 14.7, fiber: 6.7)
+        let label = NutritionPer100g(foodName: "x", calories: 100, protein: 5, carbohydrates: 10, fat: 4, fiber: 1, source: .nutritionLabel)
+        let rescanned = component(nutrition: usda).withConsumedMass(300).recomputed(with: label, warnings: [])
+        XCTAssertEqual(rescanned.consumedMassGrams, 300)
+        XCTAssertTrue(rescanned.portionAdjusted)
+        XCTAssertEqual(rescanned.consumedMacros.calories, 300, accuracy: 1e-9, "300 g × 100 kcal/100 g, edible-basis")
+    }
+
+    // MARK: - Portion slider scale
+
+    func testPortionScaleCentresTheEstimateAndStepsInQuartersThenWholes() {
+        XCTAssertEqual(Array(PortionScale.stops.prefix(9)), [0, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2])
+        XCTAssertEqual(PortionScale.stops[PortionScale.estimateIndex], 1)
+        XCTAssertEqual(PortionScale.defaultMaxIndex, 8, "default window 0…2×")
+        XCTAssertEqual(PortionScale.estimateIndex * 2, PortionScale.defaultMaxIndex, "1× sits dead centre")
+        XCTAssertTrue(PortionScale.stops.dropFirst(9).allSatisfy { $0 == $0.rounded() }, "whole numbers past 2×")
+        XCTAssertEqual(PortionScale.stops, PortionScale.stops.sorted())
+        XCTAssertTrue(PortionScale.minMaxIndex > PortionScale.estimateIndex, "1× can never be retracted off the track")
+    }
+
+    func testPortionScaleNearestAndCoveringIndex() {
+        XCTAssertEqual(PortionScale.nearestIndex(toMultiplier: 1.0), 4)
+        XCTAssertEqual(PortionScale.nearestIndex(toMultiplier: 0.6), 2, "½")
+        XCTAssertEqual(PortionScale.nearestIndex(toMultiplier: 2.4), 8, "2 is closer than 3")
+        XCTAssertEqual(PortionScale.nearestIndex(toMultiplier: 2.6), 9, "3")
+        XCTAssertEqual(PortionScale.nearestIndex(toMultiplier: 99), PortionScale.stops.count - 1)
+        XCTAssertEqual(PortionScale.nearestIndex(toMultiplier: .nan), PortionScale.estimateIndex)
+        XCTAssertEqual(PortionScale.indexCovering(multiplier: 2.0), 8)
+        XCTAssertEqual(PortionScale.indexCovering(multiplier: 2.1), 9)
+        XCTAssertEqual(PortionScale.indexCovering(multiplier: 50), PortionScale.stops.count - 1)
+    }
+
+    func testPortionScaleLabels() {
+        XCTAssertEqual(PortionScale.label(for: 0), "0")
+        XCTAssertEqual(PortionScale.label(for: 0.25), "¼")
+        XCTAssertEqual(PortionScale.label(for: 0.75), "¾")
+        XCTAssertEqual(PortionScale.label(for: 1), "1×")
+        XCTAssertEqual(PortionScale.label(for: 1.5), "1½")
+        XCTAssertEqual(PortionScale.label(for: 2), "2")
+        XCTAssertEqual(PortionScale.label(for: 3), "3")
+    }
+
+    func testPortionTextParsing() {
+        XCTAssertEqual(PortionSlider.parse("187"), 187)
+        XCTAssertEqual(PortionSlider.parse(" 187.5 "), 187.5)
+        XCTAssertEqual(PortionSlider.parse("187,5"), 187.5, "European decimal comma")
+        XCTAssertNil(PortionSlider.parse("abc"))
+        XCTAssertNil(PortionSlider.parse(""))
+        XCTAssertEqual(PortionSlider.text(187.4), "187")
+    }
+
+    // MARK: - ServingSize
+
+    func testHouseholdParsing() {
+        XCTAssertEqual(ServingSize.parseHousehold("3 COOKIES")?.count, 3)
+        XCTAssertEqual(ServingSize.parseHousehold("3 COOKIES")?.unit, "cookies")
+        XCTAssertEqual(ServingSize.parseHousehold("1 cup (240ml)")?.unit, "cup")
+        XCTAssertEqual(ServingSize.parseHousehold("ABOUT 15 CHIPS")?.count, 15)
+        XCTAssertEqual(ServingSize.parseHousehold("1/2 cup")?.count, 0.5)
+        XCTAssertEqual(ServingSize.parseHousehold("1 1/2 cups")?.count, 1.5)
+        XCTAssertEqual(ServingSize.parseHousehold("1½ cups")?.count, 1.5)
+        XCTAssertEqual(ServingSize.parseHousehold("2 TBSP")?.unit, "tbsp")
+        XCTAssertNil(ServingSize.parseHousehold("container"), "no leading quantity")
+        XCTAssertNil(ServingSize.parseHousehold("1 serving"), "a serving is not a household unit")
+        XCTAssertNil(ServingSize.parseHousehold(nil))
+        XCTAssertNil(ServingSize.parseHousehold(""))
+    }
+
+    func testServingEquivalenceInCookies() {
+        let s = ServingSize(grams: 51, householdText: "3 cookies")
+        XCTAssertEqual(s.oneServingText, "1 serving = 3 cookies (51 g)")
+        XCTAssertEqual(s.portionText(forGrams: 34), "≈ 0.7 servings · 2 cookies (34 g)")
+        XCTAssertEqual(s.portionText(forGrams: 17), "≈ 0.3 servings · 1 cookie (17 g)")
+        XCTAssertEqual(s.portionText(forGrams: 42), "≈ 0.8 servings · 2½ cookies (42 g)")
+        XCTAssertEqual(s.portionText(forGrams: 2), "≈ 0.0 servings · <½ cookie (2 g)")
+    }
+
+    func testServingEquivalenceInMeasuresAndContainers() {
+        let cup = ServingSize(grams: 245, householdText: "1 cup (245g)")
+        XCTAssertEqual(cup.portionText(forGrams: 163), "≈ 0.7 servings · ⅔ cup (163 g)")
+        XCTAssertEqual(cup.portionText(forGrams: 368), "≈ 1.5 servings · 1½ cups (368 g)")
+        XCTAssertEqual(cup.portionText(forGrams: 343), "≈ 1.4 servings · 1.4 cups (343 g)")
+        let tub = ServingSize(grams: 170, householdText: "1 CONTAINER")
+        XCTAssertEqual(tub.portionText(forGrams: 340), "≈ 2.0 servings · 2 containers (340 g)")
+        XCTAssertEqual(tub.oneServingText, "1 serving = 1 container (170 g)")
+        let tbsp = ServingSize(grams: 32, householdText: "2 tbsp")
+        XCTAssertEqual(tbsp.portionText(forGrams: 48), "≈ 1.5 servings · 3 tbsp (48 g)")
+        let plain = ServingSize(grams: 170, householdText: nil)
+        XCTAssertEqual(plain.portionText(forGrams: 120), "≈ 0.7 servings (120 g)")
+        XCTAssertEqual(plain.oneServingText, "1 serving = 170 g")
+    }
+
+    func testServingFromBrandRowAndLabelReading() {
+        XCTAssertEqual(chobani.serving?.grams, 170)
+        XCTAssertEqual(chobani.serving?.count, 1)
+        XCTAssertEqual(chobani.serving?.unit, "container")
+        let ounces = BrandedFood(fdcId: 1, description: "X", brandOwner: nil, brandName: nil, gtinUpc: nil,
+                                 servingSize: 1, servingSizeUnit: "oz", householdServingFullText: "1 bar",
+                                 nutrition: NutritionPer100g(foodName: "x", calories: 1, protein: 0, carbohydrates: 0, fat: 0, fiber: 0))
+        XCTAssertNil(ounces.serving, "a non-metric FDC serving unit is not converted")
+        var reading = LabelReading(found: true, productName: nil, brand: nil, servingSizeText: "1 cup (245g)",
+                                   servingSizeGrams: 245, servingSizeML: nil, perServing: nil, per100: nil,
+                                   per100Basis: nil, notes: nil)
+        XCTAssertEqual(reading.serving?.unit, "cup")
+        XCTAssertEqual(reading.serving?.grams, 245)
+        reading.servingSizeGrams = nil
+        XCTAssertNil(reading.serving)
+    }
 }

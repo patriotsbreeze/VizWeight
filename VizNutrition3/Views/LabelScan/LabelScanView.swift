@@ -325,11 +325,13 @@ final class LabelScanCoordinator: ObservableObject {
 
         var label: NutritionPer100g? = nil
         var warnings: [String] = []
+        var serving: ServingSize? = nil
         if GeminiClient.isConfigured {
             do {
                 let result = try await labelService.extract(image: image, foodName: foodName)
                 label = result.nutrition
                 warnings = result.warnings
+                serving = result.reading.serving
             } catch {
                 warnings.append("Label reading failed: \(error.localizedDescription)")
             }
@@ -346,7 +348,8 @@ final class LabelScanCoordinator: ObservableObject {
         }
 
         if let outcome = NutritionLabelService.merge(label: label, labelWarnings: warnings,
-                                                     barcode: barcodeProduct, foodName: foodName) {
+                                                     barcode: barcodeProduct, foodName: foodName,
+                                                     serving: serving) {
             phase = .review(outcome)
         } else {
             phase = .failed(warnings.first

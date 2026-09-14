@@ -196,6 +196,11 @@ struct DetailIngredientRow: View {
                 Text("\(String(format: "%.0f", component.resolvedMassGrams))g · \(String(format: "%.0f", component.volumeCM3)) cm³ · density \(String(format: "%.2f", component.densityGPerCM3)) g/cm³")
                     .font(.caption)
                     .foregroundColor(.secondary)
+                if component.portionAdjusted {
+                    Label("Portion adjusted by you", systemImage: "slider.horizontal.3")
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                }
                 // Meals saved before provenance existed carry "" and show no
                 // caption — better than inventing a source after the fact.
                 if let source = NutritionSource(rawValue: component.nutritionSource) {

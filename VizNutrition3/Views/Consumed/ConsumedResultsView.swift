@@ -106,13 +106,28 @@ struct ConsumedResultsView: View {
                 .foregroundColor(.vizText)
 
             ForEach(vm.components) { comp in
-                ConsumedFoodRow(component: comp, onScanLabel: { labelScanFor = comp })
+                ConsumedFoodRow(
+                    component: comp,
+                    grams: Binding(
+                        get: { vm.components.first { $0.id == comp.id }?.consumedMassGrams ?? comp.consumedMassGrams },
+                        set: { vm.setConsumedMass($0, for: comp.id) }),
+                    serving: servingInfo(for: comp),
+                    onScanLabel: { labelScanFor = comp })
             }
         }
         .padding(20)
         .background(Color.vizCard)
         .cornerRadius(20)
         .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.vizBorder, lineWidth: 1))
+    }
+
+    /// The label serving the nutrition source knows for this food: the line
+    /// printed on a scanned panel first, else the Brand Database row picked on
+    /// the confirm screen, else the barcode hit behind the scan. Lets the
+    /// slider talk in that serving's own unit ("2 cookies") as well as grams.
+    private func servingInfo(for comp: ConsumedComponent) -> ServingSize? {
+        guard let res = vm.resolutions[comp.canonicalKey] else { return nil }
+        return res.labelScan?.servingSize ?? res.brandRow?.serving ?? res.labelScan?.barcodeProduct?.serving
     }
 
     // MARK: Additional information (served / leftover)
@@ -188,7 +203,8 @@ struct ConsumedResultsView: View {
                 fiber: c.consumedMacros.fiber,
                 nutritionSource: c.nutrition.source.rawValue,
                 matchedDescription: c.nutrition.matchedDescription ?? "",
-                sourceDetail: c.nutrition.sourceDetail ?? ""
+                sourceDetail: c.nutrition.sourceDetail ?? "",
+                portionAdjusted: c.portionAdjusted
             )
         }
 
@@ -216,10 +232,15 @@ struct ConsumedResultsView: View {
 }
 
 /// One food in the consumed results: name, grams, the Source caption that says
-/// which tier the numbers came from, any caveats, and a "Scan label" button to
-/// replace the profile with the product's printed Nutrition Facts.
+/// which tier the numbers came from, a portion slider to correct the grams,
+/// any caveats, and a "Scan label" button to replace the profile with the
+/// product's printed Nutrition Facts.
 struct ConsumedFoodRow: View {
     let component: ConsumedComponent
+    /// Consumed grams; writes go to `ConsumedViewModel.setConsumedMass`.
+    @Binding var grams: Double
+    /// The food's label serving, when the source knows one.
+    var serving: ServingSize? = nil
     let onScanLabel: () -> Void
 
     var body: some View {
@@ -236,7 +257,7 @@ struct ConsumedFoodRow: View {
                                   detail: component.nutrition.sourceDetail,
                                   description: component.nutrition.displayDescription)
                 }
-                Spacer()
+                Spacer(minLength: 8)
                 VStack(alignment: .trailing, spacing: 6) {
                     Text("\(component.consumedMacros.calories.tenthText) kcal")
                         .font(.system(size: 14, weight: .bold, design: .monospaced))
@@ -254,6 +275,11 @@ struct ConsumedFoodRow: View {
                     }
                 }
             }
+
+            PortionSlider(estimateGrams: component.estimatedConsumedMassGrams,
+                          grams: $grams,
+                          serving: serving)
+                .padding(.top, 2)
 
             if component.nutrition.isEstimate {
                 ConfidenceBadge(
