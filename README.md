@@ -8,6 +8,7 @@ Validated against per-food gram-scale ground truth across five weighed sessions 
 
 - [Requirements](#requirements)
 - [Setup](#setup) · [Running tests](#running-tests)
+- [Distribution (TestFlight)](#distribution-testflight)
 - [Using the app](#using-the-app)
 - [How it works (pipeline)](#how-it-works-pipeline)
 - [Validation results](#validation-results)
