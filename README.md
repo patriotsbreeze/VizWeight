@@ -1,8 +1,18 @@
 # VizNutrition3
 
-An iOS app that estimates the calories and macros of a meal by **3D-scanning it with the iPhone's LiDAR sensor**. It measures each food's volume from a guided depth scan, identifies the foods with a vision model, converts volume → mass with a food-density database fused with an LLM portion estimate (optionally anchored by a kitchen-scale weight), and looks up nutrition from USDA/CoFID data with inedible-part (refuse) correction.
+An iOS app that estimates the calories and macros of a meal by **3D-scanning it with the iPhone's LiDAR sensor**. It measures each food's volume from a guided depth scan, identifies the foods with a vision model, converts volume → mass with a food-density database fused with an LLM portion estimate (optionally anchored by a kitchen-scale weight), and looks up nutrition from USDA FoodData Central (generic and Branded Foods), a scanned Nutrition Facts label, a grounded web search, or the bundled CoFID data, with inedible-part (refuse) correction. Each food's portion can then be corrected on a slider before the meal is saved.
 
 Validated against per-food gram-scale ground truth across five weighed sessions (see [Validation](#validation-results)). On the three sessions scored against the current build (17 plates, 40 foods per arm), the scale-anchored mode measures a **median 11.3% per-food gram error and 7.8% per-plate calorie error**; the no-scale photo-only mode **beats a commercial photo-calorie app on grams** (20.0% vs 29.0%, p = 0.009) but **not on plate calories**, where the two are statistically indistinguishable.
+
+## Contents
+
+- [Requirements](#requirements)
+- [Setup](#setup) · [Running tests](#running-tests)
+- [Using the app](#using-the-app)
+- [How it works (pipeline)](#how-it-works-pipeline)
+- [Validation results](#validation-results)
+- [Known gaps](#known-gaps)
+- [Project layout](#project-layout)
 
 ## Requirements
 
