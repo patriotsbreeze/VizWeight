@@ -304,7 +304,8 @@ VizNutrition3/
 ├── App/            Entry point, tabs, color tokens (AppState itself is unused)
 ├── Models/         PointCloud, ScanQuality (capture modes + guidance copy),
 │                   MealEntry/FoodComponent (SwiftData), nutrition types
-│                   (NutritionSource provenance), FoodResolution (brand hint / overrides)
+│                   (NutritionSource provenance), FoodResolution (brand hint / overrides),
+│                   ServingSize (label serving → the "≈ 0.7 servings" spelling)
 ├── Services/       LiDAR capture, food ID + portion estimation (Gemini),
 │                   masks (Vision), density DB, nutrition (USDA/CoFID),
 │                   FoodMatchService (LLM row adjudication), MealAnalyzer,
@@ -316,13 +317,16 @@ VizNutrition3/
 │                   HeightMapVolume, BayesianOptimizer,
 │                   PhotoOnlyFusion (+ H2 allocate), RefuseAdjustment
 ├── ViewModels/     Consumed (live), Scan, History; Results (orphaned)
-├── Views/          Home, Scanning, Consumed, History, LabelScan (AVFoundation camera
-│                   + Vision barcode watcher + review sheet); Results/Input (orphaned,
-│                   but FoodConfirmView, BrandedProductPickerView and SourceCaption live here)
+├── Views/          Home, Scanning, History, LabelScan (AVFoundation camera
+│                   + Vision barcode watcher + review sheet); Consumed holds the
+│                   shipping flow (ConsumedFlowView, ConsumedResultsView,
+│                   PortionSliderView); Results/Input (orphaned, but FoodConfirmView,
+│                   BrandedProductPickerView and SourceCaption live here)
 └── Resources/      Bundled density/nutrition datasets, Metal shaders
-VizNutrition3Tests/ Unit tests — 165 pre-brand, plus BrandedFoodTests, NutritionLabelParsingTests,
-                    WebNutritionSearchTests and FoodResolutionTests; golden-vector pins for
-                    fusion/allocation and the opt-in networked PipelineScoringTests (RUN_SCORING=1)
+VizNutrition3Tests/ 234 tests across 15 files — 165 pre-brand, plus BrandedFoodTests (19),
+                    FoodResolutionTests (25), NutritionLabelParsingTests (16) and
+                    WebNutritionSearchTests (9); golden-vector pins for fusion/allocation
+                    and the opt-in networked PipelineScoringTests (RUN_SCORING=1)
 scripts/            Data regeneration, workbook builders, paired significance
                     tests, and simulate_photoonly_fusion.py (reference
                     implementation & validation replay gates)
