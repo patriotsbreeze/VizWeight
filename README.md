@@ -27,6 +27,8 @@ Validated against per-food gram-scale ground truth across five weighed sessions 
 
    > ⚠️ Do **not** run `xcodegen generate`. `project.yml` only describes the app target; regenerating the project drops the hand-maintained `VizNutrition3Tests` target from the project file.
 
+   Adding a Swift file means four hand edits to `project.pbxproj` — a `PBXFileReference`, a `PBXBuildFile`, a `children` entry in the right group, and a line in the target's `PBXSourcesBuildPhase` — or adding it through Xcode's File ▸ Add Files, which does the same. A file that is only on disk compiles nowhere and fails silently.
+
 2. **Create the API config.** The file `VizNutrition3/Config/APIConfig.swift` is gitignored (it holds secrets) and must be created by hand. These are exactly the fields the code reads:
 
    ```swift
@@ -339,8 +341,8 @@ VizNutrition3Tests/ 234 tests across 15 files — 165 pre-brand, plus BrandedFoo
                     FoodResolutionTests (25), NutritionLabelParsingTests (16) and
                     WebNutritionSearchTests (9); golden-vector pins for fusion/allocation
                     and the opt-in networked PipelineScoringTests (RUN_SCORING=1)
-scripts/            Data regeneration, workbook builders, paired significance
-                    tests, and simulate_photoonly_fusion.py (reference
-                    implementation & validation replay gates)
+scripts/            Dataset converters (convert_cofid.py, convert_fao_density.py,
+                    convert_sr_refuse.py). The workbook builders, paired tests and
+                    simulate_photoonly_fusion.py cited above are not checked in.
 validation_data/    Ground-truth sessions: raw PDFs, per-date CSVs, workbooks
 ```
