@@ -65,6 +65,104 @@ Note that Gemini row adjudication frequently exceeds `FoodMatchService`'s 12 s t
 
 If the simulator refuses to launch the app with a "Security policy issue" / `RequestDenied`, the CLI build came out unsigned (no matching signing identity for the project's team) — append `CODE_SIGN_IDENTITY=-` to the command for an ad-hoc signature, and wipe `~/Library/Developer/Xcode/DerivedData/VizNutrition3-*` first if an older unsigned product lingers.
 
+## Distribution (TestFlight)
+
+The app ships to internal testers through TestFlight. Two things about this are not obvious:
+
+**App Store Connect's web UI cannot accept a binary, and its REST API cannot create an app record.**
+Uploading is `xcrun altool` (or Xcode Organizer / Transporter); creating the record is the web UI only
+(`POST /v1/apps` returns `FORBIDDEN_ERROR` — "The resource 'apps' does not allow 'CREATE'"). So the
+first release of any new bundle id has one unavoidable manual step: **Apps → (+) → New App**, bound to
+an App ID already registered under *Certificates, Identifiers & Profiles*. Everything after that is
+scriptable.
+
+**No distribution certificate has to exist up front.** Passing `-allowProvisioningUpdates` together with
+an App Store Connect API key lets Xcode mint the Apple Distribution certificate and the App Store
+provisioning profile on demand. The certificate it creates is *cloud managed*, which is why it does not
+appear in `security find-identity` or in `GET /v1/certificates`.
+
+Put the API key at `~/.appstoreconnect/private_keys/AuthKey_<KEY_ID>.p8` — `altool` resolves it from
+that path by Key ID. The Issuer ID is on the same page the key came from: **Users and Access →
+Integrations → App Store Connect API**. A key with the **Admin** role can do everything below.
+
+```bash
+KEY_ID=<your key id>
+ISSUER=<your issuer id>
+
+# 1. Archive. Signs with Apple Development -- that is expected; the archive is
+#    only a container and exportArchive re-signs it for distribution.
+xcodebuild -project VizNutrition3.xcodeproj -scheme VizNutrition3 \
+  -configuration Release -destination 'generic/platform=iOS' \
+  -archivePath build/VizNutrition3.xcarchive \
+  -allowProvisioningUpdates \
+  -authenticationKeyPath ~/.appstoreconnect/private_keys/AuthKey_$KEY_ID.p8 \
+  -authenticationKeyID $KEY_ID -authenticationKeyIssuerID $ISSUER \
+  archive
+
+# 2. Export. This is the step that needs the distribution cert + App Store
+#    profile, and the step that creates them if they are missing.
+xcodebuild -exportArchive -archivePath build/VizNutrition3.xcarchive \
+  -exportOptionsPlist ExportOptions.plist -exportPath build/export \
+  -allowProvisioningUpdates \
+  -authenticationKeyPath ~/.appstoreconnect/private_keys/AuthKey_$KEY_ID.p8 \
+  -authenticationKeyID $KEY_ID -authenticationKeyIssuerID $ISSUER
+
+# 3. Validate, then upload. Always validate first -- it catches Info.plist and
+#    entitlement problems in seconds, before a multi-minute transfer.
+xcrun altool --validate-app -f build/export/VizNutrition3.ipa -t ios \
+  --apiKey $KEY_ID --apiIssuer $ISSUER
+xcrun altool --upload-app   -f build/export/VizNutrition3.ipa -t ios \
+  --apiKey $KEY_ID --apiIssuer $ISSUER
+```
+
+`ExportOptions.plist`:
+
+```xml
+<plist version="1.0"><dict>
+  <key>method</key>                       <string>app-store-connect</string>
+  <key>teamID</key>                       <string>6W86YZ8F9A</string>
+  <key>signingStyle</key>                 <string>automatic</string>
+  <key>uploadSymbols</key>                <true/>
+  <key>destination</key>                  <string>export</string>
+  <key>manageAppVersionAndBuildNumber</key><false/>
+</dict></plist>
+```
+
+`manageAppVersionAndBuildNumber` is `false` on purpose — left at the default, Xcode silently rewrites
+the build number during export and the number you shipped stops matching `Info.plist`.
+
+A correct export reports `"Cloud Managed Apple Distribution"` with `get-task-allow = false` and
+`beta-reports-active = true` in `build/export/DistributionSummary.plist`. A `get-task-allow` of `true`
+means a development profile got embedded and the upload will be rejected.
+
+Then, once the build finishes processing (usually a few minutes, `processingState` goes to `VALID`),
+attach it to an internal group:
+
+```bash
+# betaGroups POST creates an internal group; the builds relationship attaches a build.
+POST /v1/betaGroups                                  {"attributes":{"name":"Internal Testers","isInternalGroup":true}, app: <app id>}
+POST /v1/betaGroups/<group id>/relationships/builds  {"data":[{"type":"builds","id":"<build id>"}]}
+```
+
+Internal testing needs **no Beta App Review**, unlike external testing. Internal testers must already be
+Users on the App Store Connect team (up to 100, on up to 30 devices each), and builds expire 90 days
+after upload.
+
+Things that will bite:
+
+- **Build numbers must be unique and increasing per `CFBundleShortVersionString`.** `CFBundleVersion`
+  lives only in `Info.plist` here — there is no `CURRENT_PROJECT_VERSION`/`MARKETING_VERSION` in
+  `project.pbxproj` — so bump it by hand in that file before every upload.
+- **`ITSAppUsesNonExemptEncryption` must be in `Info.plist`.** Without it every build parks at "Missing
+  Compliance" and reaches nobody until the export-compliance questions are answered by hand, per build.
+  Note it is only read from the file: the target sets `GENERATE_INFOPLIST_FILE = NO`, so the
+  `INFOPLIST_KEY_ITSAppUsesNonExemptEncryption` build setting is ignored.
+- **Warning `90984` on every upload is expected** — "`arkit` … isn't supported in visionOS". It is
+  correct: this is an iOS-only app and the warning just says it will not be offered on Vision Pro.
+- **`altool`'s exit code is unreliable when piped.** Read the log for `UPLOAD SUCCEEDED`; a transfer that
+  dies mid-flight (`-1009 The Internet connection appears to be offline`) has been observed still
+  reporting exit 0 through a pipeline. Confirm the build actually arrived before assuming success.
+
 ## Using the app
 
 The Home tab offers **two modes**, both of which run the before/after "Track Consumed" flow. Every flow includes a **food-confirmation step** — always check the identified names, since a misidentified food is the single largest error source.
