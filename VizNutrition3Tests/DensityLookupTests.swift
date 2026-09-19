@@ -175,6 +175,176 @@ final class ConsumedNoWeightMathTests: XCTestCase {
     }
 }
 
+/// Pins the serving-anchor overlay on the no-scale fused masses
+/// (`anchoredConsumedMasses`) and the helpers behind the `anchoring` gate.
+/// Nil anchor vectors must take the legacy path EXACTLY — a plate with no
+/// branded/label item is byte-identical to the previous build.
+@MainActor
+final class ServingAnchorAttributionTests: XCTestCase {
+
+    private func component(_ name: String, volume: Double, density: Double?) -> FoodComponentResult {
+        FoodComponentResult(
+            food: FoodIdentification(
+                name: name,
+                normalizedBoundingBox: CGRect(x: 0, y: 0, width: 1, height: 1),
+                isGranular: false
+            ),
+            volumeCM3: volume,
+            densityEntry: density.map {
+                DensityEntry(name: name, density_mean: $0, density_min: $0 * 0.8, density_max: $0 * 1.2,
+                             variance: 0.01, algorithm: "voxel", aliases: nil)
+            }
+        )
+    }
+
+    private let vm = ConsumedViewModel()
+
+    func testNoScaleOverlayLeavesUnanchoredItemsUntouched() {
+        let r = vm.anchoredConsumedMasses(fusedServed: [80, 120, 50], fusedConsumed: [60, 100, 50],
+                                          anchoredServed: [34, nil, nil], anchoredEaten: [22.67, nil, nil])
+        XCTAssertEqual(r.served, [34, 120, 50])
+        XCTAssertEqual(r.consumed, [22.67, 100, 50], "no shared total on a no-scale plate: the others do not move at all")
+        // All-nil anchors: exact passthrough.
+        let p = vm.anchoredConsumedMasses(fusedServed: [80, 120], fusedConsumed: [60, 100],
+                                          anchoredServed: [nil, nil], anchoredEaten: [nil, nil])
+        XCTAssertEqual(p.served, [80, 120])
+        XCTAssertEqual(p.consumed, [60, 100])
+        // Short anchor vectors never index out of range.
+        let short = vm.anchoredConsumedMasses(fusedServed: [80, 120], fusedConsumed: [60, 100],
+                                              anchoredServed: [34], anchoredEaten: [])
+        XCTAssertEqual(short.served, [34, 120])
+        XCTAssertEqual(short.consumed[0], 34 * 0.75, accuracy: 1e-9)
+        XCTAssertEqual(short.consumed[1], 100)
+    }
+
+    func testNoScaleOverlayUsesFusedFractionAndGuardsZero() {
+        // Served anchored, leftovers present but uncounted → served × the fused eaten fraction.
+        let r = vm.anchoredConsumedMasses(fusedServed: [80], fusedConsumed: [60], anchoredServed: [34], anchoredEaten: [nil])
+        XCTAssertEqual(r.served[0], 34)
+        XCTAssertEqual(r.consumed[0], 34 * 0.75, accuracy: 1e-9)
+        // Fraction clamps: consumed above served → 1, negative → 0.
+        XCTAssertEqual(vm.anchoredConsumedMasses(fusedServed: [50], fusedConsumed: [70], anchoredServed: [34], anchoredEaten: [nil]).consumed[0], 34)
+        XCTAssertEqual(vm.anchoredConsumedMasses(fusedServed: [50], fusedConsumed: [-5], anchoredServed: [34], anchoredEaten: [nil]).consumed[0], 0)
+        // Zero or non-finite fused served → fraction 1, never NaN.
+        let zero = vm.anchoredConsumedMasses(fusedServed: [0], fusedConsumed: [0], anchoredServed: [34], anchoredEaten: [nil])
+        XCTAssertEqual(zero.consumed[0], 34)
+        let nan = vm.anchoredConsumedMasses(fusedServed: [.nan], fusedConsumed: [.nan], anchoredServed: [34], anchoredEaten: [nil])
+        XCTAssertEqual(nan.consumed[0], 34)
+        XCTAssertFalse(nan.consumed[0].isNaN)
+        let inf = vm.anchoredConsumedMasses(fusedServed: [.infinity], fusedConsumed: [10], anchoredServed: [34], anchoredEaten: [nil])
+        XCTAssertEqual(inf.consumed[0], 0, "10 / ∞ = 0 eaten fraction")
+    }
+
+    func testAnchoringGateIsFalseWithoutBrandedItems() {
+        let egg = FoodIdentification(name: "zz-test-egg",
+                                     normalizedBoundingBox: CGRect(x: 0, y: 0, width: 0.5, height: 0.5), isGranular: false)
+        let yogurt = FoodIdentification(name: "zz-test-yogurt",
+                                        normalizedBoundingBox: CGRect(x: 0.5, y: 0, width: 0.5, height: 0.5), isGranular: false)
+        let usda = NutritionPer100g(foodName: "yogurt", calories: 59, protein: 10, carbohydrates: 3.6, fat: 0.7, fiber: 0,
+                                    fdcId: 170903, matchedDescription: "Yogurt, Greek, plain, nonfat")
+        let label = NutritionPer100g(foodName: "x", calories: 480, protein: 5, carbohydrates: 70, fat: 20, fiber: 2,
+                                     matchedDescription: "Chocolate Sandwich Cookies", source: .nutritionLabel, sourceDetail: "Oreo")
+        let losingScan = LabelScanOutcome(nutrition: label, warnings: [], productName: "Chocolate Sandwich Cookies",
+                                          barcodeProduct: nil, servingSize: ServingSize(grams: 34, householdText: "3 cookies"))
+        // A plain food plus a generic USDA suggestion that beat a carried scan: nothing anchors.
+        vm.confirmBeforeFoods([
+            ConfirmedFood(food: egg, resolution: FoodResolution(chosenName: egg.name)),
+            ConfirmedFood(food: yogurt, resolution: FoodResolution(chosenName: yogurt.name, override: usda,
+                                                                   labelScan: losingScan, overrideSource: .suggestion)),
+        ])
+        let resolutions = [egg, yogurt].map { vm.resolutions[vm.canonicalKey($0.name)] }
+        XCTAssertNotNil(resolutions[1]?.labelScan, "the losing scan is carried…")
+        XCTAssertFalse(ServingAnchoredMass.gate(resolutions), "…but never flips the gate")
+        XCTAssertFalse(ServingAnchoredMass.gate([nil, nil]))
+
+        // A Branded row whose serving is not metric (oz) has nothing to anchor with either.
+        let ounces = BrandedFood(fdcId: 1, description: "X", brandOwner: nil, brandName: nil, gtinUpc: nil,
+                                 servingSize: 1, servingSizeUnit: "oz", householdServingFullText: "1 bar",
+                                 nutrition: NutritionPer100g(foodName: "x", calories: 1, protein: 0, carbohydrates: 0, fat: 0, fiber: 0))
+        XCTAssertFalse(ServingAnchoredMass.gate([FoodResolution(chosenName: "bar", override: ounces.nutrition,
+                                                                brandRow: ounces, overrideSource: .brandRow)]))
+
+        // The same plate with the scan winning on the yogurt opens the gate.
+        vm.confirmBeforeFoods([
+            ConfirmedFood(food: egg, resolution: FoodResolution(chosenName: egg.name)),
+            ConfirmedFood(food: yogurt, resolution: FoodResolution(chosenName: yogurt.name, override: label,
+                                                                   labelScan: losingScan, overrideSource: .scan)),
+        ])
+        XCTAssertTrue(ServingAnchoredMass.gate([egg, yogurt].map { vm.resolutions[vm.canonicalKey($0.name)] }))
+    }
+
+    func testDensitySwapNeverMovesUnanchoredFusedMasses() {
+        // Every prior 0.9. The label says the first item is "1 cup (30g)" →
+        // ρ 0.127: its llm/ρ balloons, its delta collapses, and a plate-wide
+        // fusion would drop the shared base-plane bias from 11.1 cm³ to 0 —
+        // lifting BOTH unanchored items (80 → 89.1 g, 124.6 → 133.7 g).
+        func input(_ v: Double, _ rho: Double, _ llm: Double) -> PhotoOnlyFusion.ItemInput {
+            PhotoOnlyFusion.ItemInput(volumeCM3: v, densityMean: rho, volumeMeasured: true, llmGrams: llm, densityMax: rho * 1.15)
+        }
+        let legacy = [input(200, 0.9, 30), input(100, 0.9, 80), input(150, 0.9, 120)]
+        let swapped = [input(200, 0.127, 30), legacy[1], legacy[2]]
+        let legacyFused = PhotoOnlyFusion.fuse(items: legacy)
+        let naive = PhotoOnlyFusion.fuse(items: swapped)
+        XCTAssertEqual(legacyFused[1].massGrams, 80.0, accuracy: 0.01, "bias 11.1 cm³: V' 88.9 × 0.9 = 80 g, LLM 80 g")
+        XCTAssertEqual(legacyFused[2].massGrams, 124.57, accuracy: 0.01)
+        XCTAssertEqual(naive[1].massGrams, 89.11, accuracy: 0.01, "the coupling this guards against is real…")
+        XCTAssertEqual(naive[2].massGrams, 133.67, accuracy: 0.01, "…on every unanchored item")
+
+        let isolated = ConsumedViewModel.fuseIsolatingDensitySwaps(items: swapped, legacyItems: legacy)
+        XCTAssertEqual(isolated.count, 3)
+        for i in 1...2 {
+            XCTAssertEqual(isolated[i].massGrams, legacyFused[i].massGrams, "unanchored item \(i) is byte-identical to the unanchored plate")
+            XCTAssertEqual(isolated[i].lowConfidence, legacyFused[i].lowConfidence)
+            XCTAssertEqual(isolated[i].usedLLM, legacyFused[i].usedLLM)
+            XCTAssertEqual(isolated[i].debug, legacyFused[i].debug)
+        }
+        XCTAssertEqual(isolated[0].massGrams, naive[0].massGrams, "the swapped item is fused at its own density")
+        XCTAssertEqual(isolated[0].massGrams, 28.86, accuracy: 0.01)
+        XCTAssertEqual(isolated[0].debug, naive[0].debug)
+
+        // Nil legacy — no anchoring — is the single pre-anchor call, exactly.
+        let single = ConsumedViewModel.fuseIsolatingDensitySwaps(items: legacy, legacyItems: nil)
+        // Identical priors both ways: nothing swapped, the plain fuse.
+        let same = ConsumedViewModel.fuseIsolatingDensitySwaps(items: legacy, legacyItems: legacy)
+        for i in 0..<3 {
+            XCTAssertEqual(single[i].massGrams, legacyFused[i].massGrams)
+            XCTAssertEqual(single[i].debug, legacyFused[i].debug)
+            XCTAssertEqual(same[i].massGrams, legacyFused[i].massGrams)
+            XCTAssertEqual(same[i].debug, legacyFused[i].debug)
+        }
+        // A length mismatch cannot be aligned: the swapped plate stands alone.
+        let mismatch = ConsumedViewModel.fuseIsolatingDensitySwaps(items: swapped, legacyItems: Array(legacy.prefix(2)))
+        XCTAssertEqual(mismatch[1].massGrams, naive[1].massGrams)
+    }
+
+    func testAfterPieceCountsPoisonPartiallyCountedKeys() {
+        let counts = ConsumedViewModel.pieceCountsByKey(keys: ["cookies", "cookies", "bagel", "muffin", "apple"],
+                                                        counts: [2, 1, nil, 3, nil])
+        XCTAssertEqual(counts["cookies"], 3, "two counted segments of one food sum")
+        XCTAssertNil(counts["bagel"], "an uncounted segment poisons its key")
+        XCTAssertEqual(counts["muffin"], 3)
+        XCTAssertNil(counts["apple"])
+        XCTAssertEqual(counts.count, 2)
+        let partial = ConsumedViewModel.pieceCountsByKey(keys: ["cookies", "cookies"], counts: [2, nil])
+        XCTAssertNil(partial["cookies"], "a half-counted key is reported as uncounted, never as its partial sum")
+        XCTAssertEqual(ConsumedViewModel.pieceCountsByKey(keys: ["x"], counts: [0])["x"], 0, "zero is a real count")
+        XCTAssertTrue(ConsumedViewModel.pieceCountsByKey(keys: [], counts: []).isEmpty)
+    }
+
+    func testAfterScanShowsIsTheExactNegationOfTheLegacyFinishedTest() {
+        let after: [String: Double] = ["a": 5, "b": 0, "c": -1, "d": .nan, "e": .infinity]
+        for key in ["a", "b", "c", "d", "e", "missing"] {
+            let legacyFinished = (after[key] ?? 0) <= 0
+            XCTAssertEqual(ConsumedViewModel.afterScanShows(key, in: after), !legacyFinished, key)
+        }
+        XCTAssertTrue(ConsumedViewModel.afterScanShows("a", in: after))
+        XCTAssertFalse(ConsumedViewModel.afterScanShows("b", in: after))
+        XCTAssertFalse(ConsumedViewModel.afterScanShows("c", in: after))
+        XCTAssertTrue(ConsumedViewModel.afterScanShows("d", in: after), "NaN reads as present — not finished — exactly as before")
+        XCTAssertTrue(ConsumedViewModel.afterScanShows("e", in: after))
+        XCTAssertFalse(ConsumedViewModel.afterScanShows("missing", in: after))
+    }
+}
 /// Pins the home-screen mode metadata the two dropdown sections iterate over.
 final class ScanQualityMetadataTests: XCTestCase {
 
