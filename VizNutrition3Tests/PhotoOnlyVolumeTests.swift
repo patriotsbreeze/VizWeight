@@ -215,6 +215,9 @@ final class PhotoOnlyVolumeTests: XCTestCase {
 
     // MARK: - Slab bound on the local-support correction
 
+    // (SplitBranchTests, below, pin the branch bookkeeping `attributeDetailed`
+    // adds beside this arithmetic.)
+
     func testSlabBoundFloorsArtifactLoss() {
         // Raw 70 cm³, footprint 20 cm², base raised 12 mm → the raise can
         // remove at most 20 cm² × 1.2 cm × 1.2 slack = 28.8 cm³. A
@@ -253,5 +256,88 @@ final class PhotoOnlyVolumeTests: XCTestCase {
         let area = MealAnalyzer.footprintAreaCM2(of: boxCloud(a: 0.06, b: 0.04, h: 0.05))
         XCTAssertGreaterThanOrEqual(area, 23.9)
         XCTAssertLessThanOrEqual(area, 35.1)
+    }
+}
+
+/// `attributeDetailed` names the split arm that ACTUALLY ran — including the
+/// leftovers → proportional fallback and the zero-weight equal split — and
+/// the `attribute` wrapper returns exactly its masses.
+@MainActor
+final class SplitBranchTests: XCTestCase {
+
+    private let vm = ConsumedViewModel()
+
+    private func comp(_ name: String, volume: Double = 100) -> FoodComponentResult {
+        FoodComponentResult(
+            food: FoodIdentification(
+                name: name,
+                normalizedBoundingBox: CGRect(x: 0, y: 0, width: 1, height: 1),
+                isGranular: false),
+            volumeCM3: volume,
+            densityEntry: nil)
+    }
+
+    private lazy var before = [comp("zz-split-a"), comp("zz-split-b")]
+    private lazy var keyA = vm.canonicalKey("zz-split-a")
+    private lazy var keyB = vm.canonicalKey("zz-split-b")
+
+    func testAttributeDetailedReportsTheBranchThatActuallyRan() {
+        let fused = vm.attributeDetailed(before: before, afterVolByKey: [:], consumedMass: 100, hybrid: false,
+                                         fusedWeights: [75, 25])
+        XCTAssertEqual(fused.branch, .fusedProportional)
+        XCTAssertFalse(fused.hybrid)
+        XCTAssertEqual(fused.consumedMasses[0], 75, accuracy: 1e-9)
+
+        XCTAssertEqual(vm.attributeDetailed(before: before, afterVolByKey: [:], consumedMass: 100, hybrid: false).branch,
+                       .volumeProportional)
+        XCTAssertEqual(vm.attributeDetailed(before: before, afterVolByKey: [:], consumedMass: 100, hybrid: false,
+                                            fusedWeights: [0, 0]).branch,
+                       .volumeProportional, "degenerate fused weights fall back to volume × prior")
+
+        let leftovers = vm.attributeDetailed(before: before, afterVolByKey: [keyA: 50], consumedMass: 100, hybrid: true,
+                                             fusedWeights: [75, 25])
+        XCTAssertEqual(leftovers.branch, .leftoversHybrid)
+        XCTAssertTrue(leftovers.hybrid)
+        XCTAssertEqual(leftovers.consumedMasses[0], 100.0 / 3, accuracy: 1e-9, "50 cm³ eaten vs 100 → 1:2 by volume")
+
+        // The after scan shows everything still there: every leftover weight is
+        // zero and the split falls back — the branch must say which arm ran.
+        let fallback = vm.attributeDetailed(before: before, afterVolByKey: [keyA: 100, keyB: 100], consumedMass: 100,
+                                            hybrid: true, fusedWeights: [75, 25])
+        XCTAssertEqual(fallback.branch, .fusedProportional)
+        XCTAssertFalse(fallback.hybrid)
+        XCTAssertEqual(fallback.consumedMasses[0], 75, accuracy: 1e-9)
+        XCTAssertEqual(vm.attributeDetailed(before: before, afterVolByKey: [keyA: 100, keyB: 100], consumedMass: 100,
+                                            hybrid: true).branch,
+                       .volumeProportional)
+
+        // Nothing to weigh by at all: the scale total is divided evenly.
+        let zero = [comp("zz-split-a", volume: 0), comp("zz-split-b", volume: 0)]
+        let equal = vm.attributeDetailed(before: zero, afterVolByKey: [:], consumedMass: 100, hybrid: false)
+        XCTAssertEqual(equal.branch, .equalSplit)
+        XCTAssertEqual(equal.consumedMasses, [50, 50])
+        let equalViaHybrid = vm.attributeDetailed(before: zero, afterVolByKey: [:], consumedMass: 100, hybrid: true)
+        XCTAssertEqual(equalViaHybrid.branch, .equalSplit)
+        XCTAssertFalse(equalViaHybrid.hybrid)
+    }
+
+    func testAttributeWrapperEqualsAttributeDetailedMasses() {
+        let after = [keyA: 40.0]
+        for hybrid in [false, true] {
+            for fused in [nil, [75, 25], [0, 0], [75]] as [[Double]?] {
+                for anchored in [nil, [34, nil]] as [[Double?]?] {
+                    let eaten: [Double?]? = anchored == nil ? nil : [20, nil]
+                    let detailed = vm.attributeDetailed(before: before, afterVolByKey: after, consumedMass: 158,
+                                                        hybrid: hybrid, fusedWeights: fused,
+                                                        anchoredServed: anchored, anchoredEaten: eaten)
+                    let wrapped = vm.attribute(before: before, afterVolByKey: after, consumedMass: 158,
+                                               hybrid: hybrid, fusedWeights: fused,
+                                               anchoredServed: anchored, anchoredEaten: eaten)
+                    XCTAssertEqual(wrapped.consumedMasses, detailed.consumedMasses, "hybrid \(hybrid) fused \(String(describing: fused))")
+                    XCTAssertEqual(wrapped.hybrid, detailed.hybrid)
+                    XCTAssertEqual(wrapped.consumedMasses.reduce(0, +), 158, accuracy: 1e-9, "the scale total is always honoured")
+                }
+            }
+        }
     }
 }

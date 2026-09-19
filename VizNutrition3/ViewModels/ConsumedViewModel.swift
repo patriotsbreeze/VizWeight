@@ -1,6 +1,192 @@
 import SwiftUI
 import Combine
 
+/// Where one food's grams came from, recorded beside the number so a bad
+/// mass can be traced on the device and in History. Pure data, filled by
+/// `compute()`'s per-item loop from what the pipeline already produced —
+/// nothing here feeds back into a number. `MassLog` formats it, and
+/// `ConsumedResultsView.makeFoodComponent` persists it.
+struct MassDiagnostics: Equatable {
+    /// Volume estimator that produced the before volume ("topside", "mesh",
+    /// "hull", "heightmap"); "" when the frame did not record one.
+    var method = ""
+    /// The estimator's compact debug line (base, top, tris, pts …).
+    var volumeDebug = ""
+    var volumeCM3PhotoOnly = 0.0
+    var volumeMeasured = true
+    /// Density prior actually used (after any serving-derived swap), g/cm³.
+    var densityPrior = 0.0
+    /// Which tier the prior came from: "curated:<name>", "fao:<name>",
+    /// "aquacalc", "usda", "fallback", or "serving" when a label serving's
+    /// derived density replaced the chain's entry. "" when not recorded.
+    var densitySource = ""
+    /// The winning override and its serving line when a serving anchored
+    /// this item ("brandRow: 3 COOKIES (34g)"); "" otherwise.
+    var servingSource = ""
+    var llmGrams: Double? = nil
+    /// This item's mass out of `PhotoOnlyFusion` on the before frame — the
+    /// served grams on a no-scale plate, the split weight on a weighted one.
+    /// nil when no fusion ran (portion call failed on a weighted plate).
+    var fusedGrams: Double? = nil
+    /// The fusion blended the LLM portion estimate into `fusedGrams`.
+    var usedLLM = false
+    /// Either doubt flags the row: the serving anchor disagreed with every
+    /// other estimate by > 2.5×, or the fusion's geometry-vs-LLM gate fired.
+    var lowConfidence = false
+    /// What set the grams: "scale", "llm", "serving" or "none".
+    var anchor = "none"
+    /// The weighted split arm that ran; nil on a no-scale plate, which has
+    /// no shared total to split. Typed rather than named so that
+    /// `MassLog.impliedText` switches over it exhaustively — a branch it
+    /// cannot name is a compile error, never a silently wrong denominator.
+    var splitBranch: SplitBranch? = nil
+    /// True when a countable label serving set this item's grams.
+    var anchored = false
+}
+
+/// Which arm of the weighted split produced the per-item masses. Reported by
+/// `ConsumedViewModel.attributeDetailed` as the branch that ACTUALLY ran: a
+/// leftovers request whose weights all came out zero falls back to a
+/// proportional split and must say so, or the implied-density reading in
+/// the log would name the wrong denominator.
+enum SplitBranch: String, Equatable {
+    /// Proportional to the H2 fused masses (geometry × LLM portion estimate).
+    case fusedProportional
+    /// Proportional to before-volume × density prior (no usable fusion).
+    case volumeProportional
+    /// Per-food leftovers: (before − after volume) × prior, or counted pieces.
+    case leftoversHybrid
+    /// Every weight was zero: the scale total divided evenly.
+    case equalSplit
+}
+
+/// The on-device mass provenance lines — one `[Mass]` per component and one
+/// `[Plate]` per plate, printed for EVERY plate so a bad gram count can be
+/// traced without a tethered console. Pure formatting over the diagnostics
+/// and the plate totals; nothing here changes a number.
+enum MassLog {
+
+    /// `[Mass] <name> · <method> · V · pvol · Vafter · ρ <prior> <source> ·
+    /// llm · fused · served · final · flags · anchor · split · implied`.
+    /// Missing values print as `-` rather than a misleading 0.
+    static func massLine(
+        name: String,
+        volumeCM3: Double,
+        volumeAfterCM3: Double,
+        servedGrams: Double,
+        finalGrams: Double,
+        itemFinished: Bool,
+        diagnostics d: MassDiagnostics
+    ) -> String {
+        var flags: [String] = []
+        if d.usedLLM { flags.append("LLM") }
+        if d.lowConfidence { flags.append("LOW") }
+        if !d.volumeMeasured { flags.append("NOVOL") }
+        if itemFinished { flags.append("FIN") }
+        if d.anchored { flags.append("ANCH") }
+        let fields = [
+            "[Mass] \(name)",
+            dash(d.method),
+            "V \(one(volumeCM3))",
+            "pvol \(d.volumeCM3PhotoOnly > 0 ? one(d.volumeCM3PhotoOnly) : "-")",
+            "Vafter \(one(volumeAfterCM3))",
+            "ρ \(String(format: "%.3f", d.densityPrior)) \(dash(d.densitySource))",
+            "llm \(d.llmGrams.map(one) ?? "-")",
+            "fused \(d.fusedGrams.map(one) ?? "-")",
+            "served \(one(servedGrams))",
+            "final \(one(finalGrams))",
+            "flags \(flags.isEmpty ? "-" : flags.joined(separator: ","))",
+            "anchor \(d.anchor)",
+            "split \(d.splitBranch?.rawValue ?? "-")",
+            "implied \(impliedText(finalGrams: finalGrams, volumeCM3: volumeCM3, diagnostics: d))"
+        ]
+        return fields.joined(separator: " · ")
+    }
+
+    /// The implied-density term with its denominator stated, so a reader
+    /// never mistakes a prior echoed back for a measurement. `final ÷ V` is
+    /// informative only when the grams came from somewhere other than
+    /// V × prior: a scale-, LLM- or serving-anchored item, a proportional
+    /// split by the fused masses, or an equal split (C ÷ n is independent of
+    /// V). Every other case prints the rule, not a number, and each rule
+    /// names its own factor: a volume-proportional split returns
+    /// prior × (C ÷ Σw) for every item — ONE k shared by the whole plate —
+    /// and the leftovers split does the same over ΔV (mass ÷ ΔV = ρ · C ÷ Σw);
+    /// a no-scale item the LLM never touched has no split at all — its grams
+    /// are V × prior minus the after frame's V × prior, so final ÷ V is
+    /// prior × (1 − Vafter ÷ V), a factor that differs per item and must
+    /// not read as the plate-wide k. (An LLM blend on the after frame alone
+    /// perturbs it, but the term is still the prior echoed back.)
+    static func impliedText(finalGrams: Double, volumeCM3: Double, diagnostics d: MassDiagnostics) -> String {
+        func ratio() -> String {
+            volumeCM3 > 0
+                ? String(format: "%.2f g/cm³ (final/V)", finalGrams / volumeCM3)
+                : "- (V 0)"
+        }
+        if d.anchored || d.anchor == "llm" || d.anchor == "serving" { return ratio() }
+        switch d.splitBranch {
+        case .fusedProportional?, .equalSplit?:
+            return ratio()
+        case .volumeProportional?:
+            return "=prior×k (over V)"
+        case .leftoversHybrid?:
+            return "=prior×k (over ΔV)"
+        case nil:
+            return "=prior×(1−Vafter/V)"
+        }
+    }
+
+    /// `[Plate] mode · scale b→a g|scale - · ate · items · ΣV · Σpvol · ΣΔV ·
+    /// Σserved · hybrid Y|N · split · fusion · implied ate/ΣΔV`.
+    static func plateLine(
+        mode: String,
+        scale: (before: Double, after: Double)?,
+        ateGrams: Double,
+        items: Int,
+        volumeCM3: Double,
+        photoVolumeCM3: Double,
+        volumeEatenCM3: Double,
+        servedGrams: Double,
+        hybrid: Bool,
+        splitBranch: SplitBranch?,
+        fusion: PhotoOnlyFusionState
+    ) -> String {
+        let scaleText = scale.map { String(format: "scale %.0f→%.0f g", $0.before, $0.after) } ?? "scale -"
+        let implied = volumeEatenCM3 > 0
+            ? String(format: "%.2f g/cm³ (ate/ΣΔV)", ateGrams / volumeEatenCM3)
+            : "- (ΣΔV 0)"
+        let fields = [
+            "[Plate] mode \(mode)",
+            scaleText,
+            "ate \(one(ateGrams))",
+            "items \(items)",
+            "ΣV \(one(volumeCM3))",
+            "Σpvol \(one(photoVolumeCM3))",
+            "ΣΔV \(one(volumeEatenCM3))",
+            "Σserved \(one(servedGrams))",
+            "hybrid \(hybrid ? "Y" : "N")",
+            "split \(splitBranch?.rawValue ?? "-")",
+            "fusion \(fusionName(fusion))",
+            "implied \(implied)"
+        ]
+        return fields.joined(separator: " · ")
+    }
+
+    /// `PhotoOnlyFusionState` has no raw value (its cases are matched, never
+    /// serialised), so the log names them here.
+    static func fusionName(_ state: PhotoOnlyFusionState) -> String {
+        switch state {
+        case .none: return "none"
+        case .fused: return "fused"
+        case .fusedLowConfidence: return "fusedLowConfidence"
+        case .geometryOnly: return "geometryOnly"
+        }
+    }
+
+    private static func one(_ value: Double) -> String { String(format: "%.1f", value) }
+    private static func dash(_ text: String) -> String { text.isEmpty ? "-" : text }
+}
+
 /// One identified food's consumed/served breakdown for the "calories consumed"
 /// mode. Carries the per-100 g profile and edible fraction it was scaled with,
 /// so the results screen can re-derive the macros without re-running geometry:
@@ -31,6 +217,10 @@ struct ConsumedComponent: Identifiable {
     var warnings: [String]
     var consumedMacros: MealMacros
     var servedMacros: MealMacros
+    /// How a label serving anchored (or could anchor) this food's grams —
+    /// drives the pieces stepper and the provenance badges on the row.
+    var servingAnchor: ServingAnchor? = nil
+    var diagnostics = MassDiagnostics()
 
     init(id: UUID = UUID(),
          name: String,
@@ -44,7 +234,9 @@ struct ConsumedComponent: Identifiable {
          itemFinished: Bool,
          nutrition: NutritionPer100g,
          edibleFraction: Double,
-         warnings: [String] = []) {
+         warnings: [String] = [],
+         servingAnchor: ServingAnchor? = nil,
+         diagnostics: MassDiagnostics = MassDiagnostics()) {
         self.id = id
         self.name = name
         self.foodName = foodName
@@ -58,6 +250,8 @@ struct ConsumedComponent: Identifiable {
         self.nutrition = nutrition
         self.edibleFraction = edibleFraction
         self.warnings = warnings
+        self.servingAnchor = servingAnchor
+        self.diagnostics = diagnostics
         let m = Self.macros(nutrition: nutrition, edibleFraction: edibleFraction,
                             consumedMassGrams: consumedMassGrams, servedMassGrams: servedMassGrams,
                             itemFinished: itemFinished)
@@ -106,6 +300,14 @@ struct ConsumedComponent: Identifiable {
                             itemFinished: itemFinished)
         c.consumedMacros = m.consumed
         c.servedMacros = m.served
+        return c
+    }
+
+    /// Same masses and profile, new anchor (a serving learned after
+    /// `compute()`). Keeps `id` so the results row stays put.
+    func withServingAnchor(_ anchor: ServingAnchor?) -> ConsumedComponent {
+        var c = self
+        c.servingAnchor = anchor
         return c
     }
 }
@@ -170,6 +372,7 @@ final class ConsumedViewModel: ObservableObject {
     private let analyzer = MealAnalyzer()
     private let nutritionService = NutritionService()
     private let portionService = PortionEstimationService()
+    private let pieceCountService = PieceCountService()
 
     // MARK: - Flow advancement
 
@@ -207,25 +410,29 @@ final class ConsumedViewModel: ObservableObject {
         }
     }
 
+    private func mergeResolution(_ new: FoodResolution, forKey key: String) {
+        resolutions[key] = Self.mergeResolution(existing: resolutions[key], new: new)
+    }
+
     /// The after-confirm card is pre-seeded with the before-scan decision
     /// (`FoodConfirmView.defaultState`), so what comes back is authoritative —
-    /// a deselected brand row or a cleared label scan must stick. The one
-    /// thing the card cannot re-seed is a tapped generic suggestion (it has no
-    /// row to show), so that override is carried forward when the name is
-    /// unchanged and nothing replaced it.
-    private func mergeResolution(_ new: FoodResolution, forKey key: String) {
-        guard let existing = resolutions[key] else {
-            resolutions[key] = new
-            return
-        }
+    /// a deselected brand row or a cleared scan must stick (no scan
+    /// carry-forward here; the card re-seeds it from the prior itself). The
+    /// card also rebuilds a tapped GENERIC suggestion (`carriedGenericSuggestion`)
+    /// even when its title matches an option, so the carry below matters only
+    /// when the user re-taps an option (every option tap clears `pickedSuggestion`)
+    /// with no scan on the card: same name, nothing replaced it. Pure and static.
+    nonisolated static func mergeResolution(existing: FoodResolution?, new: FoodResolution) -> FoodResolution {
+        guard let existing else { return new }
         var merged = new
-        if merged.override == nil, merged.brandRow == nil, merged.labelScan == nil,
-           existing.brandRow == nil, existing.labelScan == nil,
+        if merged.overrideSource == nil,
+           existing.overrideSource == .suggestion, existing.brandRow == nil,
            let prior = existing.override, prior.source == .usda,
            merged.chosenName.caseInsensitiveCompare(existing.chosenName) == .orderedSame {
             merged.override = prior
+            merged.overrideSource = .suggestion
         }
-        resolutions[key] = merged
+        return merged
     }
 
     private enum Phase { case before, after }
@@ -326,7 +533,7 @@ final class ConsumedViewModel: ObservableObject {
                 // the top+side estimator is only valid on a two-view cloud, so a
                 // quick single-view scan must not route through it.
                 let useTopSide = self.quality.usesTopSide
-                let before: [FoodComponentResult]
+                var before: [FoodComponentResult]
                 if let beforeFoods {
                     before = try await analyzer.computeVolumes(frame: beforeFrame, foods: beforeFoods, useTopSide: useTopSide)
                 } else {
@@ -337,9 +544,26 @@ final class ConsumedViewModel: ObservableObject {
                     return
                 }
 
+                // Serving anchoring (branded/label items only). Everything the
+                // anchor path adds to this function sits behind `anchoring` or
+                // is a nil-passthrough overlay, so a plate without a
+                // branded/label item computes byte-identical numbers and makes
+                // no extra network call. One slot per before-item; nil = not
+                // anchored, and every downstream overlay leaves nil alone.
+                var anchoredServed = [Double?](repeating: nil, count: before.count)
+                var anchoredEaten = [Double?](repeating: nil, count: before.count)
+                var anchors: [(perPiece: Double, unit: String, before: Double, after: Double?)?] =
+                    Array(repeating: nil, count: before.count)
+                var anchorWarnings = [String?](repeating: nil, count: before.count)
+                // Duplicate keys share one resolution, so a per-item serving
+                // cannot be attributed to either copy: those keys never anchor.
+                let keyHistogram = before.reduce(into: [String: Int]()) { $0[self.canonicalKey($1.food.name), default: 0] += 1 }
+                let skipKeys = Set(keyHistogram.filter { $0.value > 1 }.map(\.key))
+                let anchoring = ServingAnchoredMass.gate(before.map { self.resolutions[self.canonicalKey($0.food.name)] })
+
                 // Best-effort after-scan: sum after-volumes per canonical food key.
                 var afterVolByKey: [String: Double] = [:]
-                let afterResult: [FoodComponentResult]?
+                var afterResult: [FoodComponentResult]?
                 if let afterFrame {
                     if let afterFoods {
                         afterResult = try? await analyzer.computeVolumes(frame: afterFrame, foods: afterFoods, useTopSide: useTopSide)
@@ -349,10 +573,96 @@ final class ConsumedViewModel: ObservableObject {
                 } else {
                     afterResult = nil
                 }
+                // The frames as the density chain produced them, kept only
+                // when a serving-derived density replaced a prior: the fusion
+                // reads BOTH so an unanchored item's fused mass never moves
+                // (`fuseIsolatingDensitySwaps`). Nil on an unanchored plate.
+                var legacyBefore: [FoodComponentResult]? = nil
+                var legacyAfter: [FoodComponentResult]? = nil
+                if anchoring {
+                    // A volume-type label serving ("1 cup (245g)") implies the
+                    // product's own density; swap it in for the generic prior
+                    // on BOTH frames before anything reads `densityEntry` —
+                    // the after-volume sums, the fusion inputs, the split.
+                    // The density-chain selection in MealAnalyzer is untouched.
+                    let resolutionFor = { (c: FoodComponentResult) in self.resolutions[self.canonicalKey(c.food.name)] }
+                    let keyOf = { (c: FoodComponentResult) in self.canonicalKey(c.food.name) }
+                    let swapped = ServingAnchoredMass.applyDensityOverrides(
+                        before, resolutionFor: resolutionFor, skipKeys: skipKeys, keyOf: keyOf)
+                    for (old, new) in zip(before, swapped) where new.densityEntry?.name != old.densityEntry?.name {
+                        let servingText = ServingAnchoredMass.serving(for: resolutionFor(new))?.householdText ?? ""
+                        let replaced = old.densityEntry.map { "\($0.name) \(String(format: "%.3f", $0.density_mean))" } ?? "fallback 0.900"
+                        print("[Anchor] \(new.food.name): ρ \(String(format: "%.3f", new.densityEntry?.density_mean ?? 0)) from label serving \"\(servingText)\" replaces \(replaced)")
+                    }
+                    legacyBefore = before
+                    legacyAfter = afterResult
+                    before = swapped
+                    afterResult = afterResult.map {
+                        ServingAnchoredMass.applyDensityOverrides($0, resolutionFor: resolutionFor, skipKeys: skipKeys, keyOf: keyOf)
+                    }
+                }
                 if let after = afterResult {
                     for a in after {
                         let key = self.canonicalKey(a.food.name)
                         afterVolByKey[key, default: 0] += volumeOf(a)
+                    }
+                }
+                if anchoring, let after = afterResult, let afterFrame = self.afterFrame {
+                    // After-plate piece counts, summed per key like the volumes.
+                    // Needed by BOTH branches: the weighted hybrid split and the
+                    // no-scale difference each subtract what is left.
+                    let afterCounts = await self.pieceCounts(frame: afterFrame, items: after.map(\.food), skipKeys: skipKeys)
+                    let afterCountByKey = Self.pieceCountsByKey(
+                        keys: after.map { self.canonicalKey($0.food.name) }, counts: afterCounts)
+                    for key in Set(before.map { self.canonicalKey($0.food.name) }) {
+                        self.resolutions[key]?.pieceCountAfter = afterCountByKey[key]
+                    }
+                }
+
+                // Before-frame LLM calls at ONE await point, after the density
+                // swap: the portion estimate both branches use (its arguments
+                // are exactly the pre-anchor call's — frame and foods, which
+                // the swap never touches) and, on anchored plates only, the
+                // piece count. Both wait on the network together; the
+                // no-anchor branch of the ternary makes no call at all.
+                let beforeItems = before.map(\.food)
+                async let beforeEstimatesTask = self.portionEstimates(frame: beforeFrame, items: beforeItems)
+                async let beforeCountsTask: [Double?] = anchoring
+                    ? self.pieceCounts(frame: beforeFrame, items: beforeItems, skipKeys: skipKeys)
+                    : [Double?](repeating: nil, count: beforeItems.count)
+                let beforeEstimates = await beforeEstimatesTask
+                let beforeCounts = await beforeCountsTask
+                // Diagnostics capture — the LLM estimates as the fusion saw
+                // them, recorded here (outside any branch) so every plate's
+                // `[Mass]` lines carry them, whether or not the fusion ran.
+                let beforeLLM = beforeEstimates
+
+                // Whether the after scan still shows any of this key. ONE
+                // predicate, shared by the pieces rule and `itemFinished`
+                // below, so "absent from the after plate" cannot mean two
+                // different things.
+                let presentAfter = { (key: String) -> Bool in Self.afterScanShows(key, in: afterVolByKey) }
+
+                if anchoring {
+                    for (i, c) in before.enumerated() {
+                        let key = self.canonicalKey(c.food.name)
+                        guard !skipKeys.contains(key) else { continue }
+                        self.resolutions[key]?.pieceCount = beforeCounts[i]
+                        guard let anchor = ServingAnchoredMass.pieceAnchor(for: self.resolutions[key]) else { continue }
+                        anchors[i] = anchor
+                        let served = anchor.before * anchor.perPiece
+                        anchoredServed[i] = served
+                        anchoredEaten[i] = ServingAnchoredMass.piecesEaten(
+                            before: anchor.before, after: anchor.after, presentAfter: presentAfter(key)
+                        ).map { $0 * anchor.perPiece }
+                        // Flag, never reject: a count that disagrees with both
+                        // the geometry and the LLM by > 2.5× gets a warning
+                        // pointing at the stepper.
+                        let geometry = volumeOf(c) * (c.densityEntry?.density_mean ?? 0.9)
+                        if !ServingAnchoredMass.anchorPlausible(anchoredGrams: served, geometryGrams: geometry,
+                                                                llmGrams: beforeEstimates[i]?.grams) {
+                            anchorWarnings[i] = "Piece count looks off — check the pieces stepper"
+                        }
                     }
                 }
 
@@ -362,6 +672,13 @@ final class ConsumedViewModel: ObservableObject {
                 let consumedMasses: [Double]
                 let servedMasses: [Double]
                 let hybrid: Bool
+                // Diagnostics the branches fill for the per-item loop: the
+                // before-frame fusion outputs (nil when no fusion ran) and the
+                // split arm that actually produced the weighted masses (nil
+                // on a no-scale plate, which splits nothing). Data only; no
+                // number reads them.
+                var beforeFusion: [PhotoOnlyFusion.ItemOutput]? = nil
+                var splitBranch: SplitBranch? = nil
                 if usesScale {
                     // H2 hybrid split: fuse each before-item's photo-support
                     // volume × density with an LLM portion estimate, and let
@@ -371,10 +688,13 @@ final class ConsumedViewModel: ObservableObject {
                     // yields nil and the legacy volume×density split runs.
                     var fusedWeights: [Double]? = nil
                     let photoVolumeOf = Self.volumeSelector(usesScale: false)
-                    let beforeEstimates = await self.portionEstimates(frame: beforeFrame, items: before.map(\.food))
                     if beforeEstimates.contains(where: { $0 != nil }) {
-                        let fused = PhotoOnlyFusion.fuse(
-                            items: self.fusionInputs(for: before, volumeOf: photoVolumeOf, estimates: beforeEstimates))
+                        let fused = Self.fuseIsolatingDensitySwaps(
+                            items: self.fusionInputs(for: before, volumeOf: photoVolumeOf, estimates: beforeEstimates),
+                            legacyItems: legacyBefore.map {
+                                self.fusionInputs(for: $0, volumeOf: photoVolumeOf, estimates: beforeEstimates)
+                            })
+                        beforeFusion = fused
                         if fused.contains(where: { $0.usedLLM }),
                            fused.reduce(0, { $0 + $1.massGrams }) > 0 {
                             fusedWeights = fused.map(\.massGrams)
@@ -386,47 +706,88 @@ final class ConsumedViewModel: ObservableObject {
                     let matchedKeys = beforeKeys.intersection(afterVolByKey.keys)
                     let matchFraction = beforeKeys.isEmpty ? 0 : Double(matchedKeys.count) / Double(beforeKeys.count)
                     let wantHybrid = matchFraction >= 0.5 && !afterVolByKey.isEmpty
-                    let result = self.attribute(before: before, afterVolByKey: afterVolByKey,
-                                                consumedMass: scaleConsumed, hybrid: wantHybrid,
-                                                fusedWeights: fusedWeights)
+                    // The anchor vectors are all-nil on an unanchored plate and
+                    // the overlays assign rather than multiply, so that plate
+                    // takes exactly the legacy path.
+                    let result = self.attributeDetailed(before: before, afterVolByKey: afterVolByKey,
+                                                        consumedMass: scaleConsumed, hybrid: wantHybrid,
+                                                        fusedWeights: fusedWeights,
+                                                        anchoredServed: anchoredServed, anchoredEaten: anchoredEaten)
                     consumedMasses = result.consumedMasses
+                    splitBranch = result.branch
                     // Served is normally the scan's geometric estimate — but when
                     // the after scan ran and found NOTHING, the plate was
                     // finished: served must equal the scale-anchored consumed,
                     // else an over-read before-volume fabricates leftovers the
                     // empty plate disproves (a real session showed 27 phantom
-                    // leftover kcal exactly this way).
+                    // leftover kcal exactly this way). An anchored item's
+                    // served grams are the label's count × grams per piece.
                     let plateFinished = self.declaredFinished || (afterResult != nil && afterVolByKey.isEmpty)
                     servedMasses = plateFinished
                         ? consumedMasses
-                        : before.map { volumeOf($0) * ($0.densityEntry?.density_mean ?? 0.9) }
+                        : before.enumerated().map { i, c in
+                            anchoredServed[i] ?? volumeOf(c) * (c.densityEntry?.density_mean ?? 0.9)
+                        }
                     hybrid = result.hybrid
+                    if anchoring {
+                        let legacy = self.attribute(before: before, afterVolByKey: afterVolByKey,
+                                                    consumedMass: scaleConsumed, hybrid: wantHybrid,
+                                                    fusedWeights: fusedWeights).consumedMasses
+                        for (i, c) in before.enumerated() {
+                            if let anchor = anchors[i] {
+                                print(Self.anchorLogLine(name: c.food.name, anchor: anchor,
+                                                         consumed: consumedMasses[i], unanchored: legacy[i]))
+                            }
+                        }
+                    }
                 } else {
                     // No scale: fuse each scan's geometry (support-base volume ×
                     // density prior) with a Gemini portion estimate — the same
                     // per-item math as the single-meal photo-only flow — then
                     // difference per food in MASS space. A failed portion call
                     // degrades to pure geometry, i.e. the pre-fusion behavior.
-                    let beforeEstimates = await self.portionEstimates(frame: beforeFrame, items: before.map(\.food))
-                    let beforeFused = PhotoOnlyFusion.fuse(
-                        items: self.fusionInputs(for: before, volumeOf: volumeOf, estimates: beforeEstimates))
+                    let beforeFused = Self.fuseIsolatingDensitySwaps(
+                        items: self.fusionInputs(for: before, volumeOf: volumeOf, estimates: beforeEstimates),
+                        legacyItems: legacyBefore.map {
+                            self.fusionInputs(for: $0, volumeOf: volumeOf, estimates: beforeEstimates)
+                        })
+                    beforeFusion = beforeFused
 
                     var afterMassByKey: [String: Double] = [:]
                     var afterFused: [PhotoOnlyFusion.ItemOutput] = []
                     if let after = afterResult, !after.isEmpty {
                         let afterEstimates = await self.portionEstimates(frame: self.afterFrame, items: after.map(\.food))
-                        afterFused = PhotoOnlyFusion.fuse(
-                            items: self.fusionInputs(for: after, volumeOf: volumeOf, estimates: afterEstimates))
+                        afterFused = Self.fuseIsolatingDensitySwaps(
+                            items: self.fusionInputs(for: after, volumeOf: volumeOf, estimates: afterEstimates),
+                            legacyItems: legacyAfter.map {
+                                self.fusionInputs(for: $0, volumeOf: volumeOf, estimates: afterEstimates)
+                            })
                         for (a, out) in zip(after, afterFused) {
                             afterMassByKey[self.canonicalKey(a.food.name), default: 0] += out.massGrams
                         }
                     }
 
-                    servedMasses = beforeFused.map(\.massGrams)
-                    consumedMasses = self.fusedConsumedMasses(
-                        beforeMasses: servedMasses,
+                    let fusedServed = beforeFused.map(\.massGrams)
+                    let fusedConsumed = self.fusedConsumedMasses(
+                        beforeMasses: fusedServed,
                         beforeKeys: before.map { self.canonicalKey($0.food.name) },
                         afterMassByKey: afterMassByKey)
+                    // Anchored items take the label's grams; the rest pass
+                    // through untouched (an unanchored item's grams never move
+                    // on a mixed no-scale plate — there is no shared total).
+                    let anchored = self.anchoredConsumedMasses(
+                        fusedServed: fusedServed, fusedConsumed: fusedConsumed,
+                        anchoredServed: anchoredServed, anchoredEaten: anchoredEaten)
+                    servedMasses = anchored.served
+                    consumedMasses = anchored.consumed
+                    if anchoring {
+                        for (i, c) in before.enumerated() {
+                            if let anchor = anchors[i] {
+                                print(Self.anchorLogLine(name: c.food.name, anchor: anchor,
+                                                         consumed: consumedMasses[i], unanchored: fusedConsumed[i]))
+                            }
+                        }
+                    }
                     let total = consumedMasses.reduce(0, +)
                     guard total > 0 else {
                         self.step = .error("The after scan shows as much food as the before scan — nothing appears to have been eaten. Rescan the leftovers, or use a mode with a scale.")
@@ -435,12 +796,7 @@ final class ConsumedViewModel: ObservableObject {
                     self.consumedMassGrams = total
                     hybrid = true   // per-food by construction
 
-                    let outputs = beforeFused + afterFused
-                    let anyLLM = outputs.contains { $0.usedLLM }
-                    let anyDisagree = outputs.contains { $0.usedLLM && $0.lowConfidence }
-                    self.photoOnlyFusionState = anyLLM
-                        ? (anyDisagree ? .fusedLowConfidence : .fused)
-                        : .geometryOnly
+                    self.photoOnlyFusionState = Self.fusionState(of: beforeFused + afterFused)
                 }
 
                 // Per-food masses → nutrition → macros.
@@ -470,7 +826,31 @@ final class ConsumedViewModel: ObservableObject {
                     // edible-basis (the product as sold) and skip the discount.
                     let edible = RefuseAdjustment.edibleFraction(for: nutrition, name: c.food.name)
                     let itemFinished = self.declaredFinished
-                        || (afterResult != nil && (afterVolByKey[key] ?? 0) <= 0)
+                        || (afterResult != nil && !presentAfter(key))
+
+                    // Provenance for the row: which serving anchor applied (the
+                    // grams above already used it) and the mass diagnostics.
+                    // Data only — nothing here changes a number.
+                    let anchorServing = ServingAnchoredMass.serving(for: resolution)
+                    var servingAnchor: ServingAnchor? = nil
+                    if let anchor = anchors[i] {
+                        servingAnchor = .pieces(perPieceGrams: anchor.perPiece, unit: anchor.unit,
+                                                served: anchor.before, left: anchor.after, appliedAtCompute: true)
+                    } else if !skipKeys.contains(key),
+                              let entry = ServingAnchoredMass.densityEntry(for: anchorServing, foodName: c.food.name) {
+                        servingAnchor = .density(gPerCM3: entry.density_mean,
+                                                 servingText: anchorServing?.equationText ?? "",
+                                                 appliedAtCompute: true)
+                    }
+                    let diagnostics = Self.massDiagnostics(
+                        for: c, servingAnchor: servingAnchor, anchorServing: anchorServing,
+                        overrideSource: resolution?.overrideSource, llmGrams: beforeLLM[i]?.grams,
+                        fusion: beforeFusion.flatMap { i < $0.count ? $0[i] : nil },
+                        anchorWarning: anchorWarnings[i], splitBranch: splitBranch, usesScale: usesScale)
+                    print(MassLog.massLine(name: c.food.name, volumeCM3: volumeOf(c),
+                                           volumeAfterCM3: afterVolByKey[key] ?? 0,
+                                           servedGrams: servedMass, finalGrams: consumedMass,
+                                           itemFinished: itemFinished, diagnostics: diagnostics))
 
                     comps.append(ConsumedComponent(
                         name: resolution?.displayName ?? c.food.name,
@@ -483,9 +863,32 @@ final class ConsumedViewModel: ObservableObject {
                         itemFinished: itemFinished,
                         nutrition: nutrition,
                         edibleFraction: edible,
-                        warnings: resolution?.overrideWarnings ?? []
+                        warnings: (resolution?.overrideWarnings ?? []) + (anchorWarnings[i].map { [$0] } ?? []),
+                        servingAnchor: servingAnchor,
+                        diagnostics: diagnostics
                     ))
                 }
+                print(MassLog.plateLine(
+                    mode: self.quality.displayName,
+                    scale: usesScale ? (before: self.weightBeforeGrams, after: self.weightAfterGrams) : nil,
+                    ateGrams: self.consumedMassGrams,
+                    items: comps.count,
+                    volumeCM3: comps.reduce(0) { $0 + $1.volumeBeforeCM3 },
+                    photoVolumeCM3: comps.reduce(0) { $0 + $1.diagnostics.volumeCM3PhotoOnly },
+                    volumeEatenCM3: Self.volumeEatenCM3(of: comps),
+                    servedGrams: servedMasses.reduce(0, +),
+                    hybrid: hybrid,
+                    splitBranch: splitBranch,
+                    // `photoOnlyFusionState` is a no-scale property — reset to
+                    // `.none` and never set on a weighted plate — yet the H2
+                    // fusion does run there to shape the split, so the line
+                    // takes the weighted verdict from those outputs. A failed
+                    // portion call ran no fusion at all: that is
+                    // `.geometryOnly` by that case's own definition, and the
+                    // `[Mass]` lines' `fused -` say no per-item output exists.
+                    fusion: usesScale
+                        ? (beforeFusion.map(Self.fusionState(of:)) ?? .geometryOnly)
+                        : self.photoOnlyFusionState))
 
                 self.usedHybrid = hybrid
                 self.components = comps
@@ -500,48 +903,104 @@ final class ConsumedViewModel: ObservableObject {
     /// Splits `consumedMass` across the before-foods. Pure function (testable).
     /// Hybrid weights by volume eaten × density; proportional weights by full volume × density.
     /// Falls back to proportional if hybrid weights are all ~zero.
+    /// `anchoredServed` / `anchoredEaten` (label-serving grams, one slot per
+    /// item, nil = unanchored) overlay the corresponding weight by ASSIGNMENT:
+    /// nil slots — and nil vectors — leave the legacy weights untouched.
+    /// Thin wrapper over `attributeDetailed`, keeping the two-field result
+    /// the existing callers and tests read.
     nonisolated func attribute(
         before: [FoodComponentResult],
         afterVolByKey: [String: Double],
         consumedMass: Double,
         hybrid: Bool,
-        fusedWeights: [Double]? = nil
+        fusedWeights: [Double]? = nil,
+        anchoredServed: [Double?]? = nil,
+        anchoredEaten: [Double?]? = nil
     ) -> (consumedMasses: [Double], hybrid: Bool) {
+        let detailed = attributeDetailed(before: before, afterVolByKey: afterVolByKey,
+                                         consumedMass: consumedMass, hybrid: hybrid,
+                                         fusedWeights: fusedWeights,
+                                         anchoredServed: anchoredServed, anchoredEaten: anchoredEaten)
+        return (detailed.consumedMasses, detailed.hybrid)
+    }
+
+    /// `attribute` plus the split arm that ACTUALLY produced the masses. The
+    /// masses and `hybrid` flag are exactly `attribute`'s — the branch is
+    /// bookkeeping beside the same arithmetic, so a hybrid request that fell
+    /// back to a proportional split reports the proportional branch, and a
+    /// zero-sum weight vector reports `.equalSplit`. The `[Mass]` log's
+    /// implied-density rule depends on naming the right denominator.
+    nonisolated func attributeDetailed(
+        before: [FoodComponentResult],
+        afterVolByKey: [String: Double],
+        consumedMass: Double,
+        hybrid: Bool,
+        fusedWeights: [Double]? = nil,
+        anchoredServed: [Double?]? = nil,
+        anchoredEaten: [Double?]? = nil
+    ) -> (consumedMasses: [Double], hybrid: Bool, branch: SplitBranch) {
+        func anchorSlot(_ vector: [Double?]?, _ i: Int) -> Double? {
+            guard let vector, i < vector.count else { return nil }
+            return vector[i]
+        }
+
         // H2 hybrid split: when the fusion produced per-item masses (geometry ×
         // LLM portion estimate), those ratios replace the raw volume×density
         // split — the scale total is still honored exactly. Only the
         // PROPORTIONAL path is upgraded; the leftovers path splits by the
         // before−after volume difference, which the LLM (who saw only the
         // before plate) has no standing to adjust.
-        func proportionalWeights() -> [Double] {
+        func proportionalWeights() -> (weights: [Double], branch: SplitBranch) {
+            var weights: [Double]
+            let branch: SplitBranch
             if let fused = fusedWeights, fused.count == before.count,
                fused.reduce(0, +) > 0 {
-                return fused
+                weights = fused
+                branch = .fusedProportional
+            } else {
+                weights = before.map { $0.volumeCM3 * ($0.densityEntry?.density_mean ?? 0.9) }
+                branch = .volumeProportional
             }
-            return before.map { $0.volumeCM3 * ($0.densityEntry?.density_mean ?? 0.9) }
+            // A serving-anchored item's served grams replace its estimate.
+            for i in weights.indices {
+                if let served = anchorSlot(anchoredServed, i) { weights[i] = served }
+            }
+            return (weights, branch)
         }
 
         var useHybrid = hybrid
         var weights: [Double]
+        var branch: SplitBranch
         if useHybrid {
-            weights = before.map { c in
+            weights = before.enumerated().map { i, c in
+                // Counted pieces eaten replace the volume difference.
+                if let eaten = anchorSlot(anchoredEaten, i) { return eaten }
                 let rho = c.densityEntry?.density_mean ?? 0.9
                 let vAfter = min(afterVolByKey[canonicalKey(c.food.name)] ?? 0, c.volumeCM3 * 1.2)
                 return max(0, c.volumeCM3 - vAfter) * rho
             }
+            branch = .leftoversHybrid
             if weights.reduce(0, +) <= 0 {
                 useHybrid = false
-                weights = proportionalWeights()
+                let proportional = proportionalWeights()
+                weights = proportional.weights
+                branch = proportional.branch
             }
         } else {
-            weights = proportionalWeights()
+            let proportional = proportionalWeights()
+            weights = proportional.weights
+            branch = proportional.branch
         }
 
         let sum = weights.reduce(0, +)
-        let masses = sum > 0
-            ? weights.map { consumedMass * $0 / sum }
-            : Array(repeating: consumedMass / Double(max(before.count, 1)), count: before.count)
-        return (masses, useHybrid)
+        let masses: [Double]
+        if sum > 0 {
+            masses = weights.map { consumedMass * $0 / sum }
+        } else {
+            masses = Array(repeating: consumedMass / Double(max(before.count, 1)), count: before.count)
+            branch = .equalSplit
+        }
+        return (masses, useHybrid, branch)
     }
 
     /// Per-food consumed masses when no scale anchors the total (photo-only):
@@ -576,6 +1035,178 @@ final class ConsumedViewModel: ObservableObject {
         }
     }
 
+    /// No-scale overlay of the label-serving anchors on the fused masses. A
+    /// nil anchor passes the fused values through unchanged; a served anchor
+    /// replaces served, and consumed becomes the counted pieces eaten when
+    /// known, else served × the fused eaten fraction (present-but-uncounted
+    /// leftovers). The fraction is clamped to 0…1 and guarded against a zero
+    /// or non-finite fused served mass. Pure function (testable).
+    nonisolated func anchoredConsumedMasses(
+        fusedServed: [Double],
+        fusedConsumed: [Double],
+        anchoredServed: [Double?],
+        anchoredEaten: [Double?]
+    ) -> (served: [Double], consumed: [Double]) {
+        var served = fusedServed
+        var consumed = fusedConsumed
+        for i in served.indices where i < consumed.count {
+            guard i < anchoredServed.count, let anchorServed = anchoredServed[i] else { continue }
+            served[i] = anchorServed
+            if i < anchoredEaten.count, let eaten = anchoredEaten[i] {
+                consumed[i] = eaten
+            } else {
+                let ratio = fusedServed[i] > 0 ? fusedConsumed[i] / fusedServed[i] : 1
+                let fraction = ratio.isFinite ? min(max(ratio, 0), 1) : 1
+                consumed[i] = anchorServed * fraction
+            }
+        }
+        return (served, consumed)
+    }
+
+    /// `[Anchor] <name>: before n × p g <unit>, after m → consumed g (fused was g)`.
+    nonisolated static func anchorLogLine(
+        name: String,
+        anchor: (perPiece: Double, unit: String, before: Double, after: Double?),
+        consumed: Double,
+        unanchored: Double
+    ) -> String {
+        let after = anchor.after.map { String(format: "%.1f", $0) } ?? "-"
+        return String(format: "[Anchor] %@: before %.1f × %.2f g %@, after %@ → consumed %.1f g (fused was %.1f g)",
+                      name, anchor.before, anchor.perPiece, anchor.unit, after, consumed, unanchored)
+    }
+
+    /// Fusion outputs for one frame whose density priors may carry
+    /// serving-derived swaps. `PhotoOnlyFusion.fuse` is not per-item: its
+    /// base-plane bias is the smallest (V − llm/ρ) across the plate, so a
+    /// swapped ρ on one item moves the bias and with it every other item's
+    /// fused mass — a label on one product would move the grams of every
+    /// unanchored food beside it. To keep the mixed-plate rule (unanchored
+    /// items byte-identical to the unanchored plate) the frame is fused
+    /// twice: a swapped item takes its value from the swapped plate, every
+    /// other item from the untouched one. `legacyItems` nil — no anchoring —
+    /// is a single `fuse` call, the pre-anchor path exactly.
+    nonisolated static func fuseIsolatingDensitySwaps(
+        items: [PhotoOnlyFusion.ItemInput],
+        legacyItems: [PhotoOnlyFusion.ItemInput]?
+    ) -> [PhotoOnlyFusion.ItemOutput] {
+        let fused = PhotoOnlyFusion.fuse(items: items)
+        guard let legacyItems, legacyItems.count == items.count else { return fused }
+        let swapped = zip(items, legacyItems).map {
+            $0.densityMean != $1.densityMean || $0.densityMax != $1.densityMax
+        }
+        guard swapped.contains(true) else { return fused }
+        let legacy = PhotoOnlyFusion.fuse(items: legacyItems)
+        return fused.indices.map { swapped[$0] ? fused[$0] : legacy[$0] }
+    }
+
+    /// After-plate piece counts summed per key, like the after volumes — but
+    /// a key is reported only when EVERY segment of it was counted. The
+    /// segmenter can split scattered leftovers into two segments of one
+    /// food; a partial sum would under-report what is left and the anchored
+    /// grams would come out high with no warning. Such a key is omitted
+    /// (present but uncounted), so `piecesEaten` falls back to the
+    /// volume/fusion estimate. Pure function (testable).
+    nonisolated static func pieceCountsByKey(keys: [String], counts: [Double?]) -> [String: Double] {
+        var sums: [String: Double] = [:]
+        var uncounted = Set<String>()
+        for (key, n) in zip(keys, counts) {
+            if let n { sums[key, default: 0] += n } else { uncounted.insert(key) }
+        }
+        for key in uncounted { sums[key] = nil }
+        return sums
+    }
+
+    /// Whether the after scan still shows any of `key`. Shared by the pieces
+    /// rule and `itemFinished`, so "absent from the after plate" means one
+    /// thing. Written as the negation of the legacy `<= 0` finished test,
+    /// not as `> 0`: the two differ only for a non-finite sum, and the
+    /// weighted path must keep its exact pre-anchor behaviour there (a NaN
+    /// sum reads as present, not finished).
+    nonisolated static func afterScanShows(_ key: String, in afterVolByKey: [String: Double]) -> Bool {
+        !((afterVolByKey[key] ?? 0) <= 0)
+    }
+
+    /// Σ over food keys of max(0, before − after volume), cm³: the
+    /// denominator of the plate's implied density (consumed ÷ this) in the
+    /// `[Plate]` line and in History. Netted once PER KEY, not per
+    /// component: a component's `volumeAfterCM3` is the after scan's sum for
+    /// its whole key, so two before-items of one food (two fried eggs, or
+    /// two names the density DB collapses to one key) each carry the same
+    /// sum, and subtracting it from each copy would under-report ΔV by
+    /// (n − 1) × that sum — or clamp it to zero and hide the line. A key
+    /// that grew between scans (noise) contributes nothing rather than
+    /// subtracting. Pure function (testable).
+    nonisolated static func volumeEatenCM3(of components: [ConsumedComponent]) -> Double {
+        var beforeByKey: [String: Double] = [:]
+        var afterByKey: [String: Double] = [:]
+        for c in components {
+            beforeByKey[c.canonicalKey, default: 0] += c.volumeBeforeCM3
+            // Equal across a key by construction; the larger one is kept so a
+            // hand-built mismatch can only shrink ΔV, never inflate it.
+            afterByKey[c.canonicalKey] = max(afterByKey[c.canonicalKey] ?? 0, c.volumeAfterCM3)
+        }
+        return beforeByKey.reduce(0) { $0 + max(0, $1.value - (afterByKey[$1.key] ?? 0)) }
+    }
+
+    /// The plate-level fusion verdict from one or both frames' per-item
+    /// outputs: any item blended the LLM → fused, low-confidence when any
+    /// such item's geometry and LLM disagreed; no LLM anywhere → geometry
+    /// only. The no-scale branch publishes it; the `[Plate]` line reads it
+    /// for a weighted plate too. Pure function (testable).
+    nonisolated static func fusionState(of outputs: [PhotoOnlyFusion.ItemOutput]) -> PhotoOnlyFusionState {
+        let anyLLM = outputs.contains { $0.usedLLM }
+        let anyDisagree = outputs.contains { $0.usedLLM && $0.lowConfidence }
+        return anyLLM ? (anyDisagree ? .fusedLowConfidence : .fused) : .geometryOnly
+    }
+
+    /// One before-item's mass diagnostics, assembled from what `compute()`
+    /// already produced for it. Pure and static — nothing here changes a
+    /// number — so its judgement calls are unit-tested rather than reasoned
+    /// about: the prior's tag is "serving" when a serving-derived density
+    /// replaced the chain's entry (the chain's tier no longer names the prior
+    /// the masses used); the anchor is "serving" for a counted label serving
+    /// even on a weighted plate, "llm" only on a no-scale plate (with a scale
+    /// the LLM shapes the split but the scale sets the total), else the scale
+    /// or nothing; and either of two independent doubts — the anchor
+    /// disagreeing with every other estimate, or the fusion's geometry-vs-LLM
+    /// gate — flags the row.
+    nonisolated static func massDiagnostics(
+        for c: FoodComponentResult,
+        servingAnchor: ServingAnchor?,
+        anchorServing: ServingSize?,
+        overrideSource: NutritionOverrideSource?,
+        llmGrams: Double?,
+        fusion: PhotoOnlyFusion.ItemOutput?,
+        anchorWarning: String?,
+        splitBranch: SplitBranch?,
+        usesScale: Bool
+    ) -> MassDiagnostics {
+        var d = MassDiagnostics()
+        d.method = c.volumeMethod
+        d.volumeDebug = c.volumeDebug
+        d.volumeCM3PhotoOnly = c.volumeCM3PhotoOnly
+        d.volumeMeasured = c.volumeMeasured
+        d.densityPrior = c.densityEntry?.density_mean ?? 0.9
+        if case .density(_, _, true)? = servingAnchor {
+            d.densitySource = "serving"
+        } else {
+            d.densitySource = c.densitySource
+        }
+        d.servingSource = anchorServing.map {
+            "\(overrideSource?.rawValue ?? "?"): \($0.householdText ?? ServingSize.gramsText($0.grams))"
+        } ?? ""
+        d.llmGrams = llmGrams
+        d.fusedGrams = fusion?.massGrams
+        d.usedLLM = fusion?.usedLLM ?? false
+        d.lowConfidence = anchorWarning != nil || (fusion?.lowConfidence ?? false)
+        d.splitBranch = splitBranch
+        if case .pieces(_, _, _, _, true)? = servingAnchor { d.anchored = true }
+        d.anchor = d.anchored
+            ? "serving"
+            : (!usesScale && d.usedLLM ? "llm" : (usesScale ? "scale" : "none"))
+        return d
+    }
+
     /// Fusion inputs for one scan's components under the given volume selector.
     private func fusionInputs(
         for comps: [FoodComponentResult],
@@ -604,6 +1235,30 @@ final class ConsumedViewModel: ObservableObject {
             return fetched
         }
         return [PortionEstimate?](repeating: nil, count: items.count)
+    }
+
+    /// Best-effort Gemini piece counts for one frame, aligned to `items`.
+    /// Only items whose winning serving is countable (and whose key is not
+    /// duplicated on the plate) are sent; every other slot is nil without a
+    /// call, and no countable item means no call at all. Reached only on
+    /// anchored plates (`compute()`'s `anchoring` gate).
+    private func pieceCounts(frame: CapturedFrame, items: [FoodIdentification], skipKeys: Set<String>) async -> [Double?] {
+        var slots = [Double?](repeating: nil, count: items.count)
+        var sent: [Int] = []
+        var requests: [PieceCountService.Item] = []
+        for (i, food) in items.enumerated() {
+            let key = canonicalKey(food.name)
+            guard !skipKeys.contains(key),
+                  let serving = ServingAnchoredMass.serving(for: resolutions[key]),
+                  serving.isCountable, let count = serving.count, let unit = serving.unit else { continue }
+            sent.append(i)
+            requests.append(PieceCountService.Item(name: food.name, unit: unit,
+                                                   bbox: food.normalizedBoundingBox, servingCount: count))
+        }
+        guard !requests.isEmpty else { return slots }
+        let counts = await pieceCountService.count(image: frame.rgbImage, items: requests)
+        for (i, n) in zip(sent, counts) { slots[i] = n }
+        return slots
     }
 
     /// Canonical food key for matching before/after items (uses density-DB name/aliases).
@@ -641,8 +1296,63 @@ final class ConsumedViewModel: ObservableObject {
         resolution.override = nutrition
         resolution.overrideWarnings = outcome.warnings
         resolution.labelScan = outcome
+        resolution.overrideSource = .scan
         resolutions[key] = resolution
+        // The scan's serving arrived after the geometry ran, so it cannot
+        // re-anchor the grams — but the row can still offer the pieces
+        // stepper, or say what a rescan would use. Masses unchanged, and an
+        // anchor the pipeline DID apply is never overwritten by a scan that
+        // merely restates it or has nothing anchorable.
+        let candidate = Self.postComputeAnchor(serving: resolution.anchorServing,
+                                               consumedGrams: components[i].consumedMassGrams)
+        components[i] = components[i].withServingAnchor(
+            Self.anchorAfterRescan(existing: components[i].servingAnchor, candidate: candidate))
         recomputeTotals()
+    }
+
+    /// Which anchor a row keeps after a results-screen scan. The masses do
+    /// not change here, so an anchor `compute()` applied stays true as long
+    /// as the new serving restates it — the counted caption and the
+    /// provenance badge remain correct — and a scan with nothing anchorable
+    /// (a grams-only panel) must not erase it either. A post-compute anchor
+    /// simply tracks the latest scan: replaced by a new serving, dropped
+    /// when the new scan has none. A genuinely different serving always
+    /// replaces, never as applied.
+    nonisolated static func anchorAfterRescan(existing: ServingAnchor?, candidate: ServingAnchor?) -> ServingAnchor? {
+        guard let candidate else {
+            return existing?.appliedAtCompute == true ? existing : nil
+        }
+        if let existing, existing.appliedAtCompute, existing.describesSameServing(as: candidate) {
+            return existing
+        }
+        return candidate
+    }
+
+    /// The anchor a serving learned AFTER `compute()` can offer: a countable
+    /// serving → pieces at the current grams (so the stepper moves them by
+    /// grams-per-piece from where they are); a volume-type one → the density
+    /// a rescan would use. Never `appliedAtCompute`: the masses did not use it.
+    nonisolated static func postComputeAnchor(serving: ServingSize?, consumedGrams: Double) -> ServingAnchor? {
+        guard let serving else { return nil }
+        if let perPiece = serving.perPieceGrams, let unit = serving.unit, perPiece > 0 {
+            let pieces = (consumedGrams / perPiece * 2).rounded() / 2
+            return .pieces(perPieceGrams: perPiece, unit: unit, served: pieces, left: nil, appliedAtCompute: false)
+        }
+        if let density = serving.derivedDensity {
+            return .density(gPerCM3: density, servingText: serving.equationText, appliedAtCompute: false)
+        }
+        return nil
+    }
+
+    /// Pieces stepper: the user says how many pieces of the label serving
+    /// they ate. Snaps to halves and routes through `setConsumedMass`, so the
+    /// grams, macros and plate totals follow exactly as a slider move would.
+    func setPiecesEaten(_ pieces: Double, for componentID: UUID) {
+        guard let i = components.firstIndex(where: { $0.id == componentID }),
+              case .pieces(let perPiece, _, _, _, _)? = components[i].servingAnchor,
+              perPiece > 0, pieces.isFinite else { return }
+        let snapped = max(0, (pieces * 2).rounded() / 2)
+        setConsumedMass(snapped * perPiece, for: componentID)
     }
 
     /// Portion slider: the user says how much of one food they actually ate.

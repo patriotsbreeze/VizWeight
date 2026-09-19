@@ -1,4 +1,5 @@
 import XCTest
+import UIKit
 @testable import VizNutrition3
 
 /// Nutrition-label reading: Gemini reply → per-100 g profile, the serving-size
@@ -42,6 +43,49 @@ final class NutritionLabelParsingTests: XCTestCase {
         XCTAssertEqual(r.perServing?.protein, 25)
         XCTAssertNil(r.per100)
         XCTAssertNil(r.notes, "empty notes read as nil")
+        XCTAssertNil(r.legibility, "a reply without the field leaves it nil")
+    }
+
+    func testLegibilityFieldParsesAndLowercases() throws {
+        let r = try reading("""
+        {"found": true, "serving_size_grams": 30, "legibility": "Partial",
+         "per_serving": {"calories": 140, "protein_g": 2, "carbs_g": 20, "fat_g": 6, "fiber_g": 1}}
+        """)
+        XCTAssertEqual(r.legibility, "partial")
+        XCTAssertEqual(try reading("{\"found\": true, \"legibility\": \"UNCLEAR\"}").legibility, "unclear")
+        XCTAssertNil(try reading("{\"found\": true, \"legibility\": null}").legibility)
+        XCTAssertNil(try reading("{\"found\": true, \"legibility\": \"\"}").legibility)
+    }
+
+    func testReadingClarityFromLegibility() throws {
+        XCTAssertEqual(NutritionLabelService.readingClarity(try reading("{\"found\": true, \"legibility\": \"clear\"}")), .clear)
+        XCTAssertEqual(NutritionLabelService.readingClarity(try reading("{\"found\": true, \"legibility\": \"partial\"}")), .partial)
+        XCTAssertEqual(NutritionLabelService.readingClarity(try reading("{\"found\": true, \"legibility\": \"unclear\"}")), .unclear)
+        XCTAssertEqual(NutritionLabelService.readingClarity(try reading("{\"found\": true}")), .clear, "absent → clear")
+        XCTAssertEqual(NutritionLabelService.readingClarity(try reading("{\"found\": true, \"legibility\": \"fuzzy\"}")), .clear,
+                       "an unknown word is not a verdict")
+        XCTAssertEqual(NutritionLabelService.readingClarity(try reading("{\"found\": false, \"legibility\": \"clear\"}")), .unclear,
+                       "no panel found is unclear whatever the field says")
+        XCTAssertTrue(LabelScanOutcome.Clarity.clear < .partial && LabelScanOutcome.Clarity.partial < .unclear)
+    }
+
+    func testReadingClarityIgnoresNotes() throws {
+        let r = try reading("""
+        {"found": true, "serving_size_grams": 30, "notes": "label damaged, values partly hidden, blurry glare",
+         "per_serving": {"calories": 140, "protein_g": 2, "carbs_g": 20, "fat_g": 6, "fiber_g": 1}}
+        """)
+        XCTAssertEqual(NutritionLabelService.readingClarity(r), .clear, "only the explicit field is a signal")
+        let (_, warnings) = NutritionLabelService.normalize(r, foodName: "cookies")
+        XCTAssertEqual(warnings, ["label damaged, values partly hidden, blurry glare"], "notes still surface as a warning")
+    }
+
+    func testPromptAsksForLegibility() {
+        let prompt = NutritionLabelService.prompt
+        XCTAssertTrue(prompt.contains("\"legibility\": \"clear\"|\"partial\"|\"unclear\""), "part of the JSON shape")
+        XCTAssertTrue(prompt.contains("- \"legibility\":"), "and a rule that defines each level")
+        for word in ["\"clear\" when", "\"partial\" when", "\"unclear\" when"] {
+            XCTAssertTrue(prompt.contains(word), "missing rule for \(word)")
+        }
     }
 
     func testMissingFiberAndStringNumbersTolerated() throws {
@@ -144,6 +188,8 @@ final class NutritionLabelParsingTests: XCTestCase {
         XCTAssertEqual(outcome.nutrition.matchedDescription, "Greek Yogurt, Plain, Nonfat")
         XCTAssertTrue(outcome.warnings.isEmpty)
         XCTAssertNotNil(outcome.barcodeProduct)
+        XCTAssertEqual(outcome.sourceKind, .label)
+        XCTAssertEqual(outcome.clarity, .clear)
     }
 
     func testLabelNamesWinOverBarcodeNames() throws {
@@ -163,6 +209,7 @@ final class NutritionLabelParsingTests: XCTestCase {
         XCTAssertEqual(outcome.nutrition.calories, 75, accuracy: 1e-9)
         XCTAssertEqual(outcome.warnings.count, 1)
         XCTAssertTrue(outcome.warnings[0].contains("differs from the database"))
+        XCTAssertEqual(outcome.clarity, .clear, "a disagreement is informational, not a read-quality verdict")
     }
 
     func testUnreadableLabelFallsBackToBarcodeRow() throws {
@@ -173,6 +220,8 @@ final class NutritionLabelParsingTests: XCTestCase {
         XCTAssertEqual(outcome.nutrition.foodName, "greek yogurt", "renamed to the food being resolved")
         XCTAssertEqual(outcome.warnings.count, 2)
         XCTAssertTrue(outcome.warnings.last!.contains("scanned barcode"))
+        XCTAssertEqual(outcome.sourceKind, .barcode)
+        XCTAssertEqual(outcome.clarity, .unclear)
     }
 
     func testImplausibleLabelWithBarcodeUsesBarcode() throws {
@@ -182,6 +231,8 @@ final class NutritionLabelParsingTests: XCTestCase {
         XCTAssertEqual(outcome.nutrition.source, .brandDB)
         XCTAssertEqual(outcome.nutrition.calories, 59, accuracy: 1e-9)
         XCTAssertTrue(outcome.warnings[0].contains("inconsistent"))
+        XCTAssertEqual(outcome.sourceKind, .barcode)
+        XCTAssertEqual(outcome.clarity, .unclear)
     }
 
     func testImplausibleLabelWithoutBarcodeIsKeptButWarned() throws {
@@ -190,9 +241,230 @@ final class NutritionLabelParsingTests: XCTestCase {
         XCTAssertEqual(outcome.nutrition.source, .nutritionLabel)
         XCTAssertEqual(outcome.nutrition.calories, 590, accuracy: 1e-9)
         XCTAssertTrue(outcome.warnings[0].contains("don't match"))
+        XCTAssertEqual(outcome.sourceKind, .label)
+        XCTAssertEqual(outcome.clarity, .unclear)
     }
 
     func testNothingUsableIsNil() {
         XCTAssertNil(NutritionLabelService.merge(label: nil, labelWarnings: ["x"], barcode: nil, foodName: "x"))
+    }
+
+    // MARK: - Clarity through the merge
+
+    func testMergeKeepsAssessedClarityForPlausibleLabel() throws {
+        let partial = try XCTUnwrap(NutritionLabelService.merge(
+            label: labelProfile(kcal: 59), labelWarnings: [], barcode: nil, foodName: "greek yogurt", clarity: .partial))
+        XCTAssertEqual(partial.clarity, .partial)
+        XCTAssertEqual(partial.sourceKind, .label)
+        XCTAssertTrue(partial.warnings.isEmpty, "no new warning string for a partial read")
+
+        let withRow = try XCTUnwrap(NutritionLabelService.merge(
+            label: labelProfile(kcal: 59), labelWarnings: [], barcode: brandedRow(kcal: 59), foodName: "greek yogurt", clarity: .partial))
+        XCTAssertEqual(withRow.clarity, .partial, "a barcode that merely fills names does not change the verdict")
+        XCTAssertEqual(withRow.sourceKind, .label)
+    }
+
+    func testMergeNeverLowersClarity() throws {
+        // The model said unclear but the numbers pass Atwater: still unclear.
+        let plausible = try XCTUnwrap(NutritionLabelService.merge(
+            label: labelProfile(kcal: 59), labelWarnings: [], barcode: brandedRow(kcal: 59), foodName: "greek yogurt", clarity: .unclear))
+        XCTAssertEqual(plausible.clarity, .unclear)
+        // Implausible + barcode rescue is unclear whatever was assessed.
+        let rescued = try XCTUnwrap(NutritionLabelService.merge(
+            label: labelProfile(kcal: 590), labelWarnings: [], barcode: brandedRow(kcal: 59), foodName: "greek yogurt", clarity: .clear))
+        XCTAssertEqual(rescued.clarity, .unclear)
+        // Label nil + barcode rescue likewise.
+        let noLabel = try XCTUnwrap(NutritionLabelService.merge(
+            label: nil, labelWarnings: [], barcode: brandedRow(kcal: 59), foodName: "greek yogurt", clarity: .clear))
+        XCTAssertEqual(noLabel.clarity, .unclear)
+        XCTAssertEqual(max(LabelScanOutcome.Clarity.partial, .unclear), .unclear)
+        XCTAssertEqual(max(LabelScanOutcome.Clarity.clear, .partial), .partial)
+    }
+
+    func testMergeEscalatesImplausibleWithoutBarcode() throws {
+        for assessed in [LabelScanOutcome.Clarity.clear, .partial, .unclear] {
+            let outcome = try XCTUnwrap(NutritionLabelService.merge(
+                label: labelProfile(kcal: 590), labelWarnings: [], barcode: nil, foodName: "greek yogurt", clarity: assessed))
+            XCTAssertEqual(outcome.clarity, .unclear, "assessed \(assessed) must escalate")
+            XCTAssertEqual(outcome.sourceKind, .label)
+            XCTAssertEqual(outcome.nutrition.source, .nutritionLabel, "the numbers are still the label's, for review")
+            XCTAssertEqual(outcome.warnings.count, 1, "the existing Atwater warning only — no new string")
+        }
+    }
+
+    func testBarcodeOutcomeIsBrandDatabaseAndClear() throws {
+        let row = brandedRow(kcal: 59)
+        let outcome = NutritionLabelService.barcodeOutcome(row, foodName: "greek yogurt")
+        XCTAssertEqual(outcome.nutrition.source, .brandDB)
+        XCTAssertEqual(outcome.nutrition.foodName, "greek yogurt", "renamed to the food being resolved")
+        XCTAssertEqual(outcome.nutrition.calories, 59, accuracy: 1e-9)
+        XCTAssertEqual(outcome.nutrition.sourceDetail, "Chobani")
+        XCTAssertTrue(outcome.warnings.isEmpty)
+        XCTAssertEqual(outcome.productName, "Greek Yogurt, Plain, Nonfat")
+        XCTAssertEqual(outcome.barcodeProduct, row)
+        XCTAssertEqual(outcome.servingSize, row.serving)
+        XCTAssertEqual(outcome.servingSize?.grams, 170)
+        XCTAssertEqual(outcome.sourceKind, .barcode)
+        XCTAssertEqual(outcome.clarity, .clear)
+    }
+}
+
+/// The scan sheet's state machine in barcode mode, driven through the
+/// injectable GTIN lookup so no network is touched.
+@MainActor
+final class LabelScanCoordinatorTests: XCTestCase {
+
+    /// Records every GTIN the coordinator asked for.
+    private final class LookupLog {
+        var codes: [String] = []
+    }
+
+    private func row(fdcId: Int = 1, gtin: String) -> BrandedFood {
+        BrandedFood(
+            fdcId: fdcId, description: "GREEK YOGURT, PLAIN, NONFAT", brandOwner: "Chobani, LLC", brandName: "CHOBANI",
+            gtinUpc: gtin, servingSize: 170, servingSizeUnit: "g", householdServingFullText: "1 container",
+            nutrition: NutritionPer100g(foodName: "q", calories: 59, protein: 10, carbohydrates: 3.5, fat: 0.4, fiber: 0,
+                                        fdcId: fdcId, matchedDescription: "GREEK YOGURT, PLAIN, NONFAT",
+                                        source: .brandDB, sourceDetail: "Chobani"))
+    }
+
+    private func blankPhoto() -> Data {
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 64, height: 64)).image { ctx in
+            UIColor.white.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 64, height: 64))
+        }
+        return image.jpegData(compressionQuality: 0.9)!
+    }
+
+    func testBarcodeHitReviewsBrandDatabaseRow() async throws {
+        let hit = row(gtin: "00818290010162")
+        let log = LookupLog()
+        let c = LabelScanCoordinator(mode: .barcode, lookup: { code in log.codes.append(code); return hit })
+        XCTAssertEqual(c.phase, .scanning)
+
+        // Too few digits is not a GTIN: ignored without a lookup.
+        await c.handleBarcode("1234567", foodName: "greek yogurt")
+        XCTAssertTrue(log.codes.isEmpty)
+        XCTAssertEqual(c.phase, .scanning)
+
+        // Vision reports a UPC-A as 13 digits with a leading 0; spaces are stripped.
+        await c.handleBarcode("0 818290010162", foodName: "greek yogurt")
+
+        XCTAssertEqual(log.codes, ["0818290010162"])
+        XCTAssertEqual(c.barcodeProduct, hit)
+        XCTAssertEqual(c.pendingLookups, 0)
+        guard case .review(let outcome) = c.phase else { return XCTFail("expected .review, got \(c.phase)") }
+        XCTAssertEqual(outcome.nutrition.source, .brandDB)
+        XCTAssertEqual(outcome.nutrition.foodName, "greek yogurt")
+        XCTAssertEqual(outcome.sourceKind, .barcode)
+        XCTAssertEqual(outcome.clarity, .clear)
+        XCTAssertEqual(outcome.barcodeProduct, hit)
+        XCTAssertEqual(outcome.servingSize?.grams, 170)
+
+        // While reviewing, another code drifting past is ignored.
+        await c.handleBarcode("0 000000000000", foodName: "greek yogurt")
+        XCTAssertEqual(log.codes.count, 1)
+        XCTAssertEqual(c.barcodeProduct, hit)
+    }
+
+    func testBarcodeMissReportsNotFoundAndPickerRetries() async throws {
+        let hit = row(gtin: "00818290010162")
+        let log = LookupLog()
+        let c = LabelScanCoordinator(mode: .barcode, lookup: { code in
+            log.codes.append(code)
+            return code == "0818290010162" ? hit : nil
+        })
+
+        await c.handleBarcode("0012345678905", foodName: "greek yogurt")
+        XCTAssertEqual(c.phase, .barcodeNotFound("0012345678905"))
+        XCTAssertNil(c.barcodeProduct)
+        XCTAssertEqual(c.pendingLookups, 0)
+
+        // The photo picker on the not-found view feeds a fresh code straight
+        // back in — the phase guard admits .barcodeNotFound.
+        await c.handleBarcode("0818290010162", foodName: "greek yogurt")
+        XCTAssertEqual(log.codes, ["0012345678905", "0818290010162"])
+        guard case .review = c.phase else { return XCTFail("expected .review, got \(c.phase)") }
+
+        // A picked photo with no barcode in it fails with guidance, and the
+        // failed phase still admits the next code.
+        let again = LabelScanCoordinator(mode: .barcode, lookup: { _ in log.codes.append("x"); return nil })
+        await again.handleBarcode("0012345678905", foodName: "greek yogurt")
+        XCTAssertEqual(again.phase, .barcodeNotFound("0012345678905"))
+        await again.handlePickedPhoto(blankPhoto(), foodName: "greek yogurt")
+        guard case .failed(let message) = again.phase else { return XCTFail("expected .failed, got \(again.phase)") }
+        XCTAssertTrue(message.contains("No barcode was found"), message)
+        await again.handleBarcode("0818290010162", foodName: "greek yogurt")
+        XCTAssertEqual(again.phase, .barcodeNotFound("0818290010162"))
+    }
+
+    func testSameBarcodeRetriesAfterMiss() async throws {
+        let hit = row(gtin: "00818290010162")
+        let log = LookupLog()
+        // FDC misses once (a transient gap), then has the row.
+        let c = LabelScanCoordinator(mode: .barcode, lookup: { code in
+            log.codes.append(code)
+            return log.codes.count == 1 ? nil : hit
+        })
+        await c.handleBarcode("0818290010162", foodName: "greek yogurt")
+        XCTAssertEqual(c.phase, .barcodeNotFound("0818290010162"))
+
+        // A photo of the SAME barcode picked from the not-found view asks again.
+        await c.handleBarcode("0818290010162", foodName: "greek yogurt")
+        XCTAssertEqual(log.codes, ["0818290010162", "0818290010162"])
+        XCTAssertEqual(c.pendingLookups, 0)
+        guard case .review(let outcome) = c.phase else { return XCTFail("expected .review, got \(c.phase)") }
+        XCTAssertEqual(outcome.barcodeProduct, hit)
+        XCTAssertEqual(c.barcodeProduct, hit)
+
+        // A failed request is retryable with the same code too.
+        struct Offline: Error {}
+        let failLog = LookupLog()
+        let flaky = LabelScanCoordinator(mode: .barcode, lookup: { code in
+            failLog.codes.append(code)
+            if failLog.codes.count == 1 { throw Offline() }
+            return hit
+        })
+        await flaky.handleBarcode("0818290010162", foodName: "greek yogurt")
+        guard case .failed(let message) = flaky.phase else { return XCTFail("expected .failed, got \(flaky.phase)") }
+        XCTAssertTrue(message.hasPrefix("Barcode lookup failed"), message)
+        await flaky.handleBarcode("0818290010162", foodName: "greek yogurt")
+        XCTAssertEqual(failLog.codes.count, 2, "the same code is looked up again")
+        guard case .review = flaky.phase else { return XCTFail("expected .review, got \(flaky.phase)") }
+    }
+
+    func testRetakeClearsBarcodeOnlyInBarcodeMode() async throws {
+        let hit = row(gtin: "00818290010162")
+        let log = LookupLog()
+
+        // Barcode mode: retake forgets the code so the same product scans again.
+        let barcode = LabelScanCoordinator(mode: .barcode, lookup: { code in log.codes.append(code); return hit })
+        await barcode.handleBarcode("0818290010162", foodName: "greek yogurt")
+        XCTAssertEqual(barcode.barcodeProduct, hit)
+        barcode.retake()
+        XCTAssertEqual(barcode.phase, .scanning)
+        XCTAssertNil(barcode.barcodeProduct)
+        await barcode.handleBarcode("0818290010162", foodName: "greek yogurt")
+        XCTAssertEqual(log.codes.count, 2, "the same code is looked up again")
+        guard case .review = barcode.phase else { return XCTFail("expected .review, got \(barcode.phase)") }
+
+        // Label mode: the passive barcode survives a retake so a code seen
+        // before the shutter still rescues the second attempt.
+        log.codes.removeAll()
+        let label = LabelScanCoordinator(mode: .label, lookup: { code in log.codes.append(code); return hit })
+        await label.handleBarcode("0818290010162", foodName: "greek yogurt")
+        XCTAssertEqual(label.barcodeProduct, hit)
+        XCTAssertEqual(label.phase, .scanning, "passive: the phase does not move")
+        label.retake()
+        XCTAssertEqual(label.phase, .scanning)
+        XCTAssertEqual(label.barcodeProduct, hit)
+        await label.handleBarcode("0818290010162", foodName: "greek yogurt")
+        XCTAssertEqual(log.codes.count, 1, "one lookup per distinct code")
+
+        // Switching a barcode sheet to label mode drops the code unconditionally.
+        barcode.switchToLabel()
+        XCTAssertEqual(barcode.mode, .label)
+        XCTAssertEqual(barcode.phase, .scanning)
+        XCTAssertNil(barcode.barcodeProduct)
     }
 }

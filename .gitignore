@@ -28,3 +28,9 @@ fastlane/test_output
 
 # Raw source datasets (converted to bundled JSON via scripts/convert_*.py — do not ship)
 datasets/
+
+# Python bytecode from the analysis scripts
+__pycache__/
+
+# Local xcodebuild output (-derivedDataPath build/DerivedData)
+build/

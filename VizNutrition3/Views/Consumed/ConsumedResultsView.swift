@@ -6,8 +6,15 @@ struct ConsumedResultsView: View {
     @Environment(\.modelContext) private var modelContext
     var onDone: () -> Void
 
-    /// Food whose Nutrition Facts panel is being scanned from the results list.
-    @State private var labelScanFor: ConsumedComponent?
+    /// Food being scanned from the results list, and whether its barcode or
+    /// its Nutrition Facts panel was asked for.
+    private struct ScanRequest: Identifiable {
+        let id = UUID()
+        let component: ConsumedComponent
+        let mode: ScanMode
+    }
+
+    @State private var scanRequest: ScanRequest?
 
     private let fatColor = Color(red: 0.3, green: 0.7, blue: 1.0)
 
@@ -21,9 +28,9 @@ struct ConsumedResultsView: View {
             }
             .padding(20)
         }
-        .sheet(item: $labelScanFor) { comp in
-            LabelScanView(foodName: comp.name) { outcome in
-                vm.applyNutritionOverride(outcome, to: comp.id)
+        .sheet(item: $scanRequest) { request in
+            LabelScanView(foodName: request.component.name, mode: request.mode) { outcome in
+                vm.applyNutritionOverride(outcome, to: request.component.id)
             }
         }
     }
@@ -112,7 +119,10 @@ struct ConsumedResultsView: View {
                         get: { vm.components.first { $0.id == comp.id }?.consumedMassGrams ?? comp.consumedMassGrams },
                         set: { vm.setConsumedMass($0, for: comp.id) }),
                     serving: servingInfo(for: comp),
-                    onScanLabel: { labelScanFor = comp })
+                    scanKind: vm.resolutions[comp.canonicalKey]?.labelScan?.sourceKind,
+                    onScanBarcode: { scanRequest = ScanRequest(component: comp, mode: .barcode) },
+                    onScanLabel: { scanRequest = ScanRequest(component: comp, mode: .label) },
+                    onPiecesEaten: { vm.setPiecesEaten($0, for: comp.id) })
             }
         }
         .padding(20)
@@ -121,13 +131,12 @@ struct ConsumedResultsView: View {
         .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.vizBorder, lineWidth: 1))
     }
 
-    /// The label serving the nutrition source knows for this food: the line
-    /// printed on a scanned panel first, else the Brand Database row picked on
-    /// the confirm screen, else the barcode hit behind the scan. Lets the
-    /// slider talk in that serving's own unit ("2 cookies") as well as grams.
+    /// The label serving the nutrition source knows for this food — the
+    /// winner's first, then any other carried payload's (`FoodResolution.
+    /// serving`). Lets the slider talk in that serving's own unit
+    /// ("2 cookies") as well as grams.
     private func servingInfo(for comp: ConsumedComponent) -> ServingSize? {
-        guard let res = vm.resolutions[comp.canonicalKey] else { return nil }
-        return res.labelScan?.servingSize ?? res.brandRow?.serving ?? res.labelScan?.barcodeProduct?.serving
+        vm.resolutions[comp.canonicalKey]?.serving
     }
 
     // MARK: Additional information (served / leftover)
@@ -190,23 +199,7 @@ struct ConsumedResultsView: View {
         let beforePhoto = vm.beforeFrame?.rgbImage.jpegData(compressionQuality: 0.7)
         let afterPhoto = vm.afterFrame?.rgbImage.jpegData(compressionQuality: 0.7)
 
-        let components = vm.components.map { c -> FoodComponent in
-            FoodComponent(
-                name: c.name,
-                resolvedMassGrams: c.consumedMassGrams,
-                volumeCM3: c.volumeBeforeCM3,
-                densityGPerCM3: c.volumeBeforeCM3 > 0 ? c.servedMassGrams / c.volumeBeforeCM3 : 1.0,
-                calories: c.consumedMacros.calories,
-                protein: c.consumedMacros.protein,
-                carbs: c.consumedMacros.carbohydrates,
-                fat: c.consumedMacros.fat,
-                fiber: c.consumedMacros.fiber,
-                nutritionSource: c.nutrition.source.rawValue,
-                matchedDescription: c.nutrition.matchedDescription ?? "",
-                sourceDetail: c.nutrition.sourceDetail ?? "",
-                portionAdjusted: c.portionAdjusted
-            )
-        }
+        let components = vm.components.map(Self.makeFoodComponent)
 
         let meal = MealEntry(
             timestamp: Date(),
@@ -222,6 +215,7 @@ struct ConsumedResultsView: View {
             grossWeightBefore: vm.weightBeforeGrams,
             grossWeightAfter: vm.weightAfterGrams,
             consumedWeightGrams: vm.consumedMassGrams,
+            volumeEatenCM3: ConsumedViewModel.volumeEatenCM3(of: vm.components),
             components: components
         )
 
@@ -229,19 +223,91 @@ struct ConsumedResultsView: View {
         try? modelContext.save()
         onDone()
     }
+
+    /// The persisted row for one component. Only an anchor `compute()`
+    /// applied is recorded: a serving scanned on this screen never set these
+    /// grams, so History must not describe them as label-serving pieces and
+    /// the density column keeps its real served ÷ volume ratio. A pieces
+    /// anchor set the grams from the label, so for it served ÷ volume is not
+    /// a density of anything — the prior is stored instead. That holds only
+    /// for a positive grams-per-piece: History's pieces line requires one
+    /// (`MealDetailView.massLine`), so a countable serving parsed with 0 g is
+    /// classified here exactly as History will read it — no anchor, ratio
+    /// stored — rather than filing the prior under a label History then
+    /// prints as a ratio. The mass diagnostics ride along so History can show
+    /// which estimator and prior produced the grams. Static and nonisolated
+    /// so a test can pin the mapping without a model container.
+    nonisolated static func makeFoodComponent(_ c: ConsumedComponent) -> FoodComponent {
+        let anchorKind: String
+        let pieceUnit: String
+        let perPiece: Double
+        switch c.servingAnchor {
+        case .pieces(let perPieceGrams, let unit, _, _, true)? where perPieceGrams > 0:
+            (anchorKind, pieceUnit, perPiece) = ("pieces", unit, perPieceGrams)
+        case .density(_, _, true)?:
+            (anchorKind, pieceUnit, perPiece) = ("density", "", 0)
+        default:
+            (anchorKind, pieceUnit, perPiece) = ("", "", 0)
+        }
+        return FoodComponent(
+            name: c.name,
+            resolvedMassGrams: c.consumedMassGrams,
+            volumeCM3: c.volumeBeforeCM3,
+            densityGPerCM3: anchorKind == "pieces"
+                ? c.diagnostics.densityPrior
+                : (c.volumeBeforeCM3 > 0 ? c.servedMassGrams / c.volumeBeforeCM3 : 1.0),
+            calories: c.consumedMacros.calories,
+            protein: c.consumedMacros.protein,
+            carbs: c.consumedMacros.carbohydrates,
+            fat: c.consumedMacros.fat,
+            fiber: c.consumedMacros.fiber,
+            volumeDebug: c.diagnostics.volumeDebug,
+            nutritionSource: c.nutrition.source.rawValue,
+            matchedDescription: c.nutrition.matchedDescription ?? "",
+            sourceDetail: c.nutrition.sourceDetail ?? "",
+            portionAdjusted: c.portionAdjusted,
+            servingAnchor: anchorKind,
+            pieceUnit: pieceUnit,
+            perPieceGrams: perPiece,
+            piecesEaten: perPiece > 0 ? c.consumedMassGrams / perPiece : 0,
+            volumeMethod: c.diagnostics.method,
+            volumeCM3PhotoOnly: c.diagnostics.volumeCM3PhotoOnly,
+            densityPriorGPerCM3: c.diagnostics.densityPrior,
+            densitySource: c.diagnostics.densitySource,
+            servedFromVolume: servedFromVolume(c)
+        )
+    }
+
+    /// Whether the served grams are volume × the density prior — the legacy
+    /// weighted estimate, a geometry-only fusion, or a serving-derived
+    /// density swapped in as the prior — as opposed to a number the scale
+    /// (plate finished), the LLM fusion or a counted label serving produced.
+    /// Decides whether History may call served ÷ volume a density. Compared
+    /// exactly: `compute()` forms the product from the same two operands, so
+    /// a served mass that came from it reproduces bit for bit, and one that
+    /// did not has no reason to land on it.
+    nonisolated static func servedFromVolume(_ c: ConsumedComponent) -> Bool {
+        c.volumeBeforeCM3 > 0 && c.servedMassGrams == c.volumeBeforeCM3 * c.diagnostics.densityPrior
+    }
 }
 
 /// One food in the consumed results: name, grams, the Source caption that says
 /// which tier the numbers came from, a portion slider to correct the grams,
-/// any caveats, and a "Scan label" button to replace the profile with the
-/// product's printed Nutrition Facts.
+/// any caveats, and "Scan barcode" / "Scan label" buttons to replace the
+/// profile with the product's Branded row or its printed Nutrition Facts.
 struct ConsumedFoodRow: View {
     let component: ConsumedComponent
     /// Consumed grams; writes go to `ConsumedViewModel.setConsumedMass`.
     @Binding var grams: Double
     /// The food's label serving, when the source knows one.
     var serving: ServingSize? = nil
+    /// Which kind of scan currently backs this food, if any — that pill reads
+    /// "Rescan …" so the user can tell which button they already used.
+    var scanKind: LabelScanOutcome.SourceKind? = nil
+    let onScanBarcode: () -> Void
     let onScanLabel: () -> Void
+    /// Pieces stepper writes; nil falls back to writing `grams` directly.
+    var onPiecesEaten: ((Double) -> Void)? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -258,28 +324,27 @@ struct ConsumedFoodRow: View {
                                   description: component.nutrition.displayDescription)
                 }
                 Spacer(minLength: 8)
-                VStack(alignment: .trailing, spacing: 6) {
-                    Text("\(component.consumedMacros.calories.tenthText) kcal")
-                        .font(.system(size: 14, weight: .bold, design: .monospaced))
-                        .foregroundColor(.vizAmber)
-                    Button(action: onScanLabel) {
-                        Label(component.nutrition.source == .nutritionLabel ? "Rescan label" : "Scan label",
-                              systemImage: "barcode.viewfinder")
-                            .font(.system(size: 11, weight: .semibold))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 5)
-                            .background(Color.vizCard)
-                            .foregroundColor(.vizText)
-                            .cornerRadius(8)
-                            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.vizBorder, lineWidth: 1))
-                    }
-                }
+                Text("\(component.consumedMacros.calories.tenthText) kcal")
+                    .font(.system(size: 14, weight: .bold, design: .monospaced))
+                    .foregroundColor(.vizAmber)
             }
 
             PortionSlider(estimateGrams: component.estimatedConsumedMassGrams,
                           grams: $grams,
                           serving: serving)
                 .padding(.top, 2)
+
+            if case .pieces(let perPiece, let unit, let served, let left, let applied)? = component.servingAnchor,
+               perPiece > 0 {
+                piecesStepper(perPiece: perPiece, unit: unit, served: served, left: left, applied: applied)
+            }
+
+            HStack(spacing: 8) {
+                scanPill(scanKind == .barcode ? "Rescan barcode" : "Scan barcode",
+                         systemImage: "barcode", action: onScanBarcode)
+                scanPill(scanKind == .label ? "Rescan label" : "Scan label",
+                         systemImage: "doc.text.viewfinder", action: onScanLabel)
+            }
 
             if component.nutrition.isEstimate {
                 ConfidenceBadge(
@@ -295,6 +360,7 @@ struct ConsumedFoodRow: View {
                     color: .vizGreen
                 )
             }
+            anchorBadge
             ForEach(Array(component.warnings.enumerated()), id: \.offset) { _, warning in
                 ConfidenceBadge(icon: "exclamationmark.triangle.fill", text: warning, color: .vizAmber)
             }
@@ -302,5 +368,127 @@ struct ConsumedFoodRow: View {
         .padding(12)
         .background(Color.vizBackground)
         .cornerRadius(10)
+    }
+
+    // MARK: Serving anchor (pieces stepper, provenance badges)
+
+    /// Under the slider when the food's label serving is countable: the grams
+    /// stepped in whole/half pieces ("4 cookies · 11.3 g each"), with what
+    /// the photo counted. Every step goes through the same write path as the
+    /// slider, so the two controls never disagree.
+    private func piecesStepper(perPiece: Double, unit: String, served: Double, left: Double?, applied: Bool) -> some View {
+        let current = Self.snappedPieces(grams: grams, perPiece: perPiece)
+        let upper = Self.stepperUpperBound(served: served, current: current,
+                                           estimateGrams: component.estimatedConsumedMassGrams, perPiece: perPiece)
+        let q = ServingSize.formatQuantity(current, unit: unit)
+        let piecesText = "\(q.text) \(ServingSize.inflect(unit, plural: q.value != 1))"
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .center, spacing: 8) {
+                Label("Pieces eaten", systemImage: "number.square")
+                    .font(.caption.weight(.semibold))
+                    .foregroundColor(.vizText)
+                Spacer()
+                Text("\(piecesText) · \(String(format: "%.1f", perPiece)) g each")
+                    .font(.caption)
+                    .foregroundColor(.vizText)
+                    .lineLimit(1)
+                Stepper("", value: piecesBinding(perPiece: perPiece), in: 0...upper, step: 0.5)
+                    .labelsHidden()
+                    .tint(.vizGreen)
+            }
+            Text(Self.piecesCaption(unit: unit, served: served, left: left, applied: applied,
+                                    itemFinished: component.itemFinished, perPiece: perPiece))
+                .font(.caption2)
+                .foregroundColor(.secondary)
+        }
+        .padding(.top, 2)
+    }
+
+    /// Thumb value ↔ grams, snapped to halves so the stepper never sits
+    /// between two pieces after a slider move.
+    private func piecesBinding(perPiece: Double) -> Binding<Double> {
+        Binding(
+            get: { Self.snappedPieces(grams: grams, perPiece: perPiece) },
+            set: { pieces in
+                if let onPiecesEaten {
+                    onPiecesEaten(pieces)
+                } else {
+                    grams = max(0, (pieces * 2).rounded() / 2 * perPiece)
+                }
+            })
+    }
+
+    nonisolated static func snappedPieces(grams: Double, perPiece: Double) -> Double {
+        guard perPiece > 0, grams.isFinite else { return 0 }
+        return max(0, (grams / perPiece * 2).rounded() / 2)
+    }
+
+    /// Range ceiling: twice what was served, two past the current value, or
+    /// the slider's own ceiling (its top stop × its base, which falls back
+    /// to 50 g when the estimate is 0) in pieces — whichever is largest, so
+    /// the stepper can always reach what the slider can. Rounded up to a half.
+    nonisolated static func stepperUpperBound(served: Double, current: Double, estimateGrams: Double, perPiece: Double) -> Double {
+        guard perPiece > 0 else { return max(current, 0) }
+        let sliderCeiling = PortionScale.stops.last! * max(estimateGrams, 50) / perPiece
+        let upper = max(served * 2, current + 2, sliderCeiling)
+        return (upper * 2).rounded(.up) / 2
+    }
+
+    /// "Counted 6 cookies on the plate from the photo, 2 left" / "none left"
+    /// / "leftovers not counted"; a serving learned after the plate was
+    /// measured says so instead of claiming a count it never made.
+    nonisolated static func piecesCaption(unit: String, served: Double, left: Double?, applied: Bool,
+                                          itemFinished: Bool, perPiece: Double) -> String {
+        guard applied else {
+            return "Label serving scanned after the plate was measured — each step moves the grams by \(String(format: "%.1f", perPiece)) g"
+        }
+        let s = ServingSize.formatQuantity(served, unit: unit)
+        let servedText = "\(s.text) \(ServingSize.inflect(unit, plural: s.value != 1))"
+        let leftovers: String
+        if let left, left > 0 {
+            let l = ServingSize.formatQuantity(left, unit: unit)
+            leftovers = "\(l.text) left"
+        } else if left == 0 || itemFinished {
+            leftovers = "none left"
+        } else {
+            leftovers = "leftovers not counted"
+        }
+        return "Counted \(servedText) on the plate from the photo, \(leftovers)"
+    }
+
+    /// Provenance for the grams: what the label serving set, or — for a
+    /// serving that only arrived after compute — what a rescan would use.
+    @ViewBuilder
+    private var anchorBadge: some View {
+        switch component.servingAnchor {
+        case .pieces(let perPiece, let unit, _, _, true)?:
+            let equation = serving?.equationText ?? "1 \(ServingSize.inflect(unit, plural: false)) = \(String(format: "%.1f", perPiece)) g"
+            ConfidenceBadge(icon: "tag.fill",
+                            text: "Grams from the label serving: \(equation)",
+                            color: .vizGreen)
+        case .density(let density, let servingText, true)?:
+            ConfidenceBadge(icon: "tag.fill",
+                            text: "Density \(String(format: "%.2f", density)) g/cm³ from the label serving (\(servingText))",
+                            color: .vizGreen)
+        case .density(let density, _, false)?:
+            ConfidenceBadge(icon: "arrow.clockwise",
+                            text: "Label serving implies \(String(format: "%.2f", density)) g/cm³ — rescan the plate to apply",
+                            color: .vizAmber)
+        default:
+            EmptyView()
+        }
+    }
+
+    private func scanPill(_ title: String, systemImage: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: systemImage)
+                .font(.system(size: 11, weight: .semibold))
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .background(Color.vizCard)
+                .foregroundColor(.vizText)
+                .cornerRadius(8)
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.vizBorder, lineWidth: 1))
+        }
     }
 }
