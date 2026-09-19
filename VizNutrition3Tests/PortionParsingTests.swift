@@ -103,3 +103,81 @@ final class PortionParsingTests: XCTestCase {
         XCTAssertThrowsError(try PortionEstimationService.parsePortionResponse(data, itemCount: 2, itemNames: names))
     }
 }
+
+/// Pins `PieceCountService.parseResponse` and `buildPrompt`: envelope
+/// unwrapping, fence and string tolerance, index/name alignment, the 0…500
+/// band, half-piece rounding, and never throwing. Data-in/data-out — no network.
+final class PieceCountParsingTests: XCTestCase {
+
+    private let names = ["chocolate chip cookies", "bagel"]
+
+    private func envelope(_ text: String) -> Data {
+        let payload: [String: Any] = [
+            "candidates": [
+                ["content": ["parts": [["text": text]]]]
+            ]
+        ]
+        return try! JSONSerialization.data(withJSONObject: payload)
+    }
+
+    func testHappyPath() {
+        let data = envelope(#"{"counts": [{"index": 0, "name": "chocolate chip cookies", "count": 6}, {"index": 1, "name": "bagel", "count": 1}]}"#)
+        XCTAssertEqual(PieceCountService.parseResponse(data, itemCount: 2, itemNames: names), [6, 1])
+    }
+
+    func testFencedAndStringNumbers() {
+        let data = envelope("```json\n{\"counts\": [{\"index\": \"0\", \"count\": \"2\"}]}\n```")
+        XCTAssertEqual(PieceCountService.parseResponse(data, itemCount: 2, itemNames: names), [2, nil])
+        let prose = envelope("Here you go:\n{\"counts\": [{\"index\": 1, \"count\": 3}]}\nLet me know if you need more.")
+        XCTAssertEqual(PieceCountService.parseResponse(prose, itemCount: 2, itemNames: names), [nil, 3])
+    }
+
+    func testShuffledIndicesAlign() {
+        let data = envelope(#"{"counts": [{"index": 1, "count": 1}, {"index": 0, "count": 5}]}"#)
+        XCTAssertEqual(PieceCountService.parseResponse(data, itemCount: 2, itemNames: names), [5, 1])
+        // An unusable index falls back to the first unclaimed case-insensitive name.
+        let named = envelope(#"{"counts": [{"index": 9, "name": "Bagel", "count": 2}]}"#)
+        XCTAssertEqual(PieceCountService.parseResponse(named, itemCount: 2, itemNames: names), [nil, 2])
+        // A duplicate index cannot overwrite a claimed slot.
+        let dup = envelope(#"{"counts": [{"index": 0, "count": 4}, {"index": 0, "count": 9}]}"#)
+        XCTAssertEqual(PieceCountService.parseResponse(dup, itemCount: 2, itemNames: names), [4, nil])
+    }
+
+    func testZeroValidNegativeOrAbsurdRejected() {
+        let data = envelope(#"{"counts": [{"index": 0, "count": 0}, {"index": 1, "count": -1}, {"index": 2, "count": 501}]}"#)
+        XCTAssertEqual(PieceCountService.parseResponse(data, itemCount: 3, itemNames: names + ["chips"]), [0, nil, nil])
+        let edge = envelope(#"{"counts": [{"index": 0, "count": 500}, {"index": 1, "count": "lots"}]}"#)
+        XCTAssertEqual(PieceCountService.parseResponse(edge, itemCount: 2, itemNames: names), [500, nil])
+    }
+
+    func testHalvesRound() {
+        let data = envelope(#"{"counts": [{"index": 0, "count": 2.3}, {"index": 1, "count": 2.2}, {"index": 2, "count": 0.4}, {"index": 3, "count": 1.5}]}"#)
+        XCTAssertEqual(PieceCountService.parseResponse(data, itemCount: 4, itemNames: names + ["a", "b"]), [2.5, 2, 0.5, 1.5])
+    }
+
+    func testProseGivesAllNil() {
+        let prose = envelope("I can see about six cookies and one bagel on the plate.")
+        XCTAssertEqual(PieceCountService.parseResponse(prose, itemCount: 2, itemNames: names), [nil, nil])
+        let noCounts = envelope(#"{"portions": [{"index": 0, "grams": 55}]}"#)
+        XCTAssertEqual(PieceCountService.parseResponse(noCounts, itemCount: 2, itemNames: names), [nil, nil])
+        let empty = try! JSONSerialization.data(withJSONObject: ["candidates": []])
+        XCTAssertEqual(PieceCountService.parseResponse(empty, itemCount: 2, itemNames: names), [nil, nil])
+        XCTAssertEqual(PieceCountService.parseResponse(Data("garbage".utf8), itemCount: 1, itemNames: ["x"]), [nil])
+    }
+
+    func testPromptListsUnitsBoxesAndServingCounts() {
+        let items = [
+            PieceCountService.Item(name: "chocolate chip cookies", unit: "cookies",
+                                   bbox: CGRect(x: 0.1, y: 0.2, width: 0.5, height: 0.4), servingCount: 3),
+            PieceCountService.Item(name: "bagel", unit: "bagel",
+                                   bbox: CGRect(x: 0, y: 0, width: 1, height: 1), servingCount: 1),
+        ]
+        let prompt = PieceCountService.buildPrompt(items: items)
+        XCTAssertTrue(prompt.contains("0: chocolate chip cookies, count in cookies (one label serving = 3 cookies), bbox [200, 100, 600, 600]"), prompt)
+        XCTAssertTrue(prompt.contains("1: bagel, count in bagels (one label serving = 1 bagel), bbox [0, 0, 1000, 1000]"), prompt)
+        XCTAssertTrue(prompt.contains("[y1, x1, y2, x2]"), "same bbox convention as the portion prompt")
+        XCTAssertTrue(prompt.contains("\"counts\""))
+        XCTAssertTrue(prompt.contains("0.5"), "halves are allowed")
+        XCTAssertTrue(prompt.contains("already been identified"))
+    }
+}
