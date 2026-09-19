@@ -604,6 +604,215 @@ final class FoodResolutionTests: XCTestCase {
         reading.servingSizeGrams = nil
         XCTAssertNil(reading.serving)
     }
+
+    // MARK: - Serving-anchored mass (countable pieces, serving-derived density)
+
+    func testCountableServingDetection() {
+        XCTAssertTrue(ServingSize(grams: 34, householdText: "3 COOKIES (34g)").isCountable)
+        XCTAssertTrue(ServingSize(grams: 57, householdText: "2 slices (57 g)").isCountable)
+        XCTAssertTrue(ServingSize(grams: 48, householdText: "2 mini muffins (48g)").isCountable)
+        XCTAssertTrue(ServingSize(grams: 170, householdText: "1 container").isCountable)
+        XCTAssertTrue(ServingSize(grams: 28, householdText: "ABOUT 15 CHIPS (1 oz)").isCountable, "a metric paren is not a piece count")
+        XCTAssertFalse(ServingSize(grams: 245, householdText: "1 cup (245g)").isCountable, "a measure is the density path")
+        XCTAssertFalse(ServingSize(grams: 240, householdText: "1 cup (240ml)").isCountable)
+        XCTAssertFalse(ServingSize(grams: 80, householdText: "1 PACKAGE (2 BARS)").isCountable, "the package is not the piece the label prices")
+        XCTAssertFalse(ServingSize(grams: 40, householdText: "1/4 cup dry").isCountable, "fractional AND a measure")
+        XCTAssertFalse(ServingSize(grams: 20, householdText: "1/2 cookie").isCountable, "half a piece is not a whole count")
+        XCTAssertFalse(ServingSize(grams: 28, householdText: "1 oz").isCountable)
+        XCTAssertFalse(ServingSize(grams: 60, householdText: "2 fl oz").isCountable)
+        XCTAssertFalse(ServingSize(grams: 170, householdText: nil).isCountable)
+    }
+
+    func testPerPieceGramsFromCountableServing() {
+        XCTAssertEqual(ServingSize(grams: 34, householdText: "3 COOKIES (34g)").perPieceGrams ?? 0, 34.0 / 3, accuracy: 1e-9)
+        XCTAssertEqual(ServingSize(grams: 48, householdText: "2 mini muffins (48g)").perPieceGrams, 24)
+        XCTAssertEqual(ServingSize(grams: 95, householdText: "1 bagel").perPieceGrams, 95)
+        XCTAssertNil(ServingSize(grams: 245, householdText: "1 cup (245g)").perPieceGrams)
+        XCTAssertNil(ServingSize(grams: 80, householdText: "1 PACKAGE (2 BARS)").perPieceGrams)
+        XCTAssertNil(ServingSize(grams: 170, householdText: nil).perPieceGrams)
+    }
+
+    func testVolumeServingDerivesDensity() throws {
+        let cup = try XCTUnwrap(ServingSize(grams: 245, householdText: "1 cup (245g)").derivedDensity)
+        XCTAssertEqual(cup, 245 / 236.588, accuracy: 1e-9)
+        XCTAssertEqual(cup, 1.0356, accuracy: 5e-5)
+        let tbsp = try XCTUnwrap(ServingSize(grams: 32, householdText: "2 tbsp").derivedDensity)
+        XCTAssertEqual(tbsp, 32 / (2 * 14.787), accuracy: 1e-9)
+        XCTAssertEqual(tbsp, 1.082, accuracy: 5e-4)
+        let flOz = try XCTUnwrap(ServingSize(grams: 240, householdText: "8 fl oz").derivedDensity)
+        XCTAssertEqual(flOz, 240 / (8 * 29.5735), accuracy: 1e-9)
+
+        // Exactly one measure token, singularised; the only two-token form is fl oz.
+        XCTAssertEqual(ServingSize.volumeMillilitres(unit: "cups"), 236.588)
+        XCTAssertEqual(ServingSize.volumeMillilitres(unit: "Tablespoons"), 14.787)
+        XCTAssertEqual(ServingSize.volumeMillilitres(unit: "tsp"), 4.929)
+        XCTAssertEqual(ServingSize.volumeMillilitres(unit: "ml"), 1)
+        XCTAssertEqual(ServingSize.volumeMillilitres(unit: "litre"), 1000)
+        XCTAssertEqual(ServingSize.volumeMillilitres(unit: "pints"), 473.176)
+        XCTAssertEqual(ServingSize.volumeMillilitres(unit: "quart"), 946.353)
+        XCTAssertEqual(ServingSize.volumeMillilitres(unit: "fluid ounces"), 29.5735)
+        XCTAssertNil(ServingSize.volumeMillilitres(unit: "cup dry"), "a dry-measure cup says nothing about as-eaten volume")
+        XCTAssertNil(ServingSize.volumeMillilitres(unit: "cup prepared"))
+        XCTAssertNil(ServingSize.volumeMillilitres(unit: "oz"))
+        XCTAssertNil(ServingSize.volumeMillilitres(unit: "g"))
+        XCTAssertNil(ServingSize.volumeMillilitres(unit: "gram"))
+        XCTAssertNil(ServingSize.volumeMillilitres(unit: "mg"))
+        XCTAssertNil(ServingSize.volumeMillilitres(unit: "cookies"))
+        XCTAssertNil(ServingSize(grams: 40, householdText: "1/4 cup dry").derivedDensity)
+        XCTAssertNil(ServingSize(grams: 34, householdText: "3 cookies").derivedDensity, "pieces derive no density")
+        XCTAssertNil(ServingSize(grams: 170, householdText: nil).derivedDensity)
+    }
+
+    func testWeightOrMlDeclaredServingDerivesNoDensity() {
+        // A serving printed in ml is stored as grams at 1 g/ml: deriving a
+        // density from it would be circular.
+        XCTAssertNil(ServingSize(grams: 240, householdText: "1 cup (240ml)", isVolumeDeclared: true).derivedDensity)
+        let milk = BrandedFood(fdcId: 2, description: "MILK", brandOwner: nil, brandName: nil, gtinUpc: nil,
+                               servingSize: 240, servingSizeUnit: "ml", householdServingFullText: "1 cup",
+                               nutrition: NutritionPer100g(foodName: "x", calories: 1, protein: 0, carbohydrates: 0, fat: 0, fiber: 0))
+        XCTAssertEqual(milk.serving?.isVolumeDeclared, true)
+        XCTAssertEqual(milk.serving?.grams, 240, "still usable by the slider")
+        XCTAssertNil(milk.serving?.derivedDensity)
+        XCTAssertEqual(chobani.serving?.isVolumeDeclared, false)
+
+        var reading = LabelReading(found: true, productName: nil, brand: nil, servingSizeText: "1 cup (240ml)",
+                                   servingSizeGrams: nil, servingSizeML: 240, perServing: nil, per100: nil,
+                                   per100Basis: nil, notes: nil)
+        XCTAssertEqual(reading.serving?.isVolumeDeclared, true)
+        XCTAssertNil(reading.serving?.derivedDensity)
+        reading.servingSizeGrams = 245
+        XCTAssertEqual(reading.serving?.isVolumeDeclared, false, "a printed mass wins over the ml figure")
+        XCTAssertNotNil(reading.serving?.derivedDensity)
+
+        // Weight-only household units derive nothing either.
+        XCTAssertNil(ServingSize(grams: 28, householdText: "1 oz").derivedDensity)
+        XCTAssertNil(ServingSize(grams: 100, householdText: "100 g").derivedDensity)
+    }
+
+    func testImplausibleServingDensityIsRejected() {
+        XCTAssertNil(ServingSize(grams: 400, householdText: "1 cup").derivedDensity, "1.69 g/cm³ is outside the food band")
+        XCTAssertNil(ServingSize(grams: 20, householdText: "1 cup").derivedDensity, "0.085 g/cm³ is below it")
+        XCTAssertNotNil(ServingSize(grams: 30, householdText: "1 cup").derivedDensity, "0.127 g/cm³ (puffed cereal) passes")
+        XCTAssertNotNil(ServingSize(grams: 331, householdText: "1 cup").derivedDensity, "1.399 g/cm³ passes")
+        // The same band the density chain applies to Aqua-Calc / USDA values.
+        XCTAssertTrue(DensityDatabaseService.isPlausibleFoodDensity(0.1))
+        XCTAssertTrue(DensityDatabaseService.isPlausibleFoodDensity(1.4))
+        XCTAssertFalse(DensityDatabaseService.isPlausibleFoodDensity(0.099))
+        XCTAssertFalse(DensityDatabaseService.isPlausibleFoodDensity(1.401))
+    }
+
+    func testServingDensityEntryMatchesMakeEntry() throws {
+        let serving = ServingSize(grams: 245, householdText: "1 cup (245g)")
+        let entry = try XCTUnwrap(ServingAnchoredMass.densityEntry(for: serving, foodName: "greek yogurt"))
+        let expected = DensityDatabaseService.makeEntry(name: "greek yogurt (label serving)",
+                                                        density: try XCTUnwrap(serving.derivedDensity))
+        XCTAssertEqual(entry.name, expected.name)
+        XCTAssertEqual(entry.density_mean, expected.density_mean)
+        XCTAssertEqual(entry.density_min, expected.density_min)
+        XCTAssertEqual(entry.density_max, expected.density_max)
+        XCTAssertEqual(entry.variance, expected.variance)
+        XCTAssertEqual(entry.algorithm, expected.algorithm)
+        XCTAssertEqual(entry.algorithm, "voxel")
+        XCTAssertEqual(ServingAnchoredMass.densityEntry(for: ServingSize(grams: 110, householdText: "1 cup"), foodName: "granola")?.algorithm,
+                       "chbs", "same < 0.6 routing rule as every other derived entry")
+        XCTAssertNil(ServingAnchoredMass.densityEntry(for: nil, foodName: "x"))
+        XCTAssertNil(ServingAnchoredMass.densityEntry(for: ServingSize(grams: 34, householdText: "3 cookies"), foodName: "x"))
+
+        // The swap touches only anchored, non-duplicate keys, and marks volumeDebug.
+        let yogurt = FoodComponentResult(food: food("greek yogurt"), volumeCM3: 100, densityEntry: nil, volumeDebug: "vox b=1")
+        let apple = FoodComponentResult(food: food("apple"), volumeCM3: 100, densityEntry: nil, volumeDebug: "vox")
+        let scan = LabelScanOutcome(nutrition: cookieLabel, warnings: [], productName: nil, barcodeProduct: nil, servingSize: serving)
+        let resolution = FoodResolution(chosenName: "greek yogurt", override: cookieLabel, labelScan: scan, overrideSource: .scan)
+        let resolutionFor = { (c: FoodComponentResult) in c.food.name == "greek yogurt" ? resolution : nil }
+        let swapped = ServingAnchoredMass.applyDensityOverrides([yogurt, apple], resolutionFor: resolutionFor,
+                                                                skipKeys: [], keyOf: { $0.food.name })
+        XCTAssertEqual(swapped[0].densityEntry?.name, "greek yogurt (label serving)")
+        XCTAssertEqual(swapped[0].densityEntry?.density_mean ?? 0, 245 / 236.588, accuracy: 1e-9)
+        XCTAssertEqual(swapped[0].volumeDebug, "vox b=1 · ρ 1.036 (serving)")
+        XCTAssertNil(swapped[1].densityEntry, "unanchored item untouched")
+        XCTAssertEqual(swapped[1].volumeDebug, "vox")
+        let skipped = ServingAnchoredMass.applyDensityOverrides([yogurt, apple], resolutionFor: resolutionFor,
+                                                                skipKeys: ["greek yogurt"], keyOf: { $0.food.name })
+        XCTAssertNil(skipped[0].densityEntry, "a duplicated key never anchors")
+        XCTAssertEqual(skipped[0].volumeDebug, "vox b=1")
+    }
+
+    func testPieceAnchorRequiresCountableServingAndPositiveCount() throws {
+        var r = FoodResolution(chosenName: "cookies", override: cookieLabel, labelScan: cookieScan, overrideSource: .scan)
+        XCTAssertNil(ServingAnchoredMass.pieceAnchor(for: r), "no count yet")
+        r.pieceCount = 0
+        XCTAssertNil(ServingAnchoredMass.pieceAnchor(for: r), "nothing counted on the plate")
+        r.pieceCount = 4
+        r.pieceCountAfter = 1
+        let anchor = try XCTUnwrap(ServingAnchoredMass.pieceAnchor(for: r))
+        XCTAssertEqual(anchor.perPiece, 34.0 / 3, accuracy: 1e-9)
+        XCTAssertEqual(anchor.unit, "cookies")
+        XCTAssertEqual(anchor.before, 4)
+        XCTAssertEqual(anchor.after, 1)
+        r.pieceCountAfter = nil
+        XCTAssertNil(ServingAnchoredMass.pieceAnchor(for: r)?.after)
+        // A zero-gram serving never anchors, however many pieces were counted.
+        var zero = r
+        zero.labelScan?.servingSize = ServingSize(grams: 0, householdText: "3 cookies")
+        XCTAssertNil(ServingAnchoredMass.pieceAnchor(for: zero), "perPieceGrams must be > 0")
+
+        // A measure serving is not countable, whatever was counted.
+        var cup = r
+        cup.labelScan?.servingSize = ServingSize(grams: 245, householdText: "1 cup (245g)")
+        XCTAssertNil(ServingAnchoredMass.pieceAnchor(for: cup))
+        // A losing scan under a generic suggestion has no anchor serving.
+        r.overrideSource = .suggestion
+        XCTAssertNil(ServingAnchoredMass.pieceAnchor(for: r))
+        XCTAssertNil(ServingAnchoredMass.pieceAnchor(for: nil))
+    }
+
+    func testAnchorServingIsWinnerOnly() {
+        XCTAssertNil(ServingAnchoredMass.serving(for: nil))
+        let generic = FoodResolution(chosenName: "yogurt", override: genericYogurt.nutrition,
+                                     labelScan: cookieScan, overrideSource: .suggestion)
+        XCTAssertNil(ServingAnchoredMass.serving(for: generic), "a carried losing scan never anchors")
+        XCTAssertEqual(generic.serving?.grams, 34, "…even though the display serving finds it")
+        XCTAssertFalse(ServingAnchoredMass.gate([generic, nil]))
+        XCTAssertFalse(ServingAnchoredMass.gate([]))
+
+        let brand = FoodResolution(chosenName: "plain greek yogurt", override: chobani.nutrition,
+                                   brandRow: chobani, labelScan: cookieScan, overrideSource: .brandRow)
+        XCTAssertEqual(ServingAnchoredMass.serving(for: brand), chobani.serving)
+        XCTAssertTrue(ServingAnchoredMass.gate([generic, brand]), "one anchored item opens the gate")
+        var scan = brand
+        scan.overrideSource = .scan
+        XCTAssertEqual(ServingAnchoredMass.serving(for: scan)?.grams, 34, "the scan's own serving once it wins")
+        var none = brand
+        none.overrideSource = nil
+        XCTAssertNil(ServingAnchoredMass.serving(for: none))
+        XCTAssertEqual(none.serving, chobani.serving, "display still finds a serving")
+    }
+
+    func testPiecesEatenRules() {
+        XCTAssertEqual(ServingAnchoredMass.piecesEaten(before: 4, after: nil, presentAfter: false), 4, "absent from the after scan → finished")
+        XCTAssertEqual(ServingAnchoredMass.piecesEaten(before: 4, after: 1, presentAfter: false), 4, "absence wins over a stale count")
+        XCTAssertEqual(ServingAnchoredMass.piecesEaten(before: 4, after: 1, presentAfter: true), 3)
+        XCTAssertEqual(ServingAnchoredMass.piecesEaten(before: 4, after: 4, presentAfter: true), 0)
+        XCTAssertEqual(ServingAnchoredMass.piecesEaten(before: 4, after: 6, presentAfter: true), 0, "never negative")
+        XCTAssertNil(ServingAnchoredMass.piecesEaten(before: 4, after: nil, presentAfter: true), "present but uncounted → caller falls back")
+
+        // Plausibility flags only when the anchor disagrees with EVERY reference by > 2.5×.
+        XCTAssertTrue(ServingAnchoredMass.anchorPlausible(anchoredGrams: 100, geometryGrams: 300, llmGrams: 90))
+        XCTAssertFalse(ServingAnchoredMass.anchorPlausible(anchoredGrams: 100, geometryGrams: 300, llmGrams: 20))
+        XCTAssertFalse(ServingAnchoredMass.anchorPlausible(anchoredGrams: 10, geometryGrams: 300, llmGrams: 90))
+        XCTAssertTrue(ServingAnchoredMass.anchorPlausible(anchoredGrams: 132, geometryGrams: 1088, llmGrams: 120),
+                      "the 1088 g muffin: the LLM agrees, so an over-read geometry alone must not flag it")
+        XCTAssertTrue(ServingAnchoredMass.anchorPlausible(anchoredGrams: 132, geometryGrams: 1088, llmGrams: nil),
+                      "portion call failed: geometry alone is the very signal the anchor overrules, so one reference never flags")
+        XCTAssertTrue(ServingAnchoredMass.anchorPlausible(anchoredGrams: 10, geometryGrams: 300, llmGrams: nil))
+        XCTAssertTrue(ServingAnchoredMass.anchorPlausible(anchoredGrams: 10, geometryGrams: 0, llmGrams: 300),
+                      "unmeasured volume: the LLM alone never flags either")
+        XCTAssertTrue(ServingAnchoredMass.anchorPlausible(anchoredGrams: 250, geometryGrams: 100, llmGrams: 100), "2.5× exactly is not > 2.5×")
+        XCTAssertTrue(ServingAnchoredMass.anchorPlausible(anchoredGrams: 40, geometryGrams: 100, llmGrams: 100), "1/2.5 exactly is not < 1/2.5")
+        XCTAssertFalse(ServingAnchoredMass.anchorPlausible(anchoredGrams: 251, geometryGrams: 100, llmGrams: 100))
+        XCTAssertTrue(ServingAnchoredMass.anchorPlausible(anchoredGrams: 132, geometryGrams: 0, llmGrams: nil), "nothing to compare against")
+        XCTAssertTrue(ServingAnchoredMass.anchorPlausible(anchoredGrams: 0, geometryGrams: 100, llmGrams: 90), "no anchored grams, nothing to flag")
+    }
 }
 
 /// A scan made from the results list is the newest write: it becomes the

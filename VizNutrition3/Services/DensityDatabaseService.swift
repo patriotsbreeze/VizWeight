@@ -84,8 +84,8 @@ final class DensityDatabaseService {
            let data = try? Data(contentsOf: url),
            let rows = try? JSONDecoder().decode([FAODensityRow].self, from: data) {
             faoEntries = rows
-                .filter { isPlausibleFoodDensity($0.density) }
-                .map { makeEntry(name: $0.name, density: $0.density) }
+                .filter { Self.isPlausibleFoodDensity($0.density) }
+                .map { Self.makeEntry(name: $0.name, density: $0.density) }
             print("[Density] loaded \(faoEntries.count) FAO/INFOODS entries")
         }
     }
@@ -164,13 +164,13 @@ final class DensityDatabaseService {
     /// Real foods sit in a narrow density band (water ≈ 1.0). Anything outside
     /// this is a bad API parse (wrong unit, wrong food, UPC junk) and must be
     /// rejected rather than fed into mass = volume × density.
-    private func isPlausibleFoodDensity(_ d: Double) -> Bool {
+    static func isPlausibleFoodDensity(_ d: Double) -> Bool {
         d >= 0.1 && d <= 1.4
     }
 
     /// Builds a density prior around a single measured/derived density (g/cm³).
     /// σ = 8% of the mean, consistent with the ±15% (≈ ±2σ) min/max band.
-    private func makeEntry(name: String, density: Double) -> DensityEntry {
+    static func makeEntry(name: String, density: Double) -> DensityEntry {
         DensityEntry(
             name: name,
             density_mean: density,
@@ -197,13 +197,13 @@ final class DensityDatabaseService {
             aquaCalcCache[key] = DensityEntry?.none
             return nil
         }
-        guard isPlausibleFoodDensity(density) else {
+        guard Self.isPlausibleFoodDensity(density) else {
             print("[Density] Aqua-Calc implausible \(String(format: "%.3f", density)) g/cm³ for '\(foodName)' — rejected")
             aquaCalcCache[key] = DensityEntry?.none
             return nil
         }
 
-        let entry = makeEntry(name: foodName, density: density)
+        let entry = Self.makeEntry(name: foodName, density: density)
         aquaCalcCache[key] = entry
         print("[Density] Aqua-Calc \(String(format: "%.3f", density)) g/cm³ for '\(foodName)' via '\(slug)'")
         return entry
@@ -282,13 +282,13 @@ final class DensityDatabaseService {
             usdaCache[key] = DensityEntry?.none
             return nil
         }
-        guard isPlausibleFoodDensity(density) else {
+        guard Self.isPlausibleFoodDensity(density) else {
             print("[Density] USDA implausible \(String(format: "%.3f", density)) g/cm³ for '\(foodName)' — rejected")
             usdaCache[key] = DensityEntry?.none
             return nil
         }
 
-        let entry = makeEntry(name: foodName, density: density)
+        let entry = Self.makeEntry(name: foodName, density: density)
         usdaCache[key] = entry
         print("[Density] USDA derived \(String(format: "%.3f", density)) g/cm³ for '\(foodName)'")
         return entry

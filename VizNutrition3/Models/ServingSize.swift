@@ -13,10 +13,15 @@ struct ServingSize: Equatable {
     /// Parsed from `householdText`: how many `unit`s make one serving.
     let count: Double?
     let unit: String?
+    /// True when the metric size was printed in millilitres and `grams` is
+    /// really ml taken at 1 g/ml. Such a serving must never derive a density —
+    /// serving_g ÷ serving_ml would be a circular ≈ 1.0.
+    let isVolumeDeclared: Bool
 
-    init(grams: Double, householdText: String?) {
+    init(grams: Double, householdText: String?, isVolumeDeclared: Bool = false) {
         self.grams = grams
         self.householdText = householdText
+        self.isVolumeDeclared = isVolumeDeclared
         let parsed = Self.parseHousehold(householdText)
         self.count = parsed?.count
         self.unit = parsed?.unit
@@ -45,6 +50,89 @@ struct ServingSize: Equatable {
             return "1 serving = \(q.text) \(Self.inflect(unit, plural: q.value > 1)) (\(Self.gramsText(grams)))"
         }
         return "1 serving = \(Self.gramsText(grams))"
+    }
+
+    /// "3 cookies = 34 g", "1 cup = 245 g", or just "170 g" — the serving as
+    /// an equation, for the anchor badges on the results row.
+    var equationText: String {
+        if let count, let unit {
+            let q = Self.formatQuantity(count, unit: unit)
+            return "\(q.text) \(Self.inflect(unit, plural: q.value > 1)) = \(Self.gramsText(grams))"
+        }
+        return Self.gramsText(grams)
+    }
+
+    // MARK: - Serving-anchored mass (countable pieces, serving-derived density)
+
+    /// Millilitres in one `unit` when the unit is EXACTLY one recognised
+    /// volume measure (singularised): "cup", "tbsp", "cups", "fl oz". Anything
+    /// qualified ("cup dry", "cup prepared") or non-volumetric (oz, g, mg) is
+    /// nil — a dry-measure cup says nothing about the food's as-eaten volume.
+    static func volumeMillilitres(unit: String) -> Double? {
+        let tokens = unit.lowercased().split(separator: " ").map { singularize(String($0)) }
+        switch tokens.count {
+        case 1:
+            return volumeUnitsML[tokens[0]]
+        case 2:
+            // The one two-token measure: "fl oz" / "fluid ounce(s)".
+            return (tokens[0] == "fl" || tokens[0] == "fluid") && (tokens[1] == "oz" || tokens[1] == "ounce")
+                ? fluidOunceML : nil
+        default:
+            return nil
+        }
+    }
+
+    private static let fluidOunceML = 29.5735
+    private static let volumeUnitsML: [String: Double] = [
+        "cup": 236.588,
+        "tbsp": 14.787, "tablespoon": 14.787,
+        "tsp": 4.929, "teaspoon": 4.929,
+        "ml": 1,
+        "l": 1000, "liter": 1000, "litre": 1000,
+        "pint": 473.176,
+        "quart": 946.353,
+    ]
+
+    /// A serving whose household unit is a whole number of discrete pieces
+    /// ("3 COOKIES (34g)", "2 slices", "1 bagel"): the label then states the
+    /// grams per piece, and counting pieces on the plate gives mass with no
+    /// volume or density at all. Not countable: a fractional or missing
+    /// count, a measure unit ("1 cup (245g)" — that is the density path), or
+    /// a parenthetical that itself counts non-metric units ("1 PACKAGE
+    /// (2 BARS)" — the package is not the piece the label prices).
+    var isCountable: Bool {
+        guard let count, let unit, count >= 1, count == count.rounded() else { return false }
+        let unitTokens = unit.lowercased().split(separator: " ").map(String.init)
+        guard !unitTokens.isEmpty, !unitTokens.contains(where: { Self.measures.contains($0) }) else { return false }
+        // FDC stores the household line upper-case ("1 PACKAGE (2 BARS)"), and
+        // `parseHousehold` drops the parenthetical, so inspect the ORIGINAL
+        // text's paren body, lowercased.
+        guard let text = householdText, let open = text.firstIndex(of: "(") else { return true }
+        let afterOpen = text.index(after: open)
+        let close = text[afterOpen...].firstIndex(of: ")") ?? text.endIndex
+        let body = String(text[afterOpen..<close]).lowercased()
+        return body.range(of: Self.nonMetricCountPattern, options: .regularExpression) == nil
+    }
+
+    /// "2 bars", "3 pieces" — a number followed by a unit that is not a metric
+    /// mass/volume (g, gram(s), ml, mlt, oz, ounce).
+    private static let nonMetricCountPattern = #"\d+(\.\d+)?\s*(?!g\b|gram|grams|ml\b|mlt\b|oz\b|ounce)[a-z]+"#
+
+    /// Grams in one piece of a countable serving; nil otherwise.
+    var perPieceGrams: Double? {
+        guard isCountable, let count, count > 0 else { return nil }
+        return grams / count
+    }
+
+    /// Density implied by a VOLUME-type serving: serving_g ÷ (count × unit_ml)
+    /// — "1 cup (245g)" → 1.036 g/cm³. Nil for a volume-declared serving (the
+    /// ratio would be circular), a non-volumetric unit, or an implausible
+    /// result outside the food band the density chain itself enforces.
+    var derivedDensity: Double? {
+        guard !isVolumeDeclared, grams > 0, let count, count > 0, let unit,
+              let ml = Self.volumeMillilitres(unit: unit) else { return nil }
+        let density = grams / (count * ml)
+        return DensityDatabaseService.isPlausibleFoodDensity(density) ? density : nil
     }
 
     // MARK: - Parsing
@@ -188,18 +276,154 @@ struct ServingSize: Equatable {
 }
 
 extension BrandedFood {
-    /// The row's label serving, when FDC has a usable metric size.
+    /// The row's label serving, when FDC has a usable metric size. An ml/mlt
+    /// unit is still taken as grams for the slider, but flagged so it never
+    /// derives a density.
     var serving: ServingSize? {
-        guard let size = servingSize, size > 0,
-              ServingSize.metricUnits.contains((servingSizeUnit ?? "g").lowercased()) else { return nil }
-        return ServingSize(grams: size, householdText: householdServingFullText)
+        guard let size = servingSize, size > 0 else { return nil }
+        let unit = (servingSizeUnit ?? "g").lowercased()
+        guard ServingSize.metricUnits.contains(unit) else { return nil }
+        return ServingSize(grams: size, householdText: householdServingFullText,
+                           isVolumeDeclared: unit == "ml" || unit == "mlt")
     }
 }
 
 extension LabelReading {
     /// The serving line as printed on the panel ("1 cup (245g)" → 245 g, "1 cup").
+    /// Falls back to the ml figure (as grams) when the panel printed no mass,
+    /// flagged as volume-declared.
     var serving: ServingSize? {
-        guard let g = servingSizeGrams ?? servingSizeML, g > 0 else { return nil }
-        return ServingSize(grams: g, householdText: servingSizeText)
+        if let g = servingSizeGrams, g > 0 {
+            return ServingSize(grams: g, householdText: servingSizeText)
+        }
+        guard let ml = servingSizeML, ml > 0 else { return nil }
+        return ServingSize(grams: ml, householdText: servingSizeText, isVolumeDeclared: true)
+    }
+}
+
+// MARK: - Serving anchors
+
+/// How a label serving set (or could set) one food's mass on the results row.
+/// `appliedAtCompute` distinguishes an anchor the pipeline actually used from
+/// one that only became known after `compute()` (a scan on the results
+/// screen) — the row must never claim provenance for grams that did not use
+/// it.
+enum ServingAnchor: Equatable {
+    /// Countable serving: grams = pieces × `perPieceGrams`. `served` is the
+    /// count on the before plate, `left` the after-plate count (nil when the
+    /// item was absent from the after scan or its pieces went uncounted).
+    case pieces(perPieceGrams: Double, unit: String, served: Double, left: Double?, appliedAtCompute: Bool)
+    /// Volume-type serving: the derived density replaced the generic prior.
+    case density(gPerCM3: Double, servingText: String, appliedAtCompute: Bool)
+}
+
+/// Pure rules for serving-anchored mass. Every function here reads only its
+/// arguments so `ConsumedViewModel.compute()` can stay byte-identical for
+/// plates without a branded/label item — the gate is `serving(for:) != nil`.
+enum ServingAnchoredMass {
+
+    /// The serving that may anchor: strictly the winning override's own
+    /// (`FoodResolution.anchorServing`). A carried losing scan never anchors.
+    static func serving(for resolution: FoodResolution?) -> ServingSize? {
+        resolution?.anchorServing
+    }
+
+    /// The ONE gate: any item on the plate whose winner has a serving.
+    static func gate(_ resolutions: [FoodResolution?]) -> Bool {
+        resolutions.contains { serving(for: $0) != nil }
+    }
+
+    /// A density prior built from the serving's derived density, in the same
+    /// σ/band shape as the Aqua-Calc/USDA tiers — so fusion and the split
+    /// treat it exactly like any other measured density.
+    static func densityEntry(for serving: ServingSize?, foodName: String) -> DensityEntry? {
+        serving?.derivedDensity.map {
+            DensityDatabaseService.makeEntry(name: "\(foodName) (label serving)", density: $0)
+        }
+    }
+
+    /// Swaps in the serving-derived density for every item whose winner has a
+    /// volume-type serving. Items are untouched unless an entry exists and
+    /// the key is not in `skipKeys` (duplicate keys share one resolution, so a
+    /// per-item serving cannot be attributed to either copy).
+    static func applyDensityOverrides(
+        _ comps: [FoodComponentResult],
+        resolutionFor: (FoodComponentResult) -> FoodResolution?,
+        skipKeys: Set<String>,
+        keyOf: (FoodComponentResult) -> String
+    ) -> [FoodComponentResult] {
+        comps.map { c in
+            guard !skipKeys.contains(keyOf(c)),
+                  let entry = densityEntry(for: serving(for: resolutionFor(c)), foodName: c.food.name) else { return c }
+            var swapped = c
+            swapped.densityEntry = entry
+            swapped.volumeDebug += String(format: " · ρ %.3f (serving)", entry.density_mean)
+            return swapped
+        }
+    }
+
+    /// The piece anchor for one item: requires a countable winning serving with
+    /// grams per piece > 0 (refused at the source, as the stepper does) and a
+    /// positive before count. `after` is nil when the after plate was uncounted.
+    static func pieceAnchor(for resolution: FoodResolution?)
+        -> (perPiece: Double, unit: String, before: Double, after: Double?)? {
+        guard let resolution, let serving = serving(for: resolution),
+              let perPiece = serving.perPieceGrams, perPiece > 0, let unit = serving.unit,
+              let before = resolution.pieceCount, before > 0 else { return nil }
+        return (perPiece, unit, before, resolution.pieceCountAfter)
+    }
+
+    /// Pieces eaten from the two counts. Absent from the after scan → all of
+    /// `before` (the item was finished); present and counted → the
+    /// difference, never negative; present but uncounted → nil, so the caller
+    /// falls back to its volume/fusion estimate for what was eaten.
+    static func piecesEaten(before: Double, after: Double?, presentAfter: Bool) -> Double? {
+        guard presentAfter else { return before }
+        guard let after else { return nil }
+        return max(0, before - after)
+    }
+
+    /// False when the anchored grams disagree with BOTH the geometry (V × ρ)
+    /// and the LLM portion by more than 2.5× in either direction. Two
+    /// independent references are required: with the portion call failed
+    /// there is only geometry, and geometry alone is exactly the signal this
+    /// anchor exists to overrule (the muffin read as 1088 cm³-implied grams
+    /// at a real 132 g), so a single reference never flags. Never used to
+    /// reject — only to point the row at the pieces stepper.
+    static func anchorPlausible(anchoredGrams: Double, geometryGrams: Double, llmGrams: Double?) -> Bool {
+        guard anchoredGrams.isFinite, anchoredGrams > 0,
+              geometryGrams.isFinite, geometryGrams > 0,
+              let llm = llmGrams, llm.isFinite, llm > 0 else { return true }
+        func disagrees(_ reference: Double) -> Bool {
+            let ratio = anchoredGrams / reference
+            return ratio > 2.5 || ratio < 1 / 2.5
+        }
+        return !(disagrees(geometryGrams) && disagrees(llm))
+    }
+}
+
+extension ServingAnchor {
+    /// True when `compute()` used this anchor for the grams.
+    var appliedAtCompute: Bool {
+        switch self {
+        case .pieces(_, _, _, _, let applied), .density(_, _, let applied):
+            return applied
+        }
+    }
+
+    /// True when both anchors state the same label serving — the same grams
+    /// per piece of the same unit, or the same derived density — whatever
+    /// their counts or `appliedAtCompute` say. A rescan of the product the
+    /// pipeline already anchored restates the serving; a different product
+    /// does not.
+    func describesSameServing(as other: ServingAnchor) -> Bool {
+        switch (self, other) {
+        case let (.pieces(a, unitA, _, _, _), .pieces(b, unitB, _, _, _)):
+            return abs(a - b) < 1e-6 && unitA.caseInsensitiveCompare(unitB) == .orderedSame
+        case let (.density(a, _, _), .density(b, _, _)):
+            return abs(a - b) < 1e-6
+        default:
+            return false
+        }
     }
 }

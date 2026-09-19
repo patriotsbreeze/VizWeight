@@ -63,6 +63,14 @@ struct FoodResolution: Equatable {
     var displayName: String? = nil
     /// Which slot `override` came from. Nil when nothing overrides the resolver.
     var overrideSource: NutritionOverrideSource? = nil
+    /// Pieces of the winner's countable serving unit ("3 COOKIES" → cookies)
+    /// counted on the before plate by `PieceCountService`; nil when the
+    /// serving is not countable, the count failed, or `compute()` has not
+    /// run. Set by `ConsumedViewModel.compute()` only on anchored plates.
+    var pieceCount: Double? = nil
+    /// Same count on the after plate; nil when the item was absent from the
+    /// after scan, there was no after scan, or its pieces went uncounted.
+    var pieceCountAfter: Double? = nil
 
     /// The label serving to DISPLAY (slider text): the winner's serving first,
     /// then any serving another carried payload knows. Permissive on purpose —
