@@ -732,3 +732,112 @@ final class ScanQualityMetadataTests: XCTestCase {
         XCTAssertEqual(ScanQuality.allCases.filter { !$0.requiresWeight }, [.photoOnly])
     }
 }
+
+/// Pins the worked plate of ALGORITHM.md (§1.3 inputs, §1.4 steps 4, 7 and 8)
+/// to the code with PURE inputs — never through `compute()` — so the
+/// document's numbers and the shipping formulas cannot drift apart. Apple
+/// 206.1 cm³ / ρ 0.82 / LLM 150 g; three Oreo cookies 45.0 / 0.90 (keyword
+/// fallback) / 36 g; granola pvol 138.0 (V_raw 165.0) / 0.45 (curated) / 30 g;
+/// after frame apple 98 / 80 g and granola 40 / 12 g, the Oreo absent; scale
+/// 660 → 502 g. NEW = the granola's "1/2 cup (55g)" serving density in place
+/// of the curated prior. If a value here stops reproducing, the DOC is what
+/// gets corrected — the constants in `PhotoOnlyFusion` are golden-vector pinned.
+@MainActor
+final class AlgorithmDocWorkedExampleTests: XCTestCase {
+
+    /// §1.4 step 5, NEW granola: ρ = 55 ÷ (0.5 × 236.588) = 0.464943 g/cm³.
+    private let granolaServingDensity = 55.0 / (0.5 * 236.588)
+
+    private func input(_ volume: Double, _ rho: Double, _ llm: Double, max densityMax: Double) -> PhotoOnlyFusion.ItemInput {
+        PhotoOnlyFusion.ItemInput(volumeCM3: volume, densityMean: rho, volumeMeasured: true,
+                                  llmGrams: llm, densityMax: densityMax)
+    }
+
+    private func component(_ name: String, volume: Double, density: Double) -> FoodComponentResult {
+        FoodComponentResult(
+            food: FoodIdentification(name: name,
+                                     normalizedBoundingBox: CGRect(x: 0, y: 0, width: 1, height: 1),
+                                     isGranular: false),
+            volumeCM3: volume,
+            densityEntry: DensityEntry(name: name, density_mean: density, density_min: density * 0.8,
+                                       density_max: density * 1.2, variance: 0.01, algorithm: "voxel", aliases: nil))
+    }
+
+    /// Step 7, before frame. OLD: the Oreo's δ = 45 − 36/0.90 = 5.0 pins the
+    /// plate bias; the granola's V′ρ / llm = 59.85 / 30 fails the gate. NEW:
+    /// the serving density (and its makeEntry ρ_max = 1.15 ρ) moves only the
+    /// granola, because the Oreo still pins the bias.
+    func testBeforeFrameFusionMatchesStep7() {
+        let old = PhotoOnlyFusion.fuse(items: [
+            input(206.1, 0.82, 150, max: 0.92),
+            input(45.0, 0.90, 36, max: 1.20),
+            input(138.0, 0.45, 30, max: 0.60),
+        ])
+        XCTAssertEqual(old.count, 3)
+        XCTAssertEqual(old[0].massGrams, 163.59, accuracy: 0.01, "apple: exp((100·ln 164.90 + 9.1827·ln 150)/109.1827)")
+        XCTAssertEqual(old[1].massGrams, 36.00, accuracy: 0.01, "oreo: V′ρ = 40 × 0.90 = llm exactly")
+        XCTAssertEqual(old[2].massGrams, 35.22, accuracy: 0.01, "granola: σ_geom 0.60 blend of 59.85 g and 30 g")
+        XCTAssertFalse(old[0].lowConfidence)
+        XCTAssertFalse(old[1].lowConfidence)
+        XCTAssertTrue(old[2].lowConfidence, "r = 1.995 is outside the 0.6–1.6 gate")
+        XCTAssertTrue(old.allSatisfy(\.usedLLM))
+
+        XCTAssertEqual(granolaServingDensity, 0.464943, accuracy: 1e-6)
+        XCTAssertEqual(ServingSize(grams: 55, householdText: "1/2 cup (55g)").derivedDensity ?? 0,
+                       granolaServingDensity, accuracy: 1e-12, "the doc's arithmetic is the model's")
+        let granola = DensityDatabaseService.makeEntry(name: "granola (label serving)", density: granolaServingDensity)
+        let new = PhotoOnlyFusion.fuse(items: [
+            input(206.1, 0.82, 150, max: 0.92),
+            input(45.0, 0.90, 36, max: 1.20),
+            input(138.0, granola.density_mean, 30, max: granola.density_max),
+        ])
+        XCTAssertEqual(new[2].massGrams, 35.4876, accuracy: 0.001, "granola: g = 133 × 0.464943 = 61.84, r 2.06")
+        XCTAssertTrue(new[2].lowConfidence, "still LOW")
+        XCTAssertEqual(new[0].massGrams, old[0].massGrams, accuracy: 1e-9, "the Oreo pins the bias either way")
+        XCTAssertEqual(new[1].massGrams, old[1].massGrams, accuracy: 1e-9)
+    }
+
+    /// Step 7, after frame: bias = min(98 − 80/0.82, 40 − 12/0.45) = 0.439;
+    /// both items pass the gate. The density swap applies to the after frame
+    /// too, which is why the leftover granola moves under NEW.
+    func testAfterFrameFusionMatchesStep7() {
+        let old = PhotoOnlyFusion.fuse(items: [input(98, 0.82, 80, max: 0.92), input(40, 0.45, 12, max: 0.60)])
+        XCTAssertEqual(old.count, 2)
+        XCTAssertEqual(old[0].massGrams, 80.00, accuracy: 0.01, "apple: V′ρ = 97.561 × 0.82 = llm exactly")
+        XCTAssertEqual(old[1].massGrams, 17.22, accuracy: 0.01, "granola: σ_geom 0.10 blend of 17.80 g and 12 g")
+        XCTAssertFalse(old[0].lowConfidence)
+        XCTAssertFalse(old[1].lowConfidence)
+
+        let granola = DensityDatabaseService.makeEntry(name: "granola (label serving)", density: granolaServingDensity)
+        let new = PhotoOnlyFusion.fuse(items: [input(98, 0.82, 80, max: 0.92),
+                                               input(40, granola.density_mean, 12, max: granola.density_max)])
+        XCTAssertEqual(new[1].massGrams, 17.7446, accuracy: 0.001, "granola: g = 39.561 × 0.464943 = 18.39, r 1.53")
+        XCTAssertFalse(new[1].lowConfidence)
+        XCTAssertEqual(new[0].massGrams, 80.00, accuracy: 0.01)
+    }
+
+    /// Step 8b, OLD weighted plate: C = 158 g split by the leftovers hybrid
+    /// on the legacy V_raw — (206.1 − 98) × 0.82, 45 × 0.90, (165 − 40) × 0.45
+    /// over Σw 185.392 — and step 4's slab clamp on the granola's pvol.
+    func testWeightedHybridSplitMatchesStep8AndSlabClampMatchesStep4() {
+        let vm = ConsumedViewModel()
+        let before = [component("apple", volume: 206.1, density: 0.82),
+                      component("oreo cookies", volume: 45, density: 0.90),
+                      component("granola", volume: 165, density: 0.45)]
+        // The Oreo is absent from the after scan; the other two keys match.
+        let leftovers = [vm.canonicalKey("apple"): 98.0, vm.canonicalKey("granola"): 40.0]
+        let r = vm.attribute(before: before, afterVolByKey: leftovers, consumedMass: 158, hybrid: true)
+        XCTAssertTrue(r.hybrid)
+        XCTAssertEqual(r.consumedMasses.count, 3)
+        XCTAssertEqual(r.consumedMasses[0], 75.54, accuracy: 0.01, "158 × 88.642 / 185.392")
+        XCTAssertEqual(r.consumedMasses[1], 34.52, accuracy: 0.01, "158 × 40.500 / 185.392")
+        XCTAssertEqual(r.consumedMasses[2], 47.94, accuracy: 0.01, "158 × 56.250 / 185.392")
+        XCTAssertEqual(r.consumedMasses.reduce(0, +), 158, accuracy: 1e-9, "the scale total is honoured")
+        XCTAssertEqual(vm.attributeDetailed(before: before, afterVolByKey: leftovers, consumedMass: 158, hybrid: true).branch,
+                       .leftoversHybrid)
+
+        // 88 cm² × 9 mm × 100 × 1.2 = 95.04 cm³ of slack: 138 sits inside [69.96, 165].
+        XCTAssertEqual(MealAnalyzer.slabBoundedPhotoVolume(photoVolume: 138, rawVolume: 165,
+                                                           footprintCellCM2: 88, raisedM: 0.009), 138)
+    }
+}
