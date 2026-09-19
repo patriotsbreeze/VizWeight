@@ -175,10 +175,10 @@ final class ConsumedNoWeightMathTests: XCTestCase {
     }
 }
 
-/// Pins the serving-anchor overlay on the no-scale fused masses
-/// (`anchoredConsumedMasses`) and the helpers behind the `anchoring` gate.
-/// Nil anchor vectors must take the legacy path EXACTLY — a plate with no
-/// branded/label item is byte-identical to the previous build.
+/// Pins the serving-anchor overlays on the two mass paths: the weighted split
+/// (`attribute`) and the no-scale fused masses (`anchoredConsumedMasses`).
+/// Nil anchor vectors must take the legacy path EXACTLY — a weighted plate
+/// with no branded/label item is byte-identical to the previous build.
 @MainActor
 final class ServingAnchorAttributionTests: XCTestCase {
 
@@ -198,6 +198,102 @@ final class ServingAnchorAttributionTests: XCTestCase {
     }
 
     private let vm = ConsumedViewModel()
+    private lazy var cookies = component("zz-test-cookies", volume: 100, density: 0.9)   // 90 g by volume
+    private lazy var apple = component("zz-test-apple", volume: 100, density: 0.9)       // 90 g by volume
+    private lazy var rice = component("zz-test-rice", volume: 100, density: 0.9)         // 90 g by volume
+    /// Leftovers: 40 cm³ of cookies (54 g eaten by volume), 50 cm³ of apple (45 g).
+    private lazy var leftovers = [vm.canonicalKey("zz-test-cookies"): 40.0, vm.canonicalKey("zz-test-apple"): 50.0]
+
+    func testProportionalSplitUsesAnchoredServedWeight() {
+        // Fused weights say 50/50; the label says 34 g of cookies were served.
+        let r = vm.attribute(before: [cookies, apple], afterVolByKey: [:], consumedMass: 100, hybrid: false,
+                             fusedWeights: [60, 60], anchoredServed: [34, nil], anchoredEaten: [nil, nil])
+        XCTAssertFalse(r.hybrid)
+        XCTAssertEqual(r.consumedMasses[0], 100 * 34 / 94, accuracy: 1e-9)
+        XCTAssertEqual(r.consumedMasses[1], 100 * 60 / 94, accuracy: 1e-9)
+        XCTAssertEqual(r.consumedMasses.reduce(0, +), 100, accuracy: 1e-9, "the scale total is still honoured")
+    }
+
+    func testProportionalSplitAnchorsWithoutFusedWeights() {
+        // No LLM estimate: the anchor overlays the volume × density weights.
+        let r = vm.attribute(before: [cookies, apple], afterVolByKey: [:], consumedMass: 100, hybrid: false,
+                             fusedWeights: nil, anchoredServed: [34, nil], anchoredEaten: nil)
+        XCTAssertEqual(r.consumedMasses[0], 100 * 34 / 124, accuracy: 1e-9)
+        XCTAssertEqual(r.consumedMasses[1], 100 * 90 / 124, accuracy: 1e-9)
+        // Degenerate fused weights fall back to volumes, then the overlay applies.
+        let zero = vm.attribute(before: [cookies, apple], afterVolByKey: [:], consumedMass: 100, hybrid: false,
+                                fusedWeights: [0, 0], anchoredServed: [34, nil], anchoredEaten: nil)
+        XCTAssertEqual(zero.consumedMasses[0], 100 * 34 / 124, accuracy: 1e-9)
+    }
+
+    func testHybridSplitUsesPiecesEatenWhenCounted() {
+        // Two cookies eaten (22.67 g by the label) replace the 54 g volume difference.
+        let r = vm.attribute(before: [cookies, apple], afterVolByKey: leftovers, consumedMass: 100, hybrid: true,
+                             anchoredServed: [34, nil], anchoredEaten: [22.67, nil])
+        XCTAssertTrue(r.hybrid)
+        XCTAssertEqual(r.consumedMasses[0], 100 * 22.67 / (22.67 + 45), accuracy: 1e-9)
+        XCTAssertEqual(r.consumedMasses[1], 100 * 45 / (22.67 + 45), accuracy: 1e-9)
+    }
+
+    func testHybridSplitKeepsVolumeDiffWhenAfterUncounted() {
+        // Served anchored but the after count failed: the leftovers path
+        // keeps its own before − after volume weight for that item.
+        let r = vm.attribute(before: [cookies, apple], afterVolByKey: leftovers, consumedMass: 100, hybrid: true,
+                             anchoredServed: [34, nil], anchoredEaten: [nil, nil])
+        XCTAssertTrue(r.hybrid)
+        XCTAssertEqual(r.consumedMasses[0], 100 * 54 / 99, accuracy: 1e-9)
+        XCTAssertEqual(r.consumedMasses[1], 100 * 45 / 99, accuracy: 1e-9)
+        // Zero pieces eaten is a real answer, not a fallback.
+        let none = vm.attribute(before: [cookies, apple], afterVolByKey: leftovers, consumedMass: 100, hybrid: true,
+                                anchoredServed: [34, nil], anchoredEaten: [0, nil])
+        XCTAssertEqual(none.consumedMasses[0], 0, accuracy: 1e-9)
+        XCTAssertEqual(none.consumedMasses[1], 100, accuracy: 1e-9)
+    }
+
+    func testLegacyAttributeIsByteIdenticalWithoutAnchors() {
+        let allLeft = [vm.canonicalKey("zz-test-cookies"): 200.0, vm.canonicalKey("zz-test-apple"): 200.0]
+        let cases: [(after: [String: Double], hybrid: Bool, fused: [Double]?, total: Double)] = [
+            ([:], false, nil, 158),
+            ([:], false, [75, 25], 158),
+            ([:], false, [0, 0], 42),
+            (leftovers, true, nil, 158),
+            (leftovers, true, [75, 25], 300),
+            (leftovers, false, [75, 25], 300),
+            ([:], true, nil, 100),            // hybrid asked for, nothing left → hybrid weights are the full volumes × ρ
+            (allLeft, true, [75, 25], 100),   // every weight zero → proportional fallback on the fused weights
+        ]
+        for (i, c) in cases.enumerated() {
+            let legacy = vm.attribute(before: [cookies, apple], afterVolByKey: c.after, consumedMass: c.total,
+                                      hybrid: c.hybrid, fusedWeights: c.fused)
+            let nilVectors = vm.attribute(before: [cookies, apple], afterVolByKey: c.after, consumedMass: c.total,
+                                          hybrid: c.hybrid, fusedWeights: c.fused,
+                                          anchoredServed: nil, anchoredEaten: nil)
+            let nilSlots = vm.attribute(before: [cookies, apple], afterVolByKey: c.after, consumedMass: c.total,
+                                        hybrid: c.hybrid, fusedWeights: c.fused,
+                                        anchoredServed: [nil, nil], anchoredEaten: [nil, nil])
+            XCTAssertEqual(legacy.consumedMasses, nilVectors.consumedMasses, "case \(i): nil vectors")
+            XCTAssertEqual(legacy.consumedMasses, nilSlots.consumedMasses, "case \(i): nil slots")
+            XCTAssertEqual(legacy.hybrid, nilVectors.hybrid, "case \(i)")
+            XCTAssertEqual(legacy.hybrid, nilSlots.hybrid, "case \(i)")
+            XCTAssertEqual(legacy.consumedMasses.reduce(0, +), c.total, accuracy: 1e-9, "case \(i): total honoured")
+        }
+    }
+
+    func testMixedPlateMovesUnanchoredOnlyThroughDenominator() {
+        // Legacy proportional weights are 90/90/90. Anchoring the cookies at
+        // 34 g must leave the two unanchored items in their 1:1 ratio, moving
+        // both only through the shared denominator (the scale total is fixed).
+        let legacy = vm.attribute(before: [cookies, apple, rice], afterVolByKey: [:], consumedMass: 158, hybrid: false)
+        let anchored = vm.attribute(before: [cookies, apple, rice], afterVolByKey: [:], consumedMass: 158, hybrid: false,
+                                    anchoredServed: [34, nil, nil], anchoredEaten: nil)
+        XCTAssertEqual(legacy.consumedMasses[1], 158.0 / 3, accuracy: 1e-9)
+        XCTAssertEqual(anchored.consumedMasses[0], 158 * 34 / 214, accuracy: 1e-9)
+        XCTAssertEqual(anchored.consumedMasses[1], 158 * 90 / 214, accuracy: 1e-9)
+        XCTAssertEqual(anchored.consumedMasses[2], anchored.consumedMasses[1], accuracy: 1e-9)
+        XCTAssertEqual(anchored.consumedMasses[1] / legacy.consumedMasses[1], 270.0 / 214, accuracy: 1e-9,
+                       "unanchored items scale by the denominator ratio only")
+        XCTAssertEqual(anchored.consumedMasses.reduce(0, +), 158, accuracy: 1e-9, "scale total untouched")
+    }
 
     func testNoScaleOverlayLeavesUnanchoredItemsUntouched() {
         let r = vm.anchoredConsumedMasses(fusedServed: [80, 120, 50], fusedConsumed: [60, 100, 50],

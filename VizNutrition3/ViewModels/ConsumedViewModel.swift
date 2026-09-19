@@ -497,21 +497,39 @@ final class ConsumedViewModel: ObservableObject {
                     let matchedKeys = beforeKeys.intersection(afterVolByKey.keys)
                     let matchFraction = beforeKeys.isEmpty ? 0 : Double(matchedKeys.count) / Double(beforeKeys.count)
                     let wantHybrid = matchFraction >= 0.5 && !afterVolByKey.isEmpty
+                    // The anchor vectors are all-nil on an unanchored plate and
+                    // the overlays assign rather than multiply, so that plate
+                    // takes exactly the legacy path.
                     let result = self.attribute(before: before, afterVolByKey: afterVolByKey,
                                                 consumedMass: scaleConsumed, hybrid: wantHybrid,
-                                                fusedWeights: fusedWeights)
+                                                fusedWeights: fusedWeights,
+                                                anchoredServed: anchoredServed, anchoredEaten: anchoredEaten)
                     consumedMasses = result.consumedMasses
                     // Served is normally the scan's geometric estimate — but when
                     // the after scan ran and found NOTHING, the plate was
                     // finished: served must equal the scale-anchored consumed,
                     // else an over-read before-volume fabricates leftovers the
                     // empty plate disproves (a real session showed 27 phantom
-                    // leftover kcal exactly this way).
+                    // leftover kcal exactly this way). An anchored item's
+                    // served grams are the label's count × grams per piece.
                     let plateFinished = self.declaredFinished || (afterResult != nil && afterVolByKey.isEmpty)
                     servedMasses = plateFinished
                         ? consumedMasses
-                        : before.map { volumeOf($0) * ($0.densityEntry?.density_mean ?? 0.9) }
+                        : before.enumerated().map { i, c in
+                            anchoredServed[i] ?? volumeOf(c) * (c.densityEntry?.density_mean ?? 0.9)
+                        }
                     hybrid = result.hybrid
+                    if anchoring {
+                        let legacy = self.attribute(before: before, afterVolByKey: afterVolByKey,
+                                                    consumedMass: scaleConsumed, hybrid: wantHybrid,
+                                                    fusedWeights: fusedWeights).consumedMasses
+                        for (i, c) in before.enumerated() {
+                            if let anchor = anchors[i] {
+                                print(Self.anchorLogLine(name: c.food.name, anchor: anchor,
+                                                         consumed: consumedMasses[i], unanchored: legacy[i]))
+                            }
+                        }
+                    }
                 } else {
                     // No scale: fuse each scan's geometry (support-base volume ×
                     // density prior) with a Gemini portion estimate — the same
@@ -648,13 +666,23 @@ final class ConsumedViewModel: ObservableObject {
     /// Splits `consumedMass` across the before-foods. Pure function (testable).
     /// Hybrid weights by volume eaten × density; proportional weights by full volume × density.
     /// Falls back to proportional if hybrid weights are all ~zero.
+    /// `anchoredServed` / `anchoredEaten` (label-serving grams, one slot per
+    /// item, nil = unanchored) overlay the corresponding weight by ASSIGNMENT:
+    /// nil slots — and nil vectors — leave the legacy weights untouched.
     nonisolated func attribute(
         before: [FoodComponentResult],
         afterVolByKey: [String: Double],
         consumedMass: Double,
         hybrid: Bool,
-        fusedWeights: [Double]? = nil
+        fusedWeights: [Double]? = nil,
+        anchoredServed: [Double?]? = nil,
+        anchoredEaten: [Double?]? = nil
     ) -> (consumedMasses: [Double], hybrid: Bool) {
+        func anchorSlot(_ vector: [Double?]?, _ i: Int) -> Double? {
+            guard let vector, i < vector.count else { return nil }
+            return vector[i]
+        }
+
         // H2 hybrid split: when the fusion produced per-item masses (geometry ×
         // LLM portion estimate), those ratios replace the raw volume×density
         // split — the scale total is still honored exactly. Only the
@@ -662,17 +690,26 @@ final class ConsumedViewModel: ObservableObject {
         // before−after volume difference, which the LLM (who saw only the
         // before plate) has no standing to adjust.
         func proportionalWeights() -> [Double] {
+            var weights: [Double]
             if let fused = fusedWeights, fused.count == before.count,
                fused.reduce(0, +) > 0 {
-                return fused
+                weights = fused
+            } else {
+                weights = before.map { $0.volumeCM3 * ($0.densityEntry?.density_mean ?? 0.9) }
             }
-            return before.map { $0.volumeCM3 * ($0.densityEntry?.density_mean ?? 0.9) }
+            // A serving-anchored item's served grams replace its estimate.
+            for i in weights.indices {
+                if let served = anchorSlot(anchoredServed, i) { weights[i] = served }
+            }
+            return weights
         }
 
         var useHybrid = hybrid
         var weights: [Double]
         if useHybrid {
-            weights = before.map { c in
+            weights = before.enumerated().map { i, c in
+                // Counted pieces eaten replace the volume difference.
+                if let eaten = anchorSlot(anchoredEaten, i) { return eaten }
                 let rho = c.densityEntry?.density_mean ?? 0.9
                 let vAfter = min(afterVolByKey[canonicalKey(c.food.name)] ?? 0, c.volumeCM3 * 1.2)
                 return max(0, c.volumeCM3 - vAfter) * rho
