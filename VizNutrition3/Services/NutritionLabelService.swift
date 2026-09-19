@@ -48,7 +48,7 @@ struct LabelScanOutcome: Equatable {
     }
 
     /// `.nutritionLabel` normally; `.brandDB` when the barcode's database row
-    /// rescued an unreadable label.
+    /// rescued an unreadable label, or when the scan was a barcode lookup.
     var nutrition: NutritionPer100g
     var warnings: [String]
     var productName: String?
@@ -255,6 +255,18 @@ final class NutritionLabelService {
                                     sourceKind: .barcode, clarity: .unclear)
         }
         return nil
+    }
+
+    /// Outcome of a barcode-only scan: the Branded row as found, no label
+    /// involved. Clear by construction — the digits either matched a row or
+    /// the coordinator reported not-found; there is nothing to retake.
+    static func barcodeOutcome(_ row: BrandedFood, foodName: String) -> LabelScanOutcome {
+        var n = row.nutrition
+        n.foodName = foodName
+        return LabelScanOutcome(nutrition: n, warnings: [],
+                                productName: row.description.capitalized, barcodeProduct: row,
+                                servingSize: row.serving,
+                                sourceKind: .barcode, clarity: .clear)
     }
 
     // MARK: - Live call

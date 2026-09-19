@@ -6,8 +6,15 @@ struct ConsumedResultsView: View {
     @Environment(\.modelContext) private var modelContext
     var onDone: () -> Void
 
-    /// Food whose Nutrition Facts panel is being scanned from the results list.
-    @State private var labelScanFor: ConsumedComponent?
+    /// Food being scanned from the results list, and whether its barcode or
+    /// its Nutrition Facts panel was asked for.
+    private struct ScanRequest: Identifiable {
+        let id = UUID()
+        let component: ConsumedComponent
+        let mode: ScanMode
+    }
+
+    @State private var scanRequest: ScanRequest?
 
     private let fatColor = Color(red: 0.3, green: 0.7, blue: 1.0)
 
@@ -21,9 +28,9 @@ struct ConsumedResultsView: View {
             }
             .padding(20)
         }
-        .sheet(item: $labelScanFor) { comp in
-            LabelScanView(foodName: comp.name) { outcome in
-                vm.applyNutritionOverride(outcome, to: comp.id)
+        .sheet(item: $scanRequest) { request in
+            LabelScanView(foodName: request.component.name, mode: request.mode) { outcome in
+                vm.applyNutritionOverride(outcome, to: request.component.id)
             }
         }
     }
@@ -112,7 +119,9 @@ struct ConsumedResultsView: View {
                         get: { vm.components.first { $0.id == comp.id }?.consumedMassGrams ?? comp.consumedMassGrams },
                         set: { vm.setConsumedMass($0, for: comp.id) }),
                     serving: servingInfo(for: comp),
-                    onScanLabel: { labelScanFor = comp })
+                    scanKind: vm.resolutions[comp.canonicalKey]?.labelScan?.sourceKind,
+                    onScanBarcode: { scanRequest = ScanRequest(component: comp, mode: .barcode) },
+                    onScanLabel: { scanRequest = ScanRequest(component: comp, mode: .label) })
             }
         }
         .padding(20)
@@ -233,14 +242,18 @@ struct ConsumedResultsView: View {
 
 /// One food in the consumed results: name, grams, the Source caption that says
 /// which tier the numbers came from, a portion slider to correct the grams,
-/// any caveats, and a "Scan label" button to replace the profile with the
-/// product's printed Nutrition Facts.
+/// any caveats, and "Scan barcode" / "Scan label" buttons to replace the
+/// profile with the product's Branded row or its printed Nutrition Facts.
 struct ConsumedFoodRow: View {
     let component: ConsumedComponent
     /// Consumed grams; writes go to `ConsumedViewModel.setConsumedMass`.
     @Binding var grams: Double
     /// The food's label serving, when the source knows one.
     var serving: ServingSize? = nil
+    /// Which kind of scan currently backs this food, if any — that pill reads
+    /// "Rescan …" so the user can tell which button they already used.
+    var scanKind: LabelScanOutcome.SourceKind? = nil
+    let onScanBarcode: () -> Void
     let onScanLabel: () -> Void
 
     var body: some View {
@@ -258,28 +271,22 @@ struct ConsumedFoodRow: View {
                                   description: component.nutrition.displayDescription)
                 }
                 Spacer(minLength: 8)
-                VStack(alignment: .trailing, spacing: 6) {
-                    Text("\(component.consumedMacros.calories.tenthText) kcal")
-                        .font(.system(size: 14, weight: .bold, design: .monospaced))
-                        .foregroundColor(.vizAmber)
-                    Button(action: onScanLabel) {
-                        Label(component.nutrition.source == .nutritionLabel ? "Rescan label" : "Scan label",
-                              systemImage: "barcode.viewfinder")
-                            .font(.system(size: 11, weight: .semibold))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 5)
-                            .background(Color.vizCard)
-                            .foregroundColor(.vizText)
-                            .cornerRadius(8)
-                            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.vizBorder, lineWidth: 1))
-                    }
-                }
+                Text("\(component.consumedMacros.calories.tenthText) kcal")
+                    .font(.system(size: 14, weight: .bold, design: .monospaced))
+                    .foregroundColor(.vizAmber)
             }
 
             PortionSlider(estimateGrams: component.estimatedConsumedMassGrams,
                           grams: $grams,
                           serving: serving)
                 .padding(.top, 2)
+
+            HStack(spacing: 8) {
+                scanPill(scanKind == .barcode ? "Rescan barcode" : "Scan barcode",
+                         systemImage: "barcode", action: onScanBarcode)
+                scanPill(scanKind == .label ? "Rescan label" : "Scan label",
+                         systemImage: "doc.text.viewfinder", action: onScanLabel)
+            }
 
             if component.nutrition.isEstimate {
                 ConfidenceBadge(
@@ -302,5 +309,18 @@ struct ConsumedFoodRow: View {
         .padding(12)
         .background(Color.vizBackground)
         .cornerRadius(10)
+    }
+
+    private func scanPill(_ title: String, systemImage: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: systemImage)
+                .font(.system(size: 11, weight: .semibold))
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .background(Color.vizCard)
+                .foregroundColor(.vizText)
+                .cornerRadius(8)
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.vizBorder, lineWidth: 1))
+        }
     }
 }

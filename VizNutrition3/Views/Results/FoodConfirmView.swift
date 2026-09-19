@@ -58,15 +58,17 @@ struct FoodConfirmView: View {
         let query: String
     }
 
-    private struct FoodIDBox: Identifiable {
-        let id: UUID
+    private struct ScanRequest: Identifiable {
+        let id = UUID()
+        let foodID: UUID
+        let mode: ScanMode
     }
 
     @State private var items: [UUID: ItemState] = [:]
     /// Focus only — never consulted when resolving names.
     @FocusState private var focusedField: UUID?
     @State private var productPicker: ProductPickerRequest?
-    @State private var labelScanFor: FoodIDBox?
+    @State private var scanRequest: ScanRequest?
     @State private var searchTasks: [UUID: Task<Void, Never>] = [:]
 
     var body: some View {
@@ -111,9 +113,9 @@ struct FoodConfirmView: View {
                 focusedField = nil
             }
         }
-        .sheet(item: $labelScanFor) { box in
-            if let food = foods.first(where: { $0.id == box.id }) {
-                LabelScanView(foodName: scanName(for: food)) { outcome in
+        .sheet(item: $scanRequest) { request in
+            if let food = foods.first(where: { $0.id == request.foodID }) {
+                LabelScanView(foodName: scanName(for: food), mode: request.mode) { outcome in
                     update(food) { $0.labelScan = outcome }
                 }
             }
@@ -435,7 +437,7 @@ struct FoodConfirmView: View {
         }
     }
 
-    // MARK: Label scan
+    // MARK: Barcode / label scan
 
     @ViewBuilder
     private func labelScanRow(_ food: FoodIdentification, _ s: ItemState) -> some View {
@@ -447,9 +449,11 @@ struct FoodConfirmView: View {
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundColor(.vizText)
                     Spacer()
-                    Button("Rescan") { labelScanFor = FoodIDBox(id: food.id) }
-                        .font(.caption)
-                        .foregroundColor(.vizGreen)
+                    Button("Rescan") {
+                        scanRequest = ScanRequest(foodID: food.id, mode: scan.sourceKind == .barcode ? .barcode : .label)
+                    }
+                    .font(.caption)
+                    .foregroundColor(.vizGreen)
                     Button("Clear") { update(food) { $0.labelScan = nil } }
                         .font(.caption)
                         .foregroundColor(.secondary)
@@ -462,16 +466,27 @@ struct FoodConfirmView: View {
                 }
             }
         } else {
-            Button(action: { labelScanFor = FoodIDBox(id: food.id) }) {
-                Label("Scan nutrition label", systemImage: "barcode.viewfinder")
-                    .font(.system(size: 14, weight: .semibold))
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 40)
-                    .background(Color.vizBackground)
-                    .foregroundColor(.vizText)
-                    .cornerRadius(10)
-                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.vizBorder, lineWidth: 1))
+            HStack(spacing: 8) {
+                scanButton("Scan barcode", systemImage: "barcode") {
+                    scanRequest = ScanRequest(foodID: food.id, mode: .barcode)
+                }
+                scanButton("Scan label", systemImage: "doc.text.viewfinder") {
+                    scanRequest = ScanRequest(foodID: food.id, mode: .label)
+                }
             }
+        }
+    }
+
+    private func scanButton(_ title: String, systemImage: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: systemImage)
+                .font(.system(size: 14, weight: .semibold))
+                .frame(maxWidth: .infinity)
+                .frame(height: 40)
+                .background(Color.vizBackground)
+                .foregroundColor(.vizText)
+                .cornerRadius(10)
+                .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.vizBorder, lineWidth: 1))
         }
     }
 
