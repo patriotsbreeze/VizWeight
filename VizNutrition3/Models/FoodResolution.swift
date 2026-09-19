@@ -37,7 +37,7 @@ enum NutritionOverrideSource: String, Equatable {
     case brandRow
     /// A row tapped in the free-text search (generic USDA or Branded).
     case suggestion
-    /// A label or barcode scan.
+    /// A label or barcode scan — `LabelScanOutcome.sourceKind` says which.
     case scan
 }
 
@@ -54,9 +54,9 @@ struct FoodResolution: Equatable {
     var overrideWarnings: [String] = []
     /// Kept so the after-confirm card can rebuild its selected state.
     var brandRow: BrandedFood? = nil
-    /// The most recent scan of either kind (label photo or barcode lookup).
-    /// Always carried, even when a later brand pick or suggestion superseded
-    /// it (`overrideSource != .scan`).
+    /// The most recent scan of either kind (label photo or barcode lookup —
+    /// see `LabelScanOutcome.sourceKind`). Always carried, even when a later
+    /// brand pick or suggestion superseded it (`overrideSource != .scan`).
     var labelScan: LabelScanOutcome? = nil
     /// What the results row should call this food when a specific product was
     /// chosen ("Chobani Greek Yogurt, Plain, Nonfat"). Nil → `chosenName`.

@@ -167,6 +167,11 @@ struct LabelScanView: View {
                 SourceCaption(source: outcome.nutrition.source,
                               detail: outcome.nutrition.sourceDetail,
                               description: outcome.nutrition.displayDescription)
+                if let serving = outcome.servingSize {
+                    Text(serving.oneServingText)
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
 
                 VStack(spacing: 10) {
                     valueRow("Calories", outcome.nutrition.calories, "kcal")
@@ -184,33 +189,58 @@ struct LabelScanView: View {
                 .cornerRadius(16)
                 .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.vizBorder, lineWidth: 1))
 
+                // Only an unclear capture earns the retake prompt; a partial
+                // read is already explained by the warnings below it.
+                if outcome.clarity == .unclear {
+                    ConfidenceBadge(icon: "eye.trianglebadge.exclamationmark",
+                                    text: unclearText(outcome), color: .vizAmber)
+                }
                 ForEach(Array(outcome.warnings.enumerated()), id: \.offset) { _, warning in
                     ConfidenceBadge(icon: "exclamationmark.triangle.fill", text: warning, color: .vizAmber)
                 }
 
-                Button(action: { onResult(outcome); dismiss() }) {
-                    Text("Use these values")
-                        .font(.system(size: 17, weight: .semibold))
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 56)
-                        .background(Color.vizGreen)
-                        .foregroundColor(.white)
-                        .cornerRadius(16)
-                }
-                Button(action: { coordinator.retake() }) {
-                    Text("Retake")
-                        .font(.system(size: 15, weight: .semibold))
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 44)
-                        .background(Color.vizCard)
-                        .foregroundColor(.vizText)
-                        .cornerRadius(12)
-                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.vizBorder, lineWidth: 1))
+                if outcome.clarity == .unclear {
+                    primaryButton("Retake") { coordinator.retake() }
+                    secondaryButton("Use anyway") { onResult(outcome); dismiss() }
+                } else {
+                    primaryButton("Use these values") { onResult(outcome); dismiss() }
+                    secondaryButton("Retake") { coordinator.retake() }
                 }
             }
             .padding(20)
         }
         .background(Color.vizBackground.ignoresSafeArea())
+    }
+
+    private func unclearText(_ outcome: LabelScanOutcome) -> String {
+        var text = "This capture looks unclear — retake?"
+        if outcome.sourceKind == .barcode { text += " Showing the barcode's database values." }
+        return text
+    }
+
+    private func primaryButton(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 17, weight: .semibold))
+                .frame(maxWidth: .infinity)
+                .frame(height: 56)
+                .background(Color.vizGreen)
+                .foregroundColor(.white)
+                .cornerRadius(16)
+        }
+    }
+
+    private func secondaryButton(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 15, weight: .semibold))
+                .frame(maxWidth: .infinity)
+                .frame(height: 44)
+                .background(Color.vizCard)
+                .foregroundColor(.vizText)
+                .cornerRadius(12)
+                .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.vizBorder, lineWidth: 1))
+        }
     }
 
     private func valueRow(_ label: String, _ value: Double, _ unit: String) -> some View {
@@ -326,12 +356,14 @@ final class LabelScanCoordinator: ObservableObject {
         var label: NutritionPer100g? = nil
         var warnings: [String] = []
         var serving: ServingSize? = nil
+        var reading: LabelReading? = nil
         if GeminiClient.isConfigured {
             do {
                 let result = try await labelService.extract(image: image, foodName: foodName)
                 label = result.nutrition
                 warnings = result.warnings
                 serving = result.reading.serving
+                reading = result.reading
             } catch {
                 warnings.append("Label reading failed: \(error.localizedDescription)")
             }
@@ -347,9 +379,11 @@ final class LabelScanCoordinator: ObservableObject {
             waited += 1
         }
 
+        // No reading at all (no key, call failed) is unclear by definition.
+        let clarity = reading.map(NutritionLabelService.readingClarity) ?? .unclear
         if let outcome = NutritionLabelService.merge(label: label, labelWarnings: warnings,
                                                      barcode: barcodeProduct, foodName: foodName,
-                                                     serving: serving) {
+                                                     serving: serving, clarity: clarity) {
             phase = .review(outcome)
         } else {
             phase = .failed(warnings.first

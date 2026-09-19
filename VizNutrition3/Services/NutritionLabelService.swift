@@ -21,10 +21,32 @@ struct LabelReading: Equatable {
     /// "g" or "ml" — the basis of `per100` when the panel prints a per-100 column.
     var per100Basis: String?
     var notes: String?
+    /// The model's own read-quality verdict: "clear", "partial" or "unclear"
+    /// (lowercased). Nil when the reply omitted it — treated as clear, because
+    /// the values were still parsed and the Atwater check guards the numbers.
+    var legibility: String? = nil
 }
 
 /// The result of one label scan, ready to become a food's nutrition override.
 struct LabelScanOutcome: Equatable {
+    /// Which capture produced the outcome. A label photo whose panel was
+    /// rescued by a barcode row still reports `.barcode`, since that is where
+    /// the numbers came from.
+    enum SourceKind: Equatable {
+        case label
+        case barcode
+    }
+
+    /// How readable the capture was. Ordered so a merge can only ever raise
+    /// it (`max`) — an implausible read never becomes "clear" again.
+    enum Clarity: Int, Comparable {
+        case clear = 0
+        case partial
+        case unclear
+
+        static func < (lhs: Clarity, rhs: Clarity) -> Bool { lhs.rawValue < rhs.rawValue }
+    }
+
     /// `.nutritionLabel` normally; `.brandDB` when the barcode's database row
     /// rescued an unreadable label.
     var nutrition: NutritionPer100g
@@ -34,6 +56,10 @@ struct LabelScanOutcome: Equatable {
     /// The serving line — printed on the panel when the label was read, else
     /// the barcode row's — so the portion slider can talk in label servings.
     var servingSize: ServingSize? = nil
+    var sourceKind: SourceKind = .label
+    /// `.unclear` puts a "retake?" banner on the review sheet; the numbers are
+    /// still shown so the user can accept them anyway.
+    var clarity: Clarity = .clear
 }
 
 /// Reads a photographed Nutrition Facts panel with Gemini and turns it into a
@@ -53,10 +79,12 @@ final class NutritionLabelService {
     "serving_size_grams": number|null, "serving_size_ml": number|null, \
     "per_serving": {"calories": number, "protein_g": number, "carbs_g": number, "fat_g": number, "fiber_g": number}|null, \
     "per_100": {"basis": "g"|"ml", "calories": number, "protein_g": number, "carbs_g": number, "fat_g": number, "fiber_g": number}|null, \
-    "notes": string}
+    "notes": string, "legibility": "clear"|"partial"|"unclear"}
 
     Rules:
     - "found": false when no nutrition panel is legible in the photo (then every other field may be null).
+    - "legibility": "clear" when every value you report is sharply readable; "partial" when some values were blurred, \
+    cut off, hidden by glare, or had to be inferred; "unclear" when the panel is mostly unreadable.
     - "serving_size_text" is the serving line as printed (e.g. "1 cup (245g)"); "serving_size_grams" is the metric mass in it (245); \
     "serving_size_ml" is the metric volume when the serving is given in ml instead. Null when the panel prints no metric amount.
     - "per_serving" holds the PER SERVING column — not "per container" / "per package" unless that is the only column.
@@ -100,7 +128,20 @@ final class NutritionLabelService {
             perServing: block(obj["per_serving"]),
             per100: block(per100Dict),
             per100Basis: string(per100Dict?["basis"])?.lowercased(),
-            notes: string(obj["notes"]))
+            notes: string(obj["notes"]),
+            legibility: string(obj["legibility"])?.lowercased())
+    }
+
+    /// The model's legibility verdict as a `Clarity`. Only the explicit field
+    /// counts — `notes` is free text for the warnings list, not a signal, so
+    /// "two columns" never triggers a retake prompt.
+    static func readingClarity(_ r: LabelReading) -> LabelScanOutcome.Clarity {
+        guard r.found else { return .unclear }
+        switch r.legibility {
+        case "unclear": return .unclear
+        case "partial": return .partial
+        default: return .clear
+        }
     }
 
     private static func string(_ any: Any?) -> String? {
@@ -162,9 +203,15 @@ final class NutritionLabelService {
     /// - Label implausible, no barcode → still the label, warned: the review
     ///   sheet shows the numbers so the user can retake.
     /// - Nothing → nil.
+    ///
+    /// `clarity` is the model's own read verdict (`readingClarity`); the merge
+    /// only ever raises it — every rescue by the barcode row and an implausible
+    /// read both mean the capture was not clear, whatever the model said.
     static func merge(label: NutritionPer100g?, labelWarnings: [String], barcode: BrandedFood?, foodName: String,
-                      serving: ServingSize? = nil) -> LabelScanOutcome? {
+                      serving: ServingSize? = nil,
+                      clarity: LabelScanOutcome.Clarity = .clear) -> LabelScanOutcome? {
         var warnings = labelWarnings
+        var effClarity = clarity
         if var n = label {
             let plausible = n.atwaterPlausible()
             if !plausible, let b = barcode {
@@ -173,10 +220,12 @@ final class NutritionLabelService {
                 warnings.append("Label read looked inconsistent (calories vs macros) — using the scanned product's database values instead.")
                 return LabelScanOutcome(nutrition: bn, warnings: warnings,
                                         productName: b.description.capitalized, barcodeProduct: b,
-                                        servingSize: serving ?? b.serving)
+                                        servingSize: serving ?? b.serving,
+                                        sourceKind: .barcode, clarity: .unclear)
             }
             if !plausible {
                 warnings.append("Calories don't match the macros on this label read — check the values or retake.")
+                effClarity = max(effClarity, .unclear)
             }
             if let b = barcode {
                 if n.sourceDetail == nil { n.sourceDetail = b.displayBrand }
@@ -193,7 +242,8 @@ final class NutritionLabelService {
             }
             return LabelScanOutcome(nutrition: n, warnings: warnings,
                                     productName: n.matchedDescription, barcodeProduct: barcode,
-                                    servingSize: serving ?? barcode?.serving)
+                                    servingSize: serving ?? barcode?.serving,
+                                    sourceKind: .label, clarity: effClarity)
         }
         if let b = barcode {
             var bn = b.nutrition
@@ -201,7 +251,8 @@ final class NutritionLabelService {
             warnings.append("Label could not be read reliably — using the database values for the scanned barcode.")
             return LabelScanOutcome(nutrition: bn, warnings: warnings,
                                     productName: b.description.capitalized, barcodeProduct: b,
-                                    servingSize: serving ?? b.serving)
+                                    servingSize: serving ?? b.serving,
+                                    sourceKind: .barcode, clarity: .unclear)
         }
         return nil
     }
