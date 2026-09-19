@@ -51,6 +51,7 @@ final class FoodResolutionTests: XCTestCase {
         XCTAssertEqual(out.map(\.food.name), ["grilled chicken breast", "steamed white rice"])
         XCTAssertEqual(out[0].resolution.hint, BrandHint.none)
         XCTAssertNil(out[0].resolution.override)
+        XCTAssertNil(out[0].resolution.overrideSource)
         XCTAssertEqual(out[0].food.id, a.id, "unchanged name keeps the same identification")
     }
 
@@ -94,6 +95,7 @@ final class FoodResolutionTests: XCTestCase {
         XCTAssertEqual(out.resolution.hint, .brand("Chobani"))
         XCTAssertEqual(out.resolution.displayName, "Chobani Greek Yogurt, Plain, Nonfat")
         XCTAssertEqual(out.resolution.brandRow, chobani)
+        XCTAssertEqual(out.resolution.overrideSource, .brandRow)
         let override = try XCTUnwrap(out.resolution.override)
         XCTAssertEqual(override.source, .brandDB)
         XCTAssertEqual(override.calories, 59, accuracy: 1e-9)
@@ -112,6 +114,7 @@ final class FoodResolutionTests: XCTestCase {
         XCTAssertEqual(out.food.name, "Greek Yogurt, Plain, Nonfat")
         XCTAssertEqual(out.resolution.hint, .brand("Chobani"))
         XCTAssertEqual(out.resolution.override?.source, .brandDB)
+        XCTAssertEqual(out.resolution.overrideSource, .suggestion)
     }
 
     func testPickedGenericSuggestionOverridesWithUSDA() throws {
@@ -128,6 +131,7 @@ final class FoodResolutionTests: XCTestCase {
         XCTAssertEqual(out.resolution.override?.source, .usda)
         XCTAssertEqual(out.resolution.override?.fdcId, 170903, "SR refuse still keys off the row")
         XCTAssertEqual(out.resolution.hint, BrandHint.none)
+        XCTAssertEqual(out.resolution.overrideSource, .suggestion)
     }
 
     func testLabelScanWinsOverBrandRow() throws {
@@ -137,12 +141,282 @@ final class FoodResolutionTests: XCTestCase {
         let scan = LabelScanOutcome(nutrition: label, warnings: ["w"], productName: "Plain Nonfat Greek Yogurt", barcodeProduct: nil)
         var s = FoodConfirmView.ItemState(choice: .brand(chobani), genericName: a.name)
         s.labelScan = scan
+        s.lastOverride = .scan
         let out = try XCTUnwrap(resolve([a], [a.id: s]).first)
         XCTAssertEqual(out.resolution.override?.source, .nutritionLabel)
         XCTAssertEqual(out.resolution.override?.calories ?? 0, 61, accuracy: 1e-9)
         XCTAssertEqual(out.resolution.overrideWarnings, ["w"])
         XCTAssertEqual(out.resolution.labelScan, scan)
+        XCTAssertEqual(out.resolution.overrideSource, .scan)
+        XCTAssertEqual(out.resolution.brandRow, chobani, "the losing brand row is still carried")
         XCTAssertEqual(out.resolution.displayName, "Chobani Greek Yogurt, Plain, Nonfat", "brand pick keeps its display name")
+    }
+
+    // MARK: - Last-write-wins across brand row, suggestion and scan
+
+    private let cookieLabel = NutritionPer100g(foodName: "x", calories: 480, protein: 5, carbohydrates: 70, fat: 20, fiber: 2,
+                                               matchedDescription: "Chocolate Sandwich Cookies", source: .nutritionLabel,
+                                               sourceDetail: "Oreo")
+
+    private var cookieScan: LabelScanOutcome {
+        LabelScanOutcome(nutrition: cookieLabel, warnings: ["label warning"], productName: "Chocolate Sandwich Cookies",
+                         barcodeProduct: nil, servingSize: ServingSize(grams: 34, householdText: "3 cookies"))
+    }
+
+    private var genericYogurt: FoodConfirmView.SearchSuggestion {
+        let usda = NutritionPer100g(foodName: "yogurt", calories: 59, protein: 10, carbohydrates: 3.6, fat: 0.7, fiber: 0,
+                                    fdcId: 170903, matchedDescription: "Yogurt, Greek, plain, nonfat")
+        return FoodConfirmView.SearchSuggestion(id: "g:170903", kind: .generic, title: "Yogurt, Greek, plain, nonfat",
+                                                subtitle: "USDA", nutrition: usda, brandRow: nil)
+    }
+
+    func testBrandPickAfterLabelScanWins() throws {
+        let a = food("plain greek yogurt", isPackaged: true)
+        var s = FoodConfirmView.ItemState(choice: .brand(chobani), genericName: a.name)
+        s.labelScan = cookieScan
+        s.lastOverride = .brandRow
+        let out = try XCTUnwrap(resolve([a], [a.id: s]).first)
+        XCTAssertEqual(out.resolution.overrideSource, .brandRow)
+        XCTAssertEqual(out.resolution.override?.source, .brandDB)
+        XCTAssertEqual(out.resolution.override?.calories ?? 0, 59, accuracy: 1e-9)
+        XCTAssertEqual(out.resolution.overrideWarnings, [], "the losing scan's warnings do not apply")
+        XCTAssertEqual(out.resolution.labelScan, cookieScan, "the losing scan is still carried")
+        XCTAssertEqual(out.resolution.displayName, "Chobani Greek Yogurt, Plain, Nonfat")
+    }
+
+    func testSuggestionAfterLabelScanWins() throws {
+        let a = food("yogurt")
+        var s = FoodConfirmView.ItemState(choice: .custom, genericName: a.name)
+        s.customText = genericYogurt.title
+        s.pickedSuggestion = genericYogurt
+        s.labelScan = cookieScan
+        s.lastOverride = .suggestion
+        let out = try XCTUnwrap(resolve([a], [a.id: s]).first)
+        XCTAssertEqual(out.resolution.overrideSource, .suggestion)
+        XCTAssertEqual(out.resolution.override?.source, .usda)
+        XCTAssertEqual(out.resolution.override?.fdcId, 170903)
+        XCTAssertEqual(out.resolution.labelScan, cookieScan)
+        XCTAssertNil(out.resolution.displayName, "a losing scan does not name the product")
+        XCTAssertEqual(out.resolution.hint, BrandHint.none, "a losing scan does not set the brand hint")
+    }
+
+    func testGenericSuggestionMatchingAnOptionStillWinsOverCarriedScan() throws {
+        // Before card: a generic suggestion won over a scan. After card: the
+        // identifier offers that title as an option, so `defaultState` seeds
+        // `.option(title)` + the rebuilt suggestion + the carried scan, stamped
+        // `.suggestion` — built here by hand. The scan must not win by default.
+        let a = food("greek yogurt", alternatives: [genericYogurt.title])
+        var s = FoodConfirmView.ItemState(choice: .option(genericYogurt.title), genericName: genericYogurt.title)
+        s.pickedSuggestion = genericYogurt
+        s.labelScan = cookieScan
+        s.lastOverride = .suggestion
+        XCTAssertEqual(FoodConfirmView.effectiveOverride(s), .suggestion)
+
+        let out = try XCTUnwrap(resolve([a], [a.id: s]).first)
+        XCTAssertEqual(out.resolution.overrideSource, .suggestion)
+        XCTAssertEqual(out.resolution.override?.source, .usda)
+        XCTAssertEqual(out.resolution.override?.fdcId, 170903)
+        XCTAssertEqual(out.food.name, genericYogurt.title, "the name follows the option, not the payload")
+        XCTAssertEqual(out.resolution.chosenName, genericYogurt.title)
+        XCTAssertEqual(out.resolution.override?.foodName, genericYogurt.title, "renamed to the food it now describes")
+        XCTAssertEqual(out.resolution.labelScan, cookieScan, "the losing scan is still carried…")
+        XCTAssertEqual(out.resolution.overrideWarnings, [], "…without its warnings")
+        XCTAssertNil(out.resolution.displayName, "a losing scan does not name the product")
+        XCTAssertEqual(out.resolution.hint, BrandHint.none)
+        XCTAssertNil(out.resolution.anchorServing, "a generic suggestion never anchors, whatever the scan carries")
+
+        // Without the stamp the scan would win — that was the defect.
+        s.lastOverride = nil
+        XCTAssertEqual(FoodConfirmView.effectiveOverride(s), .scan)
+        // With no scan at all, the seed resolves to the suggestion outright.
+        s.labelScan = nil
+        let alone = try XCTUnwrap(resolve([a], [a.id: s]).first)
+        XCTAssertEqual(alone.resolution.overrideSource, .suggestion)
+        XCTAssertEqual(alone.resolution.override?.fdcId, 170903)
+    }
+
+    func testBarcodeOutcomeReplacesLabelInTheSameSlot() throws {
+        let a = food("plain greek yogurt")
+        var s = FoodConfirmView.ItemState(choice: .option(a.name), genericName: a.name)
+        s.labelScan = cookieScan
+        s.lastOverride = .scan
+        // A later barcode scan lands in the same slot.
+        s.labelScan = NutritionLabelService.barcodeOutcome(chobani, foodName: a.name)
+        let out = try XCTUnwrap(resolve([a], [a.id: s]).first)
+        XCTAssertEqual(out.resolution.overrideSource, .scan)
+        XCTAssertEqual(out.resolution.labelScan?.sourceKind, .barcode)
+        XCTAssertEqual(out.resolution.override?.source, .brandDB)
+        XCTAssertEqual(out.resolution.override?.calories ?? 0, 59, accuracy: 1e-9)
+        XCTAssertEqual(out.resolution.displayName, "Greek Yogurt, Plain, Nonfat")
+        XCTAssertEqual(out.resolution.hint, .brand("Chobani"))
+        XCTAssertEqual(out.resolution.anchorServing, chobani.serving, "the barcode row's serving anchors")
+    }
+
+    func testClearedScanFallsBackToBrandRow() throws {
+        let a = food("plain greek yogurt", isPackaged: true)
+        var s = FoodConfirmView.ItemState(choice: .brand(chobani), genericName: a.name)
+        s.labelScan = cookieScan
+        s.lastOverride = .scan
+        // Clear: the payload goes and the stamp is dropped.
+        s.labelScan = nil
+        s.lastOverride = nil
+        let out = try XCTUnwrap(resolve([a], [a.id: s]).first)
+        XCTAssertEqual(out.resolution.overrideSource, .brandRow)
+        XCTAssertEqual(out.resolution.override?.source, .brandDB)
+        XCTAssertNil(out.resolution.labelScan)
+
+        // Even a stale `.scan` stamp with no scan present falls through.
+        s.lastOverride = .scan
+        XCTAssertEqual(FoodConfirmView.effectiveOverride(s), .brandRow)
+    }
+
+    func testDeselectedBrandFallsBackToScan() throws {
+        let a = food("plain greek yogurt", alternatives: ["sour cream"])
+        var s = FoodConfirmView.ItemState(choice: .brand(chobani), genericName: a.name)
+        s.labelScan = cookieScan
+        s.lastOverride = .brandRow
+        // Tapping a generic option deselects the row; its stamp is now stale.
+        s.choice = .option("sour cream")
+        s.genericName = "sour cream"
+        let out = try XCTUnwrap(resolve([a], [a.id: s]).first)
+        XCTAssertEqual(out.food.name, "sour cream")
+        XCTAssertEqual(out.resolution.overrideSource, .scan)
+        XCTAssertEqual(out.resolution.override?.source, .nutritionLabel)
+        XCTAssertEqual(out.resolution.overrideWarnings, ["label warning"])
+        XCTAssertNil(out.resolution.brandRow)
+        XCTAssertEqual(out.resolution.displayName, "Chocolate Sandwich Cookies", "the scan names the product once nothing else does")
+        XCTAssertEqual(out.resolution.hint, .brand("Oreo"))
+    }
+
+    func testEffectiveOverrideTable() {
+        typealias S = FoodConfirmView.ItemState
+        let brandedSuggestion = FoodConfirmView.SearchSuggestion(
+            id: "b:77", kind: .branded, title: "Greek Yogurt, Plain, Nonfat", subtitle: "Chobani",
+            nutrition: chobani.nutrition, brandRow: chobani)
+
+        func state(_ choice: S.Choice, suggestion: FoodConfirmView.SearchSuggestion? = nil,
+                   scan: Bool = false, last: NutritionOverrideSource? = nil) -> S {
+            var s = S(choice: choice, genericName: "yogurt")
+            s.pickedSuggestion = suggestion
+            s.labelScan = scan ? cookieScan : nil
+            s.lastOverride = last
+            return s
+        }
+
+        // Nothing present → nil, whatever the stamp says.
+        XCTAssertNil(FoodConfirmView.effectiveOverride(state(.option("yogurt"))))
+        XCTAssertNil(FoodConfirmView.effectiveOverride(state(.option("yogurt"), last: .scan)))
+        XCTAssertNil(FoodConfirmView.effectiveOverride(state(.custom)))
+        // A picked suggestion counts under any choice: the after card re-seeds
+        // a carried generic one under the matching option (an option tap clears it).
+        XCTAssertEqual(FoodConfirmView.effectiveOverride(state(.custom, suggestion: genericYogurt)), .suggestion)
+        XCTAssertEqual(FoodConfirmView.effectiveOverride(state(.option("yogurt"), suggestion: genericYogurt)), .suggestion)
+        XCTAssertEqual(FoodConfirmView.effectiveOverride(state(.custom, suggestion: brandedSuggestion)), .suggestion)
+        // Single payloads.
+        XCTAssertEqual(FoodConfirmView.effectiveOverride(state(.brand(chobani))), .brandRow)
+        XCTAssertEqual(FoodConfirmView.effectiveOverride(state(.option("yogurt"), scan: true)), .scan)
+        // Two payloads: the stamp decides.
+        XCTAssertEqual(FoodConfirmView.effectiveOverride(state(.brand(chobani), scan: true, last: .scan)), .scan)
+        XCTAssertEqual(FoodConfirmView.effectiveOverride(state(.brand(chobani), scan: true, last: .brandRow)), .brandRow)
+        XCTAssertEqual(FoodConfirmView.effectiveOverride(state(.custom, suggestion: genericYogurt, scan: true, last: .suggestion)), .suggestion)
+        XCTAssertEqual(FoodConfirmView.effectiveOverride(state(.custom, suggestion: genericYogurt, scan: true, last: .scan)), .scan)
+        XCTAssertEqual(FoodConfirmView.effectiveOverride(state(.option("yogurt"), suggestion: genericYogurt, scan: true, last: .suggestion)), .suggestion)
+        XCTAssertEqual(FoodConfirmView.effectiveOverride(state(.option("yogurt"), suggestion: genericYogurt, scan: true, last: .scan)), .scan)
+        // Two payloads, no or stale stamp: scan, then suggestion, then row.
+        XCTAssertEqual(FoodConfirmView.effectiveOverride(state(.brand(chobani), scan: true)), .scan)
+        XCTAssertEqual(FoodConfirmView.effectiveOverride(state(.brand(chobani), scan: true, last: .suggestion)), .scan)
+        XCTAssertEqual(FoodConfirmView.effectiveOverride(state(.custom, suggestion: genericYogurt, scan: true)), .scan)
+        XCTAssertEqual(FoodConfirmView.effectiveOverride(state(.custom, suggestion: genericYogurt, last: .brandRow)), .suggestion)
+    }
+
+    func testServingIsPermissiveButAnchorServingIsWinnerOnly() throws {
+        // Generic suggestion won; a losing scan with a serving is carried.
+        let a = food("yogurt")
+        var s = FoodConfirmView.ItemState(choice: .custom, genericName: a.name)
+        s.customText = genericYogurt.title
+        s.pickedSuggestion = genericYogurt
+        s.labelScan = cookieScan
+        s.lastOverride = .suggestion
+        let generic = try XCTUnwrap(resolve([a], [a.id: s]).first).resolution
+        XCTAssertEqual(generic.overrideSource, .suggestion)
+        XCTAssertNil(generic.anchorServing, "a generic USDA suggestion never anchors, and a losing scan must not flip the gate")
+        XCTAssertEqual(generic.serving?.grams, 34, "…but the slider may still show the scan's serving")
+
+        // Brand row won over a carried scan: display and anchor both say the row's serving.
+        let yogurt = food("plain greek yogurt", isPackaged: true)
+        var b = FoodConfirmView.ItemState(choice: .brand(chobani), genericName: yogurt.name)
+        b.labelScan = cookieScan
+        b.lastOverride = .brandRow
+        let brand = try XCTUnwrap(resolve([yogurt], [yogurt.id: b]).first).resolution
+        XCTAssertEqual(brand.anchorServing, chobani.serving)
+        XCTAssertEqual(brand.serving, chobani.serving)
+
+        // The accessors depend only on the winner and the carried payloads.
+        var direct = FoodResolution(chosenName: "plain greek yogurt", brandRow: chobani, labelScan: cookieScan, overrideSource: .brandRow)
+        XCTAssertEqual(direct.anchorServing, chobani.serving)
+        XCTAssertEqual(direct.serving, chobani.serving)
+
+        // Scan won over a carried brand row: the scan's own serving anchors.
+        direct.overrideSource = .scan
+        XCTAssertEqual(direct.anchorServing?.grams, 34)
+        XCTAssertEqual(direct.serving?.grams, 34)
+
+        // Branded suggestion: its row anchors.
+        direct.overrideSource = .suggestion
+        XCTAssertEqual(direct.anchorServing, chobani.serving)
+
+        // No winner: nothing anchors, but display still finds a serving.
+        direct.overrideSource = nil
+        XCTAssertNil(direct.anchorServing)
+        XCTAssertEqual(direct.serving, chobani.serving, "brand row first, then the scan")
+        direct.brandRow = nil
+        XCTAssertEqual(direct.serving?.grams, 34)
+        direct.labelScan = nil
+        XCTAssertNil(direct.serving)
+    }
+
+    func testMergeResolutionAllNilIsPassthrough() {
+        let new = FoodResolution(chosenName: "steamed white rice")
+        XCTAssertEqual(ConsumedViewModel.mergeResolution(existing: nil, new: new), new)
+        let existing = FoodResolution(chosenName: "steamed white rice", hint: .packaged)
+        XCTAssertEqual(ConsumedViewModel.mergeResolution(existing: existing, new: new), new,
+                       "an existing decision with no override adds nothing")
+        // The after card is authoritative: a cleared scan and a deselected row stick.
+        var scanned = FoodResolution(chosenName: "steamed white rice", override: cookieLabel,
+                                     labelScan: cookieScan, overrideSource: .scan)
+        XCTAssertEqual(ConsumedViewModel.mergeResolution(existing: scanned, new: new), new)
+        scanned = FoodResolution(chosenName: "steamed white rice", override: chobani.nutrition,
+                                 brandRow: chobani, overrideSource: .brandRow)
+        XCTAssertEqual(ConsumedViewModel.mergeResolution(existing: scanned, new: new), new)
+    }
+
+    func testMergeResolutionCarriesGenericSuggestionOnly() throws {
+        let usda = genericYogurt.nutrition
+        let existing = FoodResolution(chosenName: "Yogurt, Greek, plain, nonfat", override: usda, overrideSource: .suggestion)
+        let new = FoodResolution(chosenName: "yogurt, greek, PLAIN, nonfat")
+        let merged = ConsumedViewModel.mergeResolution(existing: existing, new: new)
+        XCTAssertEqual(merged.override, usda)
+        XCTAssertEqual(merged.overrideSource, .suggestion)
+        XCTAssertEqual(merged.chosenName, new.chosenName, "the after card's name is kept")
+
+        // Renamed → no carry.
+        let renamed = FoodResolution(chosenName: "vanilla yogurt")
+        XCTAssertNil(ConsumedViewModel.mergeResolution(existing: existing, new: renamed).override)
+
+        // The after card made its own decision → no carry.
+        let scanned = FoodResolution(chosenName: existing.chosenName, override: cookieLabel,
+                                     labelScan: cookieScan, overrideSource: .scan)
+        XCTAssertEqual(ConsumedViewModel.mergeResolution(existing: existing, new: scanned), scanned)
+
+        // A branded suggestion re-seeds as its row, so it is never carried here.
+        let branded = FoodResolution(chosenName: existing.chosenName, override: chobani.nutrition,
+                                     brandRow: chobani, overrideSource: .suggestion)
+        XCTAssertNil(ConsumedViewModel.mergeResolution(existing: branded, new: new).override)
+
+        // Only a USDA generic profile qualifies.
+        var label = existing
+        label.override = cookieLabel
+        XCTAssertNil(ConsumedViewModel.mergeResolution(existing: label, new: new).override)
     }
 
     func testLabelScanAloneNamesTheProductAndBrand() throws {
@@ -329,5 +603,53 @@ final class FoodResolutionTests: XCTestCase {
         XCTAssertEqual(reading.serving?.grams, 245)
         reading.servingSizeGrams = nil
         XCTAssertNil(reading.serving)
+    }
+}
+
+/// A scan made from the results list is the newest write: it becomes the
+/// winner on the food's resolution regardless of what the confirm card chose.
+@MainActor
+final class ConsumedOverrideSourceTests: XCTestCase {
+
+    func testApplyNutritionOverrideRecordsScanAsWinner() throws {
+        let vm = ConsumedViewModel()
+        let chobani = BrandedFood(
+            fdcId: 77, description: "GREEK YOGURT, PLAIN, NONFAT", brandOwner: "Chobani, LLC", brandName: "CHOBANI",
+            gtinUpc: nil, servingSize: 170, servingSizeUnit: "g", householdServingFullText: "1 container",
+            nutrition: NutritionPer100g(foodName: "q", calories: 59, protein: 10, carbohydrates: 3.5, fat: 0.4, fiber: 0,
+                                        fdcId: 77, matchedDescription: "GREEK YOGURT, PLAIN, NONFAT",
+                                        source: .brandDB, sourceDetail: "Chobani"))
+        let food = FoodIdentification(name: "zz-test-yogurt",
+                                      normalizedBoundingBox: CGRect(x: 0.1, y: 0.1, width: 0.5, height: 0.5),
+                                      isGranular: false)
+        // The confirm card picked the brand row.
+        vm.confirmBeforeFoods([ConfirmedFood(
+            food: food,
+            resolution: FoodResolution(chosenName: food.name, hint: .brand("Chobani"), override: chobani.nutrition,
+                                       brandRow: chobani, overrideSource: .brandRow))])
+        let key = vm.canonicalKey(food.name)
+        XCTAssertEqual(vm.resolutions[key]?.overrideSource, .brandRow)
+
+        vm.components = [ConsumedComponent(name: "Chobani Greek Yogurt", foodName: food.name, canonicalKey: key,
+                                           consumedMassGrams: 120, servedMassGrams: 170, volumeBeforeCM3: 160,
+                                           volumeAfterCM3: 40, itemFinished: false, nutrition: chobani.nutrition,
+                                           edibleFraction: 1)]
+
+        let label = NutritionPer100g(foodName: "x", calories: 61, protein: 10.2, carbohydrates: 3.7, fat: 0, fiber: 0,
+                                     matchedDescription: "Plain Nonfat Greek Yogurt", source: .nutritionLabel, sourceDetail: "Chobani")
+        let outcome = LabelScanOutcome(nutrition: label, warnings: ["w"], productName: "Plain Nonfat Greek Yogurt",
+                                       barcodeProduct: nil, servingSize: ServingSize(grams: 150, householdText: "1 cup (150g)"))
+        vm.applyNutritionOverride(outcome, to: vm.components[0].id)
+
+        let res = try XCTUnwrap(vm.resolutions[key])
+        XCTAssertEqual(res.overrideSource, .scan)
+        XCTAssertEqual(res.labelScan, outcome)
+        XCTAssertEqual(res.override?.source, .nutritionLabel)
+        XCTAssertEqual(res.override?.foodName, food.name, "renamed to the food it now describes")
+        XCTAssertEqual(res.overrideWarnings, ["w"])
+        XCTAssertEqual(res.brandRow, chobani, "the superseded row is still carried")
+        XCTAssertEqual(res.anchorServing?.grams, 150, "the scan's serving anchors, not the row's")
+        XCTAssertEqual(vm.components[0].nutrition.source, .nutritionLabel)
+        XCTAssertEqual(vm.components[0].consumedMassGrams, 120, "masses never change")
     }
 }

@@ -130,13 +130,12 @@ struct ConsumedResultsView: View {
         .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.vizBorder, lineWidth: 1))
     }
 
-    /// The label serving the nutrition source knows for this food: the line
-    /// printed on a scanned panel first, else the Brand Database row picked on
-    /// the confirm screen, else the barcode hit behind the scan. Lets the
-    /// slider talk in that serving's own unit ("2 cookies") as well as grams.
+    /// The label serving the nutrition source knows for this food — the
+    /// winner's first, then any other carried payload's (`FoodResolution.
+    /// serving`). Lets the slider talk in that serving's own unit
+    /// ("2 cookies") as well as grams.
     private func servingInfo(for comp: ConsumedComponent) -> ServingSize? {
-        guard let res = vm.resolutions[comp.canonicalKey] else { return nil }
-        return res.labelScan?.servingSize ?? res.brandRow?.serving ?? res.labelScan?.barcodeProduct?.serving
+        vm.resolutions[comp.canonicalKey]?.serving
     }
 
     // MARK: Additional information (served / leftover)

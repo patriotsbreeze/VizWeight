@@ -28,10 +28,10 @@ enum BrandHint: Equatable {
     }
 }
 
-/// Which of a food's override slots set its nutrition. Recorded by the
-/// confirm card so nothing downstream infers the winner from which payloads
-/// happen to be present; the others stay on the resolution as carried
-/// (losing) payloads so the after-confirm card can re-show them.
+/// Which of a food's override slots set its nutrition. Overrides are
+/// last-write-wins: the most recent brand pick, tapped suggestion or scan is
+/// the one `compute()` uses, and the others stay on the resolution as
+/// carried (losing) payloads so the after-confirm card can re-show them.
 enum NutritionOverrideSource: String, Equatable {
     /// A USDA Branded row picked from the product picker.
     case brandRow

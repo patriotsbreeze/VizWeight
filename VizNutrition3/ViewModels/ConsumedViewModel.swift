@@ -207,25 +207,29 @@ final class ConsumedViewModel: ObservableObject {
         }
     }
 
+    private func mergeResolution(_ new: FoodResolution, forKey key: String) {
+        resolutions[key] = Self.mergeResolution(existing: resolutions[key], new: new)
+    }
+
     /// The after-confirm card is pre-seeded with the before-scan decision
     /// (`FoodConfirmView.defaultState`), so what comes back is authoritative —
-    /// a deselected brand row or a cleared label scan must stick. The one
-    /// thing the card cannot re-seed is a tapped generic suggestion (it has no
-    /// row to show), so that override is carried forward when the name is
-    /// unchanged and nothing replaced it.
-    private func mergeResolution(_ new: FoodResolution, forKey key: String) {
-        guard let existing = resolutions[key] else {
-            resolutions[key] = new
-            return
-        }
+    /// a deselected brand row or a cleared scan must stick (no scan
+    /// carry-forward here; the card re-seeds it from the prior itself). The
+    /// card also rebuilds a tapped GENERIC suggestion (`carriedGenericSuggestion`)
+    /// even when its title matches an option, so the carry below matters only
+    /// when the user re-taps an option (every option tap clears `pickedSuggestion`)
+    /// with no scan on the card: same name, nothing replaced it. Pure and static.
+    nonisolated static func mergeResolution(existing: FoodResolution?, new: FoodResolution) -> FoodResolution {
+        guard let existing else { return new }
         var merged = new
-        if merged.override == nil, merged.brandRow == nil, merged.labelScan == nil,
-           existing.brandRow == nil, existing.labelScan == nil,
+        if merged.overrideSource == nil,
+           existing.overrideSource == .suggestion, existing.brandRow == nil,
            let prior = existing.override, prior.source == .usda,
            merged.chosenName.caseInsensitiveCompare(existing.chosenName) == .orderedSame {
             merged.override = prior
+            merged.overrideSource = .suggestion
         }
-        resolutions[key] = merged
+        return merged
     }
 
     private enum Phase { case before, after }
@@ -641,6 +645,7 @@ final class ConsumedViewModel: ObservableObject {
         resolution.override = nutrition
         resolution.overrideWarnings = outcome.warnings
         resolution.labelScan = outcome
+        resolution.overrideSource = .scan
         resolutions[key] = resolution
         recomputeTotals()
     }
