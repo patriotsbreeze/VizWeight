@@ -199,23 +199,7 @@ struct ConsumedResultsView: View {
         let beforePhoto = vm.beforeFrame?.rgbImage.jpegData(compressionQuality: 0.7)
         let afterPhoto = vm.afterFrame?.rgbImage.jpegData(compressionQuality: 0.7)
 
-        let components = vm.components.map { c -> FoodComponent in
-            FoodComponent(
-                name: c.name,
-                resolvedMassGrams: c.consumedMassGrams,
-                volumeCM3: c.volumeBeforeCM3,
-                densityGPerCM3: c.volumeBeforeCM3 > 0 ? c.servedMassGrams / c.volumeBeforeCM3 : 1.0,
-                calories: c.consumedMacros.calories,
-                protein: c.consumedMacros.protein,
-                carbs: c.consumedMacros.carbohydrates,
-                fat: c.consumedMacros.fat,
-                fiber: c.consumedMacros.fiber,
-                nutritionSource: c.nutrition.source.rawValue,
-                matchedDescription: c.nutrition.matchedDescription ?? "",
-                sourceDetail: c.nutrition.sourceDetail ?? "",
-                portionAdjusted: c.portionAdjusted
-            )
-        }
+        let components = vm.components.map(Self.makeFoodComponent)
 
         let meal = MealEntry(
             timestamp: Date(),
@@ -231,12 +215,79 @@ struct ConsumedResultsView: View {
             grossWeightBefore: vm.weightBeforeGrams,
             grossWeightAfter: vm.weightAfterGrams,
             consumedWeightGrams: vm.consumedMassGrams,
+            volumeEatenCM3: ConsumedViewModel.volumeEatenCM3(of: vm.components),
             components: components
         )
 
         modelContext.insert(meal)
         try? modelContext.save()
         onDone()
+    }
+
+    /// The persisted row for one component. Only an anchor `compute()`
+    /// applied is recorded: a serving scanned on this screen never set these
+    /// grams, so History must not describe them as label-serving pieces and
+    /// the density column keeps its real served ÷ volume ratio. A pieces
+    /// anchor set the grams from the label, so for it served ÷ volume is not
+    /// a density of anything — the prior is stored instead. That holds only
+    /// for a positive grams-per-piece: History's pieces line requires one
+    /// (`MealDetailView.massLine`), so a countable serving parsed with 0 g is
+    /// classified here exactly as History will read it — no anchor, ratio
+    /// stored — rather than filing the prior under a label History then
+    /// prints as a ratio. The mass diagnostics ride along so History can show
+    /// which estimator and prior produced the grams. Static and nonisolated
+    /// so a test can pin the mapping without a model container.
+    nonisolated static func makeFoodComponent(_ c: ConsumedComponent) -> FoodComponent {
+        let anchorKind: String
+        let pieceUnit: String
+        let perPiece: Double
+        switch c.servingAnchor {
+        case .pieces(let perPieceGrams, let unit, _, _, true)? where perPieceGrams > 0:
+            (anchorKind, pieceUnit, perPiece) = ("pieces", unit, perPieceGrams)
+        case .density(_, _, true)?:
+            (anchorKind, pieceUnit, perPiece) = ("density", "", 0)
+        default:
+            (anchorKind, pieceUnit, perPiece) = ("", "", 0)
+        }
+        return FoodComponent(
+            name: c.name,
+            resolvedMassGrams: c.consumedMassGrams,
+            volumeCM3: c.volumeBeforeCM3,
+            densityGPerCM3: anchorKind == "pieces"
+                ? c.diagnostics.densityPrior
+                : (c.volumeBeforeCM3 > 0 ? c.servedMassGrams / c.volumeBeforeCM3 : 1.0),
+            calories: c.consumedMacros.calories,
+            protein: c.consumedMacros.protein,
+            carbs: c.consumedMacros.carbohydrates,
+            fat: c.consumedMacros.fat,
+            fiber: c.consumedMacros.fiber,
+            volumeDebug: c.diagnostics.volumeDebug,
+            nutritionSource: c.nutrition.source.rawValue,
+            matchedDescription: c.nutrition.matchedDescription ?? "",
+            sourceDetail: c.nutrition.sourceDetail ?? "",
+            portionAdjusted: c.portionAdjusted,
+            servingAnchor: anchorKind,
+            pieceUnit: pieceUnit,
+            perPieceGrams: perPiece,
+            piecesEaten: perPiece > 0 ? c.consumedMassGrams / perPiece : 0,
+            volumeMethod: c.diagnostics.method,
+            volumeCM3PhotoOnly: c.diagnostics.volumeCM3PhotoOnly,
+            densityPriorGPerCM3: c.diagnostics.densityPrior,
+            densitySource: c.diagnostics.densitySource,
+            servedFromVolume: servedFromVolume(c)
+        )
+    }
+
+    /// Whether the served grams are volume × the density prior — the legacy
+    /// weighted estimate, a geometry-only fusion, or a serving-derived
+    /// density swapped in as the prior — as opposed to a number the scale
+    /// (plate finished), the LLM fusion or a counted label serving produced.
+    /// Decides whether History may call served ÷ volume a density. Compared
+    /// exactly: `compute()` forms the product from the same two operands, so
+    /// a served mass that came from it reproduces bit for bit, and one that
+    /// did not has no reason to land on it.
+    nonisolated static func servedFromVolume(_ c: ConsumedComponent) -> Bool {
+        c.volumeBeforeCM3 > 0 && c.servedMassGrams == c.volumeBeforeCM3 * c.diagnostics.densityPrior
     }
 }
 

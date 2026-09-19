@@ -21,6 +21,13 @@ final class MealEntry {
     var grossWeightBefore: Double = 0
     var grossWeightAfter: Double = 0
     var consumedWeightGrams: Double = 0
+    /// Σ over food keys of max(0, before − after volume), cm³
+    /// (`ConsumedViewModel.volumeEatenCM3`) — the denominator of the plate's
+    /// implied density (consumed ÷ this) that History shows for weighed
+    /// meals. 0 for single-meal entries and meals saved before it was
+    /// recorded, which hides the line. Defaulted so the migration stays
+    /// lightweight.
+    var volumeEatenCM3: Double = 0
 
     @Relationship(deleteRule: .cascade)
     var components: [FoodComponent]
@@ -40,6 +47,7 @@ final class MealEntry {
         grossWeightBefore: Double = 0,
         grossWeightAfter: Double = 0,
         consumedWeightGrams: Double = 0,
+        volumeEatenCM3: Double = 0,
         components: [FoodComponent] = []
     ) {
         self.id = UUID()
@@ -57,6 +65,7 @@ final class MealEntry {
         self.grossWeightBefore = grossWeightBefore
         self.grossWeightAfter = grossWeightAfter
         self.consumedWeightGrams = consumedWeightGrams
+        self.volumeEatenCM3 = volumeEatenCM3
         self.components = components
     }
 }

@@ -441,6 +441,280 @@ final class ServingAnchorAttributionTests: XCTestCase {
         XCTAssertFalse(ConsumedViewModel.afterScanShows("missing", in: after))
     }
 }
+
+/// The `[Mass]` / `[Plate]` provenance lines: pure formatting over
+/// `MassDiagnostics` and the plate totals, pinned field by field so the log
+/// stays greppable and the implied-density term always names its denominator.
+final class MassLogFormatterTests: XCTestCase {
+
+    /// The worked-example apple on a weighted plate: fused split, LLM used.
+    private func fusedApple() -> MassDiagnostics {
+        var d = MassDiagnostics()
+        d.method = "topside"
+        d.volumeCM3PhotoOnly = 206.1
+        d.densityPrior = 0.82
+        d.densitySource = "curated:apple"
+        d.llmGrams = 150
+        d.fusedGrams = 163.58
+        d.usedLLM = true
+        d.anchor = "scale"
+        d.splitBranch = .fusedProportional
+        return d
+    }
+
+    private func line(_ d: MassDiagnostics, volume: Double = 100, final: Double = 50, finished: Bool = false) -> String {
+        MassLog.massLine(name: "x", volumeCM3: volume, volumeAfterCM3: 0, servedGrams: 90,
+                         finalGrams: final, itemFinished: finished, diagnostics: d)
+    }
+
+    func testMassLineFieldOrderAndRealImpliedForFusedProportionalAndAnchored() {
+        let apple = MassLog.massLine(name: "apple", volumeCM3: 206.1, volumeAfterCM3: 98,
+                                     servedGrams: 169, finalGrams: 77.48, itemFinished: false,
+                                     diagnostics: fusedApple())
+        XCTAssertEqual(apple, "[Mass] apple · topside · V 206.1 · pvol 206.1 · Vafter 98.0 · ρ 0.820 curated:apple"
+                       + " · llm 150.0 · fused 163.6 · served 169.0 · final 77.5 · flags LLM · anchor scale"
+                       + " · split fusedProportional · implied 0.38 g/cm³ (final/V)",
+                       "a fused proportional split: final ÷ V is informative (77.48 ÷ 206.1)")
+
+        // A serving-anchored item reports a real ratio whatever the split arm.
+        var oreo = fusedApple()
+        oreo.anchored = true
+        oreo.anchor = "serving"
+        oreo.splitBranch = .leftoversHybrid
+        let anchored = MassLog.massLine(name: "oreo", volumeCM3: 45, volumeAfterCM3: 0, servedGrams: 34,
+                                        finalGrams: 34, itemFinished: true, diagnostics: oreo)
+        XCTAssertTrue(anchored.hasSuffix("· anchor serving · split leftoversHybrid · implied 0.76 g/cm³ (final/V)"), anchored)
+        XCTAssertTrue(anchored.contains(" · flags LLM,FIN,ANCH · "), anchored)
+    }
+
+    func testMassLineImpliedNamesTheDenominatorForVolumeSplits() {
+        var d = MassDiagnostics()
+        d.densityPrior = 0.9
+        d.anchor = "scale"
+        d.splitBranch = .volumeProportional
+        XCTAssertTrue(line(d).hasSuffix("· split volumeProportional · implied =prior×k (over V)"), line(d))
+        d.splitBranch = .leftoversHybrid
+        XCTAssertTrue(line(d).hasSuffix("· split leftoversHybrid · implied =prior×k (over ΔV)"), line(d))
+        d.splitBranch = .equalSplit
+        XCTAssertTrue(line(d).hasSuffix("· split equalSplit · implied 0.50 g/cm³ (final/V)"),
+                      "C ÷ n is independent of the prior, so the ratio is informative")
+
+        // No scale, no LLM: geometry alone echoes the prior back — with a
+        // per-item factor (1 − Vafter/V), never the plate-wide k a
+        // volume-proportional split shares, so the two must not read alike.
+        var geometry = MassDiagnostics()
+        geometry.densityPrior = 0.9
+        XCTAssertTrue(line(geometry).hasSuffix("· anchor none · split - · implied =prior×(1−Vafter/V)"), line(geometry))
+        // No scale, LLM fused: the grams are independent of V × prior.
+        var llm = geometry
+        llm.anchor = "llm"
+        llm.usedLLM = true
+        XCTAssertTrue(line(llm).hasSuffix("· anchor llm · split - · implied 0.50 g/cm³ (final/V)"), line(llm))
+    }
+
+    func testMassLineDashesForMissingValuesAndJoinsFlags() {
+        var bare = MassDiagnostics()
+        bare.densityPrior = 0.9
+        XCTAssertEqual(line(bare, final: 90),
+                       "[Mass] x · - · V 100.0 · pvol - · Vafter 0.0 · ρ 0.900 - · llm - · fused - · served 90.0"
+                       + " · final 90.0 · flags - · anchor none · split - · implied =prior×(1−Vafter/V)",
+                       "unrecorded method/source, nil llm/fused, zero pvol and no flags all print as -")
+
+        var all = bare
+        all.usedLLM = true
+        all.lowConfidence = true
+        all.volumeMeasured = false
+        all.anchored = true
+        XCTAssertTrue(line(all, finished: true).contains(" · flags LLM,LOW,NOVOL,FIN,ANCH · "), line(all, finished: true))
+        XCTAssertTrue(line(all, volume: 0).hasSuffix("· implied - (V 0)"), "no volume → no ratio")
+    }
+
+    func testPlateLineScaleDashForPhotoOnlyAndImpliedOverVolumeEaten() {
+        let photo = MassLog.plateLine(mode: "Photo Only (No Scale)", scale: nil, ateGrams: 158, items: 3,
+                                      volumeCM3: 416.1, photoVolumeCM3: 389.1, volumeEatenCM3: 233,
+                                      servedGrams: 300, hybrid: true, splitBranch: nil, fusion: .fusedLowConfidence)
+        XCTAssertEqual(photo, "[Plate] mode Photo Only (No Scale) · scale - · ate 158.0 · items 3 · ΣV 416.1"
+                       + " · Σpvol 389.1 · ΣΔV 233.0 · Σserved 300.0 · hybrid Y · split - · fusion fusedLowConfidence"
+                       + " · implied 0.68 g/cm³ (ate/ΣΔV)")
+
+        let weighed = MassLog.plateLine(mode: "Photo + Weight", scale: (before: 660, after: 502), ateGrams: 158,
+                                        items: 3, volumeCM3: 416.1, photoVolumeCM3: 389.1, volumeEatenCM3: 0,
+                                        servedGrams: 300, hybrid: false, splitBranch: .volumeProportional, fusion: .none)
+        XCTAssertTrue(weighed.hasPrefix("[Plate] mode Photo + Weight · scale 660→502 g · ate 158.0 · "), weighed)
+        XCTAssertTrue(weighed.hasSuffix("· hybrid N · split volumeProportional · fusion none · implied - (ΣΔV 0)"), weighed)
+        let weighedFused = MassLog.plateLine(mode: "Photo + Weight", scale: (before: 660, after: 502), ateGrams: 158,
+                                             items: 3, volumeCM3: 416.1, photoVolumeCM3: 389.1, volumeEatenCM3: 233,
+                                             servedGrams: 300, hybrid: true, splitBranch: .leftoversHybrid, fusion: .fused)
+        XCTAssertTrue(weighedFused.hasSuffix("· hybrid Y · split leftoversHybrid · fusion fused · implied 0.68 g/cm³ (ate/ΣΔV)"),
+                      "the H2 fusion runs on weighted plates too, and the line says so")
+
+        XCTAssertEqual(MassLog.fusionName(.none), "none")
+        XCTAssertEqual(MassLog.fusionName(.fused), "fused")
+        XCTAssertEqual(MassLog.fusionName(.fusedLowConfidence), "fusedLowConfidence")
+        XCTAssertEqual(MassLog.fusionName(.geometryOnly), "geometryOnly")
+    }
+
+    func testMassDiagnosticsDefaults() {
+        let d = MassDiagnostics()
+        XCTAssertEqual(d.method, "")
+        XCTAssertEqual(d.volumeDebug, "")
+        XCTAssertEqual(d.volumeCM3PhotoOnly, 0)
+        XCTAssertTrue(d.volumeMeasured)
+        XCTAssertEqual(d.densityPrior, 0)
+        XCTAssertEqual(d.densitySource, "")
+        XCTAssertEqual(d.servingSource, "")
+        XCTAssertNil(d.llmGrams)
+        XCTAssertNil(d.fusedGrams)
+        XCTAssertFalse(d.usedLLM)
+        XCTAssertFalse(d.lowConfidence)
+        XCTAssertEqual(d.anchor, "none")
+        XCTAssertNil(d.splitBranch, "an unset branch is no branch, never a default arm")
+        XCTAssertFalse(d.anchored)
+        XCTAssertEqual(d, MassDiagnostics())
+    }
+}
+
+/// `ConsumedViewModel.massDiagnostics` — the per-item diagnostics fill that
+/// `compute()` runs on every plate — pinned on its inputs: the anchor
+/// derivation, the "serving" density-source override, the two-doubt
+/// low-confidence rule and the fields carried verbatim from the frame. Pure,
+/// so no view model and no actor.
+final class MassDiagnosticsFillTests: XCTestCase {
+
+    /// The worked-example apple as the density chain and estimator left it.
+    private func frameItem(volume: Double = 206.1, density: Double? = 0.82) -> FoodComponentResult {
+        var c = FoodComponentResult(
+            food: FoodIdentification(name: "apple",
+                                     normalizedBoundingBox: CGRect(x: 0, y: 0, width: 1, height: 1),
+                                     isGranular: false),
+            volumeCM3: volume,
+            densityEntry: density.map {
+                DensityEntry(name: "apple", density_mean: $0, density_min: $0 * 0.8, density_max: $0 * 1.2,
+                             variance: 0.01, algorithm: "voxel", aliases: nil)
+            })
+        c.volumeMethod = "topside"
+        c.volumeDebug = "topside · mask · base 0.123"
+        c.volumeCM3PhotoOnly = 198.4
+        c.volumeMeasured = true
+        c.densitySource = "curated:apple"
+        return c
+    }
+
+    private func output(_ grams: Double, usedLLM: Bool = true, low: Bool = false) -> PhotoOnlyFusion.ItemOutput {
+        PhotoOnlyFusion.ItemOutput(massGrams: grams, lowConfidence: low, usedLLM: usedLLM, debug: "")
+    }
+
+    private func fill(_ c: FoodComponentResult? = nil, servingAnchor: ServingAnchor? = nil,
+                      anchorServing: ServingSize? = nil, overrideSource: NutritionOverrideSource? = nil,
+                      llm: Double? = nil, fusion: PhotoOnlyFusion.ItemOutput? = nil, warning: String? = nil,
+                      branch: SplitBranch? = nil, usesScale: Bool) -> MassDiagnostics {
+        ConsumedViewModel.massDiagnostics(for: c ?? frameItem(), servingAnchor: servingAnchor,
+                                          anchorServing: anchorServing, overrideSource: overrideSource,
+                                          llmGrams: llm, fusion: fusion, anchorWarning: warning,
+                                          splitBranch: branch, usesScale: usesScale)
+    }
+
+    private let pieces = ServingAnchor.pieces(perPieceGrams: 34.0 / 3, unit: "cookies", served: 3, left: 0, appliedAtCompute: true)
+
+    func testWeightedFusedItemCarriesTheFrameAndTheFusion() {
+        let d = fill(llm: 150, fusion: output(163.58), branch: .fusedProportional, usesScale: true)
+        XCTAssertEqual(d.method, "topside")
+        XCTAssertEqual(d.volumeDebug, "topside · mask · base 0.123")
+        XCTAssertEqual(d.volumeCM3PhotoOnly, 198.4)
+        XCTAssertTrue(d.volumeMeasured)
+        XCTAssertEqual(d.densityPrior, 0.82)
+        XCTAssertEqual(d.densitySource, "curated:apple")
+        XCTAssertEqual(d.servingSource, "")
+        XCTAssertEqual(d.llmGrams, 150)
+        XCTAssertEqual(d.fusedGrams, 163.58)
+        XCTAssertTrue(d.usedLLM)
+        XCTAssertFalse(d.lowConfidence)
+        XCTAssertEqual(d.anchor, "scale", "with a scale the LLM shapes the split but never the total")
+        XCTAssertEqual(d.splitBranch, .fusedProportional)
+        XCTAssertFalse(d.anchored)
+
+        var unmeasured = frameItem(volume: 30)
+        unmeasured.volumeMeasured = false
+        unmeasured.volumeMethod = ""
+        let stub = fill(unmeasured, usesScale: true)
+        XCTAssertFalse(stub.volumeMeasured)
+        XCTAssertEqual(stub.method, "")
+        XCTAssertNil(stub.splitBranch)
+    }
+
+    func testAnchorIsServingThenLLMThenScaleOrNothing() {
+        XCTAssertEqual(fill(servingAnchor: pieces, fusion: output(40), branch: .leftoversHybrid, usesScale: true).anchor, "serving",
+                       "a counted serving anchors even on a weighted plate")
+        XCTAssertTrue(fill(servingAnchor: pieces, usesScale: true).anchored)
+        XCTAssertEqual(fill(servingAnchor: pieces, usesScale: false).anchor, "serving")
+        XCTAssertEqual(fill(fusion: output(150), usesScale: false).anchor, "llm")
+        XCTAssertEqual(fill(fusion: output(150, usedLLM: false), usesScale: false).anchor, "none",
+                       "a fusion that fell back to geometry anchored nothing")
+        XCTAssertEqual(fill(usesScale: false).anchor, "none")
+        XCTAssertEqual(fill(usesScale: true).anchor, "scale")
+        XCTAssertEqual(fill(fusion: output(150), usesScale: true).anchor, "scale")
+        // A serving learned only after compute never set these grams.
+        let post = ServingAnchor.pieces(perPieceGrams: 34.0 / 3, unit: "cookies", served: 3, left: nil, appliedAtCompute: false)
+        let d = fill(servingAnchor: post, fusion: output(150), usesScale: false)
+        XCTAssertFalse(d.anchored)
+        XCTAssertEqual(d.anchor, "llm")
+        // A density anchor swaps the prior, it does not anchor the grams.
+        let density = ServingAnchor.density(gPerCM3: 1.04, servingText: "1 cup = 245 g", appliedAtCompute: true)
+        XCTAssertFalse(fill(servingAnchor: density, usesScale: true).anchored)
+        XCTAssertEqual(fill(servingAnchor: density, usesScale: true).anchor, "scale")
+    }
+
+    func testDensitySourceNamesTheServingOnlyWhenItsDensityWasApplied() {
+        let applied = ServingAnchor.density(gPerCM3: 1.04, servingText: "1 cup = 245 g", appliedAtCompute: true)
+        XCTAssertEqual(fill(servingAnchor: applied, usesScale: true).densitySource, "serving")
+        let post = ServingAnchor.density(gPerCM3: 1.04, servingText: "1 cup = 245 g", appliedAtCompute: false)
+        XCTAssertEqual(fill(servingAnchor: post, usesScale: true).densitySource, "curated:apple",
+                       "a serving learned after compute did not set the prior")
+        XCTAssertEqual(fill(servingAnchor: pieces, usesScale: true).densitySource, "curated:apple",
+                       "a pieces anchor leaves the chain's prior in place")
+        let noEntry = fill(frameItem(density: nil), usesScale: true)
+        XCTAssertEqual(noEntry.densityPrior, 0.9, "no entry → the 0.9 fallback the masses used")
+        XCTAssertEqual(noEntry.densitySource, "curated:apple", "the tag is carried as recorded, whatever the entry")
+    }
+
+    func testServingSourceNamesTheWinnerAndItsServingLine() {
+        let cookies = ServingSize(grams: 34, householdText: "3 COOKIES (34g)")
+        XCTAssertEqual(fill(anchorServing: cookies, overrideSource: .brandRow, usesScale: true).servingSource,
+                       "brandRow: 3 COOKIES (34g)")
+        let gramsOnly = ServingSize(grams: 170, householdText: nil)
+        XCTAssertEqual(fill(anchorServing: gramsOnly, overrideSource: .scan, usesScale: false).servingSource, "scan: 170 g")
+        XCTAssertEqual(fill(anchorServing: cookies, overrideSource: nil, usesScale: false).servingSource, "?: 3 COOKIES (34g)")
+        XCTAssertEqual(fill(overrideSource: .brandRow, usesScale: false).servingSource, "", "no anchorable serving, no line")
+    }
+
+    func testLowConfidenceIsEitherDoubt() {
+        XCTAssertFalse(fill(fusion: output(150), usesScale: true).lowConfidence)
+        XCTAssertTrue(fill(fusion: output(150, low: true), usesScale: true).lowConfidence,
+                      "the fusion's geometry-vs-LLM gate fired")
+        XCTAssertTrue(fill(warning: "Piece count looks off — check the pieces stepper", usesScale: true).lowConfidence,
+                      "the anchor disagreed with every other estimate")
+        XCTAssertTrue(fill(fusion: output(150, low: true), warning: "w", usesScale: false).lowConfidence)
+        // The portion call failed on a weighted plate: no fusion output at
+        // all, even though an llm figure may still be recorded beside it.
+        let noFusion = fill(llm: 150, usesScale: true)
+        XCTAssertFalse(noFusion.lowConfidence)
+        XCTAssertNil(noFusion.fusedGrams)
+        XCTAssertFalse(noFusion.usedLLM)
+        XCTAssertEqual(noFusion.llmGrams, 150)
+        XCTAssertEqual(noFusion.anchor, "scale")
+    }
+
+    func testFusionStateFromOutputs() {
+        XCTAssertEqual(ConsumedViewModel.fusionState(of: []), .geometryOnly)
+        XCTAssertEqual(ConsumedViewModel.fusionState(of: [output(10, usedLLM: false)]), .geometryOnly)
+        XCTAssertEqual(ConsumedViewModel.fusionState(of: [output(10, usedLLM: false, low: true)]), .geometryOnly,
+                       "an unmeasured volume flags the item, but no LLM ran, so nothing disagreed")
+        XCTAssertEqual(ConsumedViewModel.fusionState(of: [output(10, usedLLM: false), output(20)]), .fused)
+        XCTAssertEqual(ConsumedViewModel.fusionState(of: [output(10), output(20, low: true)]), .fusedLowConfidence)
+        XCTAssertEqual(ConsumedViewModel.fusionState(of: [output(10, low: true), output(20, usedLLM: false)]), .fusedLowConfidence)
+    }
+}
+
 /// Pins the home-screen mode metadata the two dropdown sections iterate over.
 final class ScanQualityMetadataTests: XCTestCase {
 

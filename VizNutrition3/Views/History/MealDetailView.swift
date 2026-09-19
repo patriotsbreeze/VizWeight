@@ -82,6 +82,17 @@ struct MealDetailView: View {
                 if isConsumed {
                     MetricRow(label: "Eaten", value: "\(String(format: "%.0f", meal.consumedWeightGrams))g", color: .vizText)
                     MetricRow(label: "Before → After", value: "\(String(format: "%.0f", meal.grossWeightBefore)) → \(String(format: "%.0f", meal.grossWeightAfter))g", color: .secondary)
+                    // Plate-level implied density: grams eaten over the volume
+                    // that left the plate — only when a scale set those grams.
+                    // On a no-scale meal they came from these same volumes ×
+                    // the density priors, so the ratio would be the prior
+                    // echoed back and read as a measurement. Meals saved
+                    // before the volume was recorded carry 0 and show nothing.
+                    if meal.grossWeightBefore > 0, meal.volumeEatenCM3 > 0 {
+                        MetricRow(label: "Implied ρ (eaten ÷ ΔV)",
+                                  value: String(format: "%.2f g/cm³", meal.consumedWeightGrams / meal.volumeEatenCM3),
+                                  color: .secondary)
+                    }
                 } else {
                     MetricRow(label: "Total Weight", value: "\(String(format: "%.0f", meal.scaledWeightGrams))g", color: .vizText)
                 }
@@ -193,9 +204,16 @@ struct DetailIngredientRow: View {
                 Text(component.name.capitalized)
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundColor(.vizText)
-                Text("\(String(format: "%.0f", component.resolvedMassGrams))g · \(String(format: "%.0f", component.volumeCM3)) cm³ · density \(String(format: "%.2f", component.densityGPerCM3)) g/cm³")
+                Text(massLine)
                     .font(.caption)
                     .foregroundColor(.secondary)
+                // Meals saved before the mass diagnostics existed carry a 0
+                // prior and show no provenance line.
+                if component.densityPriorGPerCM3 > 0 {
+                    Text(priorLine)
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                }
                 if component.portionAdjusted {
                     Label("Portion adjusted by you", systemImage: "slider.horizontal.3")
                         .font(.caption2)
@@ -230,5 +248,32 @@ struct DetailIngredientRow: View {
         .padding(12)
         .background(Color.vizBackground)
         .cornerRadius(10)
+    }
+
+    /// "4 cookies eaten · 11.3 g each (label serving)" when a countable label
+    /// serving set the grams — the density term would misdescribe them —
+    /// else the volume × density line.
+    private var massLine: String {
+        let grams = String(format: "%.0f", component.resolvedMassGrams)
+        if component.servingAnchor == "pieces", component.perPieceGrams > 0 {
+            let q = ServingSize.formatQuantity(component.piecesEaten, unit: component.pieceUnit)
+            let unit = ServingSize.inflect(component.pieceUnit, plural: q.value != 1)
+            return "\(grams)g · \(q.text) \(unit) eaten · \(String(format: "%.1f", component.perPieceGrams)) g each (label serving)"
+        }
+        // `densityGPerCM3` is served ÷ volume. That is the prior itself when
+        // served came from volume × prior, and otherwise a ratio the scale,
+        // the LLM fusion or a label serving produced — named as such so the
+        // line never passes one off as the other.
+        let term = component.servedFromVolume ? "density" : "ratio"
+        return "\(grams)g · \(String(format: "%.0f", component.volumeCM3)) cm³ · \(term) \(String(format: "%.2f", component.densityGPerCM3)) g/cm³"
+    }
+
+    /// "prior 0.82 g/cm³ · curated:apple · photo-vol 206 cm³ · topside": the
+    /// prior the masses used and where it came from, the per-item
+    /// support-base volume the no-scale paths read, and the estimator.
+    private var priorLine: String {
+        let source = component.densitySource.isEmpty ? "-" : component.densitySource
+        let method = component.volumeMethod.isEmpty ? "-" : component.volumeMethod
+        return "prior \(String(format: "%.2f", component.densityPriorGPerCM3)) g/cm³ · \(source) · photo-vol \(String(format: "%.0f", component.volumeCM3PhotoOnly)) cm³ · \(method)"
     }
 }

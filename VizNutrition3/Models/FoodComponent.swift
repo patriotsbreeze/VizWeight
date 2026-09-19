@@ -31,6 +31,36 @@ final class FoodComponent {
     /// True when the user moved the results-screen portion slider off the
     /// app's estimate, so `resolvedMassGrams` is their number, not the scan's.
     var portionAdjusted: Bool = false
+    /// How a label serving anchored the grams AT COMPUTE: "pieces" (count ×
+    /// grams per piece), "density" (serving-derived density replaced the
+    /// prior), or "" (no anchor — volume × density, fusion, or the scale
+    /// split; also a serving scanned only after the plate was measured, which
+    /// never set these grams). Defaulted so stored meals migrate lightweight,
+    /// like `volumeDebug`.
+    var servingAnchor: String = ""
+    /// The countable serving's unit ("cookies") when `servingAnchor == "pieces"`.
+    var pieceUnit: String = ""
+    var perPieceGrams: Double = 0
+    /// `resolvedMassGrams ÷ perPieceGrams` at save time, for the History line.
+    var piecesEaten: Double = 0
+    /// Mass provenance, so a bad gram count in History can be traced to the
+    /// estimator and prior that produced it. `volumeMethod` is the volume
+    /// estimator that ran ("topside", "mesh", "hull", "heightmap") — a NEW
+    /// field, never `algorithmUsed`, which is the density entry's routing tag
+    /// on the single-meal path. `volumeCM3PhotoOnly` is the per-item
+    /// support-base volume the no-scale paths read; `densityPriorGPerCM3` and
+    /// `densitySource` are the prior the masses used and the chain tier it
+    /// came from ("curated:<name>", "fao:<name>", "aquacalc", "usda",
+    /// "fallback", or "serving" for a label-derived density).
+    /// `servedFromVolume` says whether the served grams were volume × that
+    /// prior — when false, `densityGPerCM3` (served ÷ volume) is a ratio the
+    /// scale, the LLM fusion or a label serving produced, not a density.
+    /// All defaulted so stored meals migrate lightweight, like `volumeDebug`.
+    var volumeMethod: String = ""
+    var volumeCM3PhotoOnly: Double = 0
+    var densityPriorGPerCM3: Double = 0
+    var densitySource: String = ""
+    var servedFromVolume: Bool = true
 
     init(
         name: String,
@@ -47,7 +77,16 @@ final class FoodComponent {
         nutritionSource: String = "",
         matchedDescription: String = "",
         sourceDetail: String = "",
-        portionAdjusted: Bool = false
+        portionAdjusted: Bool = false,
+        servingAnchor: String = "",
+        pieceUnit: String = "",
+        perPieceGrams: Double = 0,
+        piecesEaten: Double = 0,
+        volumeMethod: String = "",
+        volumeCM3PhotoOnly: Double = 0,
+        densityPriorGPerCM3: Double = 0,
+        densitySource: String = "",
+        servedFromVolume: Bool = true
     ) {
         self.id = UUID()
         self.name = name
@@ -65,5 +104,14 @@ final class FoodComponent {
         self.matchedDescription = matchedDescription
         self.sourceDetail = sourceDetail
         self.portionAdjusted = portionAdjusted
+        self.servingAnchor = servingAnchor
+        self.pieceUnit = pieceUnit
+        self.perPieceGrams = perPieceGrams
+        self.piecesEaten = piecesEaten
+        self.volumeMethod = volumeMethod
+        self.volumeCM3PhotoOnly = volumeCM3PhotoOnly
+        self.densityPriorGPerCM3 = densityPriorGPerCM3
+        self.densitySource = densitySource
+        self.servedFromVolume = servedFromVolume
     }
 }

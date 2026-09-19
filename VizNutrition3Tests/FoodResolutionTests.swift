@@ -504,6 +504,40 @@ final class FoodResolutionTests: XCTestCase {
         XCTAssertEqual(rescanned.consumedMacros.calories, 300, accuracy: 1e-9, "300 g × 100 kcal/100 g, edible-basis")
     }
 
+    func testDiagnosticsSurviveRecomputedAndWithConsumedMass() {
+        let usda = NutritionPer100g(foodName: "whole avocado", calories: 160, protein: 2, carbohydrates: 8.5, fat: 14.7, fiber: 6.7)
+        let label = NutritionPer100g(foodName: "x", calories: 100, protein: 5, carbohydrates: 10, fat: 4, fiber: 1, source: .nutritionLabel)
+        var d = MassDiagnostics()
+        d.method = "mesh"
+        d.volumeDebug = "mesh · mask · base 0.412"
+        d.volumeCM3PhotoOnly = 240
+        d.densityPrior = 0.96
+        d.densitySource = "fao:avocado"
+        d.llmGrams = 220
+        d.fusedGrams = 231.5
+        d.usedLLM = true
+        d.lowConfidence = true
+        d.anchor = "llm"
+        d.splitBranch = .fusedProportional
+        let original = ConsumedComponent(name: "whole avocado", foodName: "whole avocado", canonicalKey: "avocado",
+                                         consumedMassGrams: 200, servedMassGrams: 250, volumeBeforeCM3: 260, volumeAfterCM3: 50,
+                                         itemFinished: false, nutrition: usda,
+                                         edibleFraction: RefuseAdjustment.edibleFraction(for: usda, name: "whole avocado"),
+                                         diagnostics: d)
+        XCTAssertEqual(original.diagnostics, d)
+        // Every results-screen edit copies the component; the provenance of
+        // the ORIGINAL estimate must ride along unchanged, or History would
+        // describe the slider's number with the pipeline's diagnostics gone.
+        XCTAssertEqual(original.recomputed(with: label, warnings: ["w"]).diagnostics, d)
+        XCTAssertEqual(original.withConsumedMass(300).diagnostics, d)
+        XCTAssertEqual(original.withServingAnchor(.density(gPerCM3: 1.04, servingText: "1 cup = 245 g", appliedAtCompute: false)).diagnostics, d)
+        XCTAssertEqual(original.withConsumedMass(300).recomputed(with: label, warnings: []).withServingAnchor(nil).diagnostics, d)
+        XCTAssertEqual(ConsumedComponent(name: "a", foodName: "a", canonicalKey: "a", consumedMassGrams: 1, servedMassGrams: 1,
+                                         volumeBeforeCM3: 1, volumeAfterCM3: 0, itemFinished: false, nutrition: usda,
+                                         edibleFraction: 1).diagnostics,
+                       MassDiagnostics(), "omitted → defaults")
+    }
+
     // MARK: - Portion slider scale
 
     func testPortionScaleCentresTheEstimateAndStepsInQuartersThenWholes() {
@@ -1018,8 +1052,8 @@ final class ConsumedOverrideSourceTests: XCTestCase {
     }
 }
 
-/// The results row's pure stepper helpers — nonisolated statics on a
-/// main-actor View type, so no actor hop is needed.
+/// The results row's pure stepper helpers and the History mapping — both
+/// nonisolated statics on main-actor View types, so no actor hop is needed.
 final class ConsumedResultsHelperTests: XCTestCase {
 
     private let label = NutritionPer100g(foodName: "x", calories: 480, protein: 5, carbohydrates: 70, fat: 20, fiber: 2,
@@ -1064,5 +1098,139 @@ final class ConsumedResultsHelperTests: XCTestCase {
         XCTAssertEqual(ConsumedFoodRow.piecesCaption(unit: "cookies", served: 6, left: 2, applied: false, itemFinished: false, perPiece: 11.3),
                        "Label serving scanned after the plate was measured — each step moves the grams by 11.3 g",
                        "a serving learned after compute claims no count")
+    }
+
+    func testMakeFoodComponentMapsTheMassDiagnosticsAndKeepsAlgorithmUsed() {
+        var d = MassDiagnostics()
+        d.method = "topside"
+        d.volumeDebug = "topside · mask · base 0.123 · pbase 0.132(+9mm plate) slab 95 pvol 138"
+        d.volumeCM3PhotoOnly = 138
+        d.densityPrior = 0.465
+        d.densitySource = "serving"
+        let make = { (served: Double, anchor: ServingAnchor?) -> FoodComponent in
+            ConsumedResultsView.makeFoodComponent(ConsumedComponent(
+                name: "Granola", foodName: "granola", canonicalKey: "granola", consumedMassGrams: 20,
+                servedMassGrams: served, volumeBeforeCM3: 60, volumeAfterCM3: 15, itemFinished: false,
+                nutrition: self.label, edibleFraction: 1, servingAnchor: anchor, diagnostics: d))
+        }
+
+        // Served = volume × prior, formed from the same operands compute() uses.
+        let fromVolume = make(60 * 0.465, nil)
+        XCTAssertEqual(fromVolume.volumeMethod, "topside")
+        XCTAssertEqual(fromVolume.volumeDebug, d.volumeDebug, "the estimator line is persisted, not dropped")
+        XCTAssertEqual(fromVolume.volumeCM3PhotoOnly, 138)
+        XCTAssertEqual(fromVolume.densityPriorGPerCM3, 0.465)
+        XCTAssertEqual(fromVolume.densitySource, "serving")
+        XCTAssertTrue(fromVolume.servedFromVolume)
+        XCTAssertEqual(fromVolume.densityGPerCM3, 0.465, accuracy: 1e-12, "served ÷ volume IS the prior here")
+        XCTAssertEqual(fromVolume.algorithmUsed, "voxel", "the single-meal density routing tag is never overloaded")
+        XCTAssertEqual(fromVolume.piecesEaten, 0)
+
+        // A fused or scale-pinned served mass makes served ÷ volume a ratio.
+        let fused = make(35.49, nil)
+        XCTAssertFalse(fused.servedFromVolume)
+        XCTAssertEqual(fused.densityPriorGPerCM3, 0.465, "the prior is still recorded beside the ratio")
+        XCTAssertEqual(fused.densityGPerCM3, 35.49 / 60, accuracy: 1e-12)
+
+        // Counted pieces set served from the label, not the volume.
+        let pieces = make(45.33, .pieces(perPieceGrams: 34.0 / 3, unit: "cookies", served: 4, left: 1, appliedAtCompute: true))
+        XCTAssertFalse(pieces.servedFromVolume)
+        XCTAssertEqual(pieces.volumeMethod, "topside")
+
+        // A component without diagnostics persists zeros, which History hides.
+        let plain = ConsumedResultsView.makeFoodComponent(ConsumedComponent(
+            name: "a", foodName: "a", canonicalKey: "a", consumedMassGrams: 1, servedMassGrams: 1,
+            volumeBeforeCM3: 1, volumeAfterCM3: 0, itemFinished: false, nutrition: label, edibleFraction: 1))
+        XCTAssertEqual(plain.densityPriorGPerCM3, 0)
+        XCTAssertEqual(plain.volumeMethod, "")
+        XCTAssertEqual(plain.densitySource, "")
+        XCTAssertEqual(plain.volumeCM3PhotoOnly, 0)
+        XCTAssertFalse(plain.servedFromVolume, "1 g ≠ 1 cm³ × 0 prior")
+
+        // The meal-level ΔV denominator: before − after per component, never negative.
+        let grew = ConsumedComponent(name: "b", foodName: "b", canonicalKey: "b", consumedMassGrams: 1, servedMassGrams: 1,
+                                     volumeBeforeCM3: 10, volumeAfterCM3: 30, itemFinished: false, nutrition: label, edibleFraction: 1)
+        let ate = ConsumedComponent(name: "c", foodName: "c", canonicalKey: "c", consumedMassGrams: 1, servedMassGrams: 1,
+                                    volumeBeforeCM3: 60, volumeAfterCM3: 15, itemFinished: false, nutrition: label, edibleFraction: 1)
+        XCTAssertEqual(ConsumedViewModel.volumeEatenCM3(of: [grew, ate]), 45, accuracy: 1e-12)
+        XCTAssertEqual(ConsumedViewModel.volumeEatenCM3(of: []), 0)
+
+        // Two before-items of one food (two fried eggs) each carry the key's
+        // WHOLE after-scan sum, so ΔV is netted once per key, never per copy.
+        func egg(before: Double, after: Double) -> ConsumedComponent {
+            ConsumedComponent(name: "fried egg", foodName: "fried egg", canonicalKey: "egg", consumedMassGrams: 1,
+                              servedMassGrams: 1, volumeBeforeCM3: before, volumeAfterCM3: after, itemFinished: false,
+                              nutrition: label, edibleFraction: 1)
+        }
+        XCTAssertEqual(ConsumedViewModel.volumeEatenCM3(of: [egg(before: 100, after: 80), egg(before: 100, after: 80)]), 120,
+                       accuracy: 1e-12, "200 cm³ served, 80 left: 120 eaten — not 2 × (100 − 80) = 40")
+        XCTAssertEqual(ConsumedViewModel.volumeEatenCM3(of: [egg(before: 100, after: 80), egg(before: 100, after: 80), ate]), 165,
+                       accuracy: 1e-12, "other keys still add their own ΔV")
+        XCTAssertEqual(ConsumedViewModel.volumeEatenCM3(of: [egg(before: 100, after: 150), egg(before: 100, after: 150)]), 50,
+                       accuracy: 1e-12, "more left than one copy served: the key nets to 50, never clamps per copy to 0")
+        XCTAssertEqual(ConsumedViewModel.volumeEatenCM3(of: [egg(before: 100, after: 250), egg(before: 100, after: 250)]), 0,
+                       "a key that grew contributes nothing")
+        XCTAssertEqual(ConsumedViewModel.volumeEatenCM3(of: [egg(before: 100, after: 80), egg(before: 100, after: 60)]), 120,
+                       accuracy: 1e-12, "a hand-built mismatch keeps the larger leftover, so ΔV can only shrink")
+    }
+
+    func testMakeFoodComponentPersistsOnlyAnchorsAppliedAtCompute() {
+        var diagnostics = MassDiagnostics()
+        diagnostics.densityPrior = 0.55
+        let pieces = ServingAnchor.pieces(perPieceGrams: 34.0 / 3, unit: "cookies", served: 4, left: 1, appliedAtCompute: true)
+        let applied = ConsumedComponent(name: "Oreo", foodName: "cookies", canonicalKey: "cookies", consumedMassGrams: 34,
+                                        servedMassGrams: 45.33, volumeBeforeCM3: 60, volumeAfterCM3: 15, itemFinished: false,
+                                        nutrition: label, edibleFraction: 1, servingAnchor: pieces, diagnostics: diagnostics)
+
+        let row = ConsumedResultsView.makeFoodComponent(applied)
+        XCTAssertEqual(row.name, "Oreo")
+        XCTAssertEqual(row.resolvedMassGrams, 34)
+        XCTAssertEqual(row.volumeCM3, 60)
+        XCTAssertEqual(row.servingAnchor, "pieces")
+        XCTAssertEqual(row.pieceUnit, "cookies")
+        XCTAssertEqual(row.perPieceGrams, 34.0 / 3)
+        XCTAssertEqual(row.piecesEaten, 3, accuracy: 1e-9)
+        XCTAssertEqual(row.densityGPerCM3, 0.55, "label-set grams ÷ volume is no density: the prior is stored")
+        XCTAssertEqual(row.nutritionSource, "nutritionLabel")
+        XCTAssertEqual(row.sourceDetail, "Oreo")
+        XCTAssertEqual(row.algorithmUsed, "voxel")
+        XCTAssertFalse(row.portionAdjusted)
+
+        // The same serving learned only after compute never set these grams.
+        let post = ConsumedResultsView.makeFoodComponent(applied.withServingAnchor(
+            .pieces(perPieceGrams: 34.0 / 3, unit: "cookies", served: 3, left: nil, appliedAtCompute: false)))
+        XCTAssertEqual(post.servingAnchor, "")
+        XCTAssertEqual(post.pieceUnit, "")
+        XCTAssertEqual(post.perPieceGrams, 0)
+        XCTAssertEqual(post.piecesEaten, 0)
+        XCTAssertEqual(post.densityGPerCM3, 45.33 / 60, accuracy: 1e-9, "the real served ÷ volume ratio")
+
+        let density = ConsumedResultsView.makeFoodComponent(applied.withServingAnchor(
+            .density(gPerCM3: 1.04, servingText: "1 cup = 245 g", appliedAtCompute: true)))
+        XCTAssertEqual(density.servingAnchor, "density")
+        XCTAssertEqual(density.perPieceGrams, 0)
+        XCTAssertEqual(density.densityGPerCM3, 45.33 / 60, accuracy: 1e-9, "served used that density, so the ratio is it")
+        XCTAssertEqual(ConsumedResultsView.makeFoodComponent(applied.withServingAnchor(
+            .density(gPerCM3: 1.04, servingText: "1 cup = 245 g", appliedAtCompute: false))).servingAnchor, "")
+
+        let none = ConsumedResultsView.makeFoodComponent(applied.withServingAnchor(nil))
+        XCTAssertEqual(none.servingAnchor, "")
+        XCTAssertEqual(none.densityGPerCM3, 45.33 / 60, accuracy: 1e-9)
+
+        // A countable serving parsed with 0 g: History's pieces line requires
+        // grams per piece > 0, so the row is classified exactly as History
+        // reads it — no anchor, the served ÷ volume ratio — instead of the
+        // prior filed under a label History would print as a ratio.
+        let weightless = ConsumedResultsView.makeFoodComponent(applied.withServingAnchor(
+            .pieces(perPieceGrams: 0, unit: "cookies", served: 4, left: 1, appliedAtCompute: true)))
+        XCTAssertEqual(weightless.servingAnchor, "")
+        XCTAssertEqual(weightless.pieceUnit, "")
+        XCTAssertEqual(weightless.perPieceGrams, 0)
+        XCTAssertEqual(weightless.piecesEaten, 0)
+        XCTAssertEqual(weightless.densityGPerCM3, 45.33 / 60, accuracy: 1e-9, "the real ratio, not the 0.55 prior")
+        XCTAssertFalse(weightless.servedFromVolume)
+        let noVolume = ConsumedComponent(name: "x", foodName: "x", canonicalKey: "x", consumedMassGrams: 10, servedMassGrams: 10,
+                                         volumeBeforeCM3: 0, volumeAfterCM3: 0, itemFinished: true, nutrition: label, edibleFraction: 1)
+        XCTAssertEqual(ConsumedResultsView.makeFoodComponent(noVolume).densityGPerCM3, 1.0, "no volume → the legacy 1.0 placeholder")
     }
 }

@@ -379,6 +379,14 @@ struct FoodComponentResult: Identifiable {
     /// by the no-scale (photo-only) mass paths; weighted flows read `volumeCM3`.
     /// 0 when no correction was computed.
     var volumeCM3PhotoOnly: Double = 0
+    /// Which estimator produced `volumeCM3` ("topside", "mesh", "hull",
+    /// "heightmap"); "" when not recorded. Diagnostics only — nothing
+    /// downstream reads it to compute a number.
+    var volumeMethod: String = ""
+    /// Which tier of the density chain produced `densityEntry`
+    /// ("curated:<name>", "fao:<name>", "aquacalc", "usda", "fallback");
+    /// "" when not recorded. Diagnostics only, like `volumeMethod`.
+    var densitySource: String = ""
     var resolvedMassGrams: Double = 0
     var adjustedDensity: Double = 0
     var nutrition: NutritionPer100g? = nil

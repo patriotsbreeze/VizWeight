@@ -102,6 +102,11 @@ struct MealAnalyzer {
         var densities = [DensityEntry?](repeating: nil, count: segments.count)
         var debugs = [String](repeating: "", count: segments.count)
         var measured = [Bool](repeating: false, count: segments.count)
+        // Provenance tags beside the numbers (diagnostics only — nothing reads
+        // them to compute a volume or a mass): which estimator produced each
+        // volume and which tier of the density chain produced each prior.
+        var methods = [String](repeating: "", count: segments.count)
+        var densitySources = [String](repeating: "", count: segments.count)
         // Photo-only counterfactual: same estimator chain, per-item support base
         // (see detectLocalSupportY). Computed for every mode but READ only by the
         // no-scale mass paths — weighted flows keep using `volumes`.
@@ -115,14 +120,19 @@ struct MealAnalyzer {
             let entry: DensityEntry
             if let local = densityDB.lookup(foodName: name) {
                 entry = local
+                densitySources[segIdx] = "curated:\(local.name)"
             } else if let fao = densityDB.lookupFAO(foodName: name) {
                 entry = fao
+                densitySources[segIdx] = "fao:\(fao.name)"
             } else if let aqua = await densityDB.lookupFromAquaCalc(foodName: name) {
                 entry = aqua
+                densitySources[segIdx] = "aquacalc"
             } else if let usda = await densityDB.lookupFromUSDA(foodName: name) {
                 entry = usda
+                densitySources[segIdx] = "usda"
             } else {
                 entry = densityDB.fallbackEntry(for: name)
+                densitySources[segIdx] = "fallback"
             }
             densities[segIdx] = entry
 
@@ -293,6 +303,7 @@ struct MealAnalyzer {
                 method = "heightmap"
             }
             volumes[segIdx] = max(volume, 0.1)
+            methods[segIdx] = method
             // A segment with almost no LiDAR points, or one every estimator read
             // as ~zero, was not actually measured — its "volume" is noise.
             measured[segIdx] = cleanCloud.count >= 20 && volume > 0.5
@@ -368,7 +379,8 @@ struct MealAnalyzer {
             }
         }
 
-        return buildResults(identified: identified, volumes: volumes, photoVolumes: photoVolumes, densities: densities, debugs: debugs, measured: measured)
+        return buildResults(identified: identified, volumes: volumes, photoVolumes: photoVolumes, densities: densities,
+                            debugs: debugs, measured: measured, methods: methods, densitySources: densitySources)
     }
 
     /// Votes on which Vision instance a segment IS in a given view: project a
@@ -416,7 +428,9 @@ struct MealAnalyzer {
         photoVolumes: [Double] = [],
         densities: [DensityEntry?],
         debugs: [String],
-        measured: [Bool]
+        measured: [Bool],
+        methods: [String] = [],
+        densitySources: [String] = []
     ) -> [FoodComponentResult] {
         identified.enumerated().map { i, food in
             FoodComponentResult(
@@ -425,7 +439,9 @@ struct MealAnalyzer {
                 densityEntry: i < densities.count ? densities[i] : densityDB.fallbackEntry(for: food.name),
                 volumeDebug: i < debugs.count ? debugs[i] : "",
                 volumeMeasured: i < measured.count ? measured[i] : false,
-                volumeCM3PhotoOnly: i < photoVolumes.count ? photoVolumes[i] : 0
+                volumeCM3PhotoOnly: i < photoVolumes.count ? photoVolumes[i] : 0,
+                volumeMethod: i < methods.count ? methods[i] : "",
+                densitySource: i < densitySources.count ? densitySources[i] : ""
             )
         }
     }
