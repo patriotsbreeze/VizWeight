@@ -113,6 +113,14 @@ struct ConsumedComponent: Identifiable {
         c.servedMacros = m.served
         return c
     }
+
+    /// Same masses and profile, new anchor (a serving learned after
+    /// `compute()`). Keeps `id` so the results row stays put.
+    func withServingAnchor(_ anchor: ServingAnchor?) -> ConsumedComponent {
+        var c = self
+        c.servingAnchor = anchor
+        return c
+    }
 }
 
 @MainActor
@@ -942,7 +950,61 @@ final class ConsumedViewModel: ObservableObject {
         resolution.labelScan = outcome
         resolution.overrideSource = .scan
         resolutions[key] = resolution
+        // The scan's serving arrived after the geometry ran, so it cannot
+        // re-anchor the grams — but the row can still offer the pieces
+        // stepper, or say what a rescan would use. Masses unchanged, and an
+        // anchor the pipeline DID apply is never overwritten by a scan that
+        // merely restates it or has nothing anchorable.
+        let candidate = Self.postComputeAnchor(serving: resolution.anchorServing,
+                                               consumedGrams: components[i].consumedMassGrams)
+        components[i] = components[i].withServingAnchor(
+            Self.anchorAfterRescan(existing: components[i].servingAnchor, candidate: candidate))
         recomputeTotals()
+    }
+
+    /// Which anchor a row keeps after a results-screen scan. The masses do
+    /// not change here, so an anchor `compute()` applied stays true as long
+    /// as the new serving restates it — the counted caption and the
+    /// provenance badge remain correct — and a scan with nothing anchorable
+    /// (a grams-only panel) must not erase it either. A post-compute anchor
+    /// simply tracks the latest scan: replaced by a new serving, dropped
+    /// when the new scan has none. A genuinely different serving always
+    /// replaces, never as applied.
+    nonisolated static func anchorAfterRescan(existing: ServingAnchor?, candidate: ServingAnchor?) -> ServingAnchor? {
+        guard let candidate else {
+            return existing?.appliedAtCompute == true ? existing : nil
+        }
+        if let existing, existing.appliedAtCompute, existing.describesSameServing(as: candidate) {
+            return existing
+        }
+        return candidate
+    }
+
+    /// The anchor a serving learned AFTER `compute()` can offer: a countable
+    /// serving → pieces at the current grams (so the stepper moves them by
+    /// grams-per-piece from where they are); a volume-type one → the density
+    /// a rescan would use. Never `appliedAtCompute`: the masses did not use it.
+    nonisolated static func postComputeAnchor(serving: ServingSize?, consumedGrams: Double) -> ServingAnchor? {
+        guard let serving else { return nil }
+        if let perPiece = serving.perPieceGrams, let unit = serving.unit, perPiece > 0 {
+            let pieces = (consumedGrams / perPiece * 2).rounded() / 2
+            return .pieces(perPieceGrams: perPiece, unit: unit, served: pieces, left: nil, appliedAtCompute: false)
+        }
+        if let density = serving.derivedDensity {
+            return .density(gPerCM3: density, servingText: serving.equationText, appliedAtCompute: false)
+        }
+        return nil
+    }
+
+    /// Pieces stepper: the user says how many pieces of the label serving
+    /// they ate. Snaps to halves and routes through `setConsumedMass`, so the
+    /// grams, macros and plate totals follow exactly as a slider move would.
+    func setPiecesEaten(_ pieces: Double, for componentID: UUID) {
+        guard let i = components.firstIndex(where: { $0.id == componentID }),
+              case .pieces(let perPiece, _, _, _, _)? = components[i].servingAnchor,
+              perPiece > 0, pieces.isFinite else { return }
+        let snapped = max(0, (pieces * 2).rounded() / 2)
+        setConsumedMass(snapped * perPiece, for: componentID)
     }
 
     /// Portion slider: the user says how much of one food they actually ate.

@@ -861,4 +861,208 @@ final class ConsumedOverrideSourceTests: XCTestCase {
         XCTAssertEqual(vm.components[0].nutrition.source, .nutritionLabel)
         XCTAssertEqual(vm.components[0].consumedMassGrams, 120, "masses never change")
     }
+
+    // MARK: - Serving anchors after a results-screen scan
+
+    private let cookieLabel = NutritionPer100g(foodName: "x", calories: 480, protein: 5, carbohydrates: 70, fat: 20, fiber: 2,
+                                               matchedDescription: "Chocolate Sandwich Cookies", source: .nutritionLabel, sourceDetail: "Oreo")
+    private let perCookie = 34.0 / 3
+    private let appliedPieces = ServingAnchor.pieces(perPieceGrams: 34.0 / 3, unit: "cookies", served: 4, left: 1, appliedAtCompute: true)
+
+    private func scan(_ household: String?, grams: Double, isVolumeDeclared: Bool = false) -> LabelScanOutcome {
+        LabelScanOutcome(nutrition: cookieLabel, warnings: [], productName: "Chocolate Sandwich Cookies", barcodeProduct: nil,
+                         servingSize: ServingSize(grams: grams, householdText: household, isVolumeDeclared: isVolumeDeclared))
+    }
+
+    private func component(anchor: ServingAnchor?, grams: Double = 34, name: String = "zz-test-cookies") -> ConsumedComponent {
+        ConsumedComponent(name: name, foodName: name, canonicalKey: name, consumedMassGrams: grams,
+                          servedMassGrams: 45.33, volumeBeforeCM3: 60, volumeAfterCM3: 15, itemFinished: false,
+                          nutrition: cookieLabel, edibleFraction: 1, servingAnchor: anchor)
+    }
+
+    func testGramsOnlyRescanKeepsTheAppliedPiecesAnchor() {
+        let vm = ConsumedViewModel()
+        vm.components = [component(anchor: appliedPieces)]
+        // The panel printed grams but no household line: nothing to anchor with.
+        vm.applyNutritionOverride(scan(nil, grams: 40), to: vm.components[0].id)
+        XCTAssertEqual(vm.components[0].servingAnchor, appliedPieces, "the anchor the pipeline applied is not erased")
+        XCTAssertEqual(vm.resolutions["zz-test-cookies"]?.overrideSource, .scan, "the nutrition still moved to the scan")
+        XCTAssertEqual(vm.components[0].nutrition.source, .nutritionLabel)
+        XCTAssertEqual(vm.components[0].consumedMassGrams, 34)
+    }
+
+    func testRescanOfTheSameServingKeepsTheAppliedAnchorAndItsCounts() {
+        let vm = ConsumedViewModel()
+        vm.components = [component(anchor: appliedPieces)]
+        vm.applyNutritionOverride(scan("3 COOKIES (34g)", grams: 34), to: vm.components[0].id)
+        XCTAssertEqual(vm.components[0].servingAnchor, appliedPieces,
+                       "same grams per piece: the counted caption and the provenance badge stay true")
+    }
+
+    func testRescanWithADifferentServingInstallsAPostComputeAnchor() throws {
+        let vm = ConsumedViewModel()
+        vm.components = [component(anchor: appliedPieces, grams: 45.33)]
+        vm.applyNutritionOverride(scan("2 cookies (30g)", grams: 30), to: vm.components[0].id)
+        guard case .pieces(let perPiece, let unit, let served, let left, let applied)? = vm.components[0].servingAnchor else {
+            return XCTFail("expected a pieces anchor, got \(String(describing: vm.components[0].servingAnchor))")
+        }
+        XCTAssertEqual(perPiece, 15)
+        XCTAssertEqual(unit, "cookies")
+        XCTAssertEqual(served, 3, "the current grams in the NEW serving's pieces, snapped to a half")
+        XCTAssertNil(left)
+        XCTAssertFalse(applied, "these grams never used the new serving")
+        XCTAssertEqual(vm.components[0].consumedMassGrams, 45.33, "masses never change")
+    }
+
+    func testScanOnAnUnanchoredRowInstallsAPostComputeAnchorThatTracksTheLatestScan() {
+        let vm = ConsumedViewModel()
+        vm.components = [component(anchor: nil, grams: 120)]
+        vm.applyNutritionOverride(scan("3 COOKIES (34g)", grams: 34), to: vm.components[0].id)
+        XCTAssertEqual(vm.components[0].servingAnchor,
+                       .pieces(perPieceGrams: perCookie, unit: "cookies", served: 10.5, left: nil, appliedAtCompute: false))
+        XCTAssertEqual(vm.components[0].consumedMassGrams, 120)
+        // A later grams-only scan: a post-compute anchor simply follows the scan.
+        vm.applyNutritionOverride(scan(nil, grams: 40), to: vm.components[0].id)
+        XCTAssertNil(vm.components[0].servingAnchor)
+        // And a volume-type serving offers the density a rescan would use.
+        vm.applyNutritionOverride(scan("1 cup (245g)", grams: 245), to: vm.components[0].id)
+        XCTAssertEqual(vm.components[0].servingAnchor,
+                       .density(gPerCM3: 245 / 236.588, servingText: "1 cup = 245 g", appliedAtCompute: false))
+    }
+
+    func testDensityAnchorSurvivesOnlyARestatingRescan() {
+        let vm = ConsumedViewModel()
+        let applied = ServingAnchor.density(gPerCM3: 245 / 236.588, servingText: "1 cup = 245 g", appliedAtCompute: true)
+        vm.components = [component(anchor: applied)]
+        vm.applyNutritionOverride(scan("1 cup (245g)", grams: 245), to: vm.components[0].id)
+        XCTAssertEqual(vm.components[0].servingAnchor, applied)
+        vm.applyNutritionOverride(scan(nil, grams: 245), to: vm.components[0].id)
+        XCTAssertEqual(vm.components[0].servingAnchor, applied, "a grams-only panel has nothing to replace it with")
+        vm.applyNutritionOverride(scan("1 cup (200g)", grams: 200), to: vm.components[0].id)
+        XCTAssertEqual(vm.components[0].servingAnchor,
+                       .density(gPerCM3: 200 / 236.588, servingText: "1 cup = 200 g", appliedAtCompute: false),
+                       "a different density is a different serving: offered for a rescan, never claimed")
+    }
+
+    func testAnchorAfterRescanTable() {
+        let post = ServingAnchor.pieces(perPieceGrams: perCookie, unit: "cookies", served: 3, left: nil, appliedAtCompute: false)
+        let other = ServingAnchor.pieces(perPieceGrams: 15, unit: "cookies", served: 2, left: nil, appliedAtCompute: false)
+        let otherUnit = ServingAnchor.pieces(perPieceGrams: perCookie, unit: "bars", served: 3, left: nil, appliedAtCompute: false)
+        let density = ServingAnchor.density(gPerCM3: 1.0, servingText: "1 cup = 237 g", appliedAtCompute: false)
+        XCTAssertNil(ConsumedViewModel.anchorAfterRescan(existing: nil, candidate: nil))
+        XCTAssertEqual(ConsumedViewModel.anchorAfterRescan(existing: nil, candidate: post), post)
+        XCTAssertEqual(ConsumedViewModel.anchorAfterRescan(existing: appliedPieces, candidate: nil), appliedPieces)
+        XCTAssertNil(ConsumedViewModel.anchorAfterRescan(existing: post, candidate: nil), "a post-compute anchor tracks the latest scan")
+        XCTAssertEqual(ConsumedViewModel.anchorAfterRescan(existing: appliedPieces, candidate: post), appliedPieces,
+                       "same serving: keep the applied anchor and its counts")
+        XCTAssertEqual(ConsumedViewModel.anchorAfterRescan(existing: appliedPieces, candidate: other), other)
+        XCTAssertEqual(ConsumedViewModel.anchorAfterRescan(existing: appliedPieces, candidate: otherUnit), otherUnit)
+        XCTAssertEqual(ConsumedViewModel.anchorAfterRescan(existing: appliedPieces, candidate: density), density)
+        XCTAssertEqual(ConsumedViewModel.anchorAfterRescan(existing: post, candidate: other), other)
+        XCTAssertEqual(ConsumedViewModel.anchorAfterRescan(existing: post, candidate: post), post)
+        // The helpers behind it.
+        XCTAssertTrue(appliedPieces.appliedAtCompute)
+        XCTAssertFalse(post.appliedAtCompute)
+        XCTAssertTrue(appliedPieces.describesSameServing(as: post))
+        XCTAssertTrue(post.describesSameServing(as: appliedPieces))
+        XCTAssertFalse(appliedPieces.describesSameServing(as: other))
+        XCTAssertFalse(appliedPieces.describesSameServing(as: density))
+        XCTAssertTrue(density.describesSameServing(as: .density(gPerCM3: 1.0, servingText: "2 cups = 473 g", appliedAtCompute: true)))
+    }
+
+    func testPostComputeAnchorTable() {
+        XCTAssertNil(ConsumedViewModel.postComputeAnchor(serving: nil, consumedGrams: 50))
+        XCTAssertEqual(ConsumedViewModel.postComputeAnchor(serving: ServingSize(grams: 34, householdText: "3 COOKIES (34g)"), consumedGrams: 45.33),
+                       .pieces(perPieceGrams: perCookie, unit: "cookies", served: 4, left: nil, appliedAtCompute: false))
+        XCTAssertEqual(ConsumedViewModel.postComputeAnchor(serving: ServingSize(grams: 34, householdText: "3 COOKIES (34g)"), consumedGrams: 40),
+                       .pieces(perPieceGrams: perCookie, unit: "cookies", served: 3.5, left: nil, appliedAtCompute: false), "snapped to a half")
+        XCTAssertEqual(ConsumedViewModel.postComputeAnchor(serving: ServingSize(grams: 245, householdText: "1 cup (245g)"), consumedGrams: 40),
+                       .density(gPerCM3: 245 / 236.588, servingText: "1 cup = 245 g", appliedAtCompute: false))
+        XCTAssertNil(ConsumedViewModel.postComputeAnchor(serving: ServingSize(grams: 40, householdText: nil), consumedGrams: 40), "grams only")
+        XCTAssertNil(ConsumedViewModel.postComputeAnchor(serving: ServingSize(grams: 80, householdText: "1 PACKAGE (2 BARS)"), consumedGrams: 40))
+        XCTAssertNil(ConsumedViewModel.postComputeAnchor(serving: ServingSize(grams: 240, householdText: "1 cup (240ml)", isVolumeDeclared: true), consumedGrams: 40),
+                     "a volume-declared serving derives no density")
+        XCTAssertNil(ConsumedViewModel.postComputeAnchor(serving: ServingSize(grams: 0, householdText: "2 cookies"), consumedGrams: 40), "0 g per piece anchors nothing")
+    }
+
+    func testSetPiecesEatenSnapsToHalvesAndRoutesThroughTheSlider() {
+        let vm = ConsumedViewModel()
+        let counted = ServingAnchor.pieces(perPieceGrams: 10, unit: "cookies", served: 4, left: 1, appliedAtCompute: true)
+        vm.components = [component(anchor: counted, grams: 30), component(anchor: nil, grams: 50, name: "zz-test-apple")]
+        let cookies = vm.components[0].id
+        let apple = vm.components[1].id
+
+        vm.setPiecesEaten(2.3, for: cookies)
+        XCTAssertEqual(vm.components[0].consumedMassGrams, 25, "2.3 → 2.5 pieces × 10 g")
+        XCTAssertEqual(vm.consumedMassGrams, 75, "the headline total is the sum of the rows, as after a slider move")
+        XCTAssertEqual(vm.consumedMacros.calories, cookieLabel.scaled(toGrams: 25).calories + cookieLabel.scaled(toGrams: 50).calories,
+                       accuracy: 1e-9)
+        XCTAssertTrue(vm.components[0].portionAdjusted)
+
+        vm.setPiecesEaten(-1, for: cookies)
+        XCTAssertEqual(vm.components[0].consumedMassGrams, 0, "never below zero")
+        vm.setPiecesEaten(.nan, for: cookies)
+        XCTAssertEqual(vm.components[0].consumedMassGrams, 0, "a non-finite count is ignored")
+
+        vm.setPiecesEaten(3, for: apple)
+        XCTAssertEqual(vm.components[1].consumedMassGrams, 50, "no pieces anchor: nothing to step")
+        vm.setPiecesEaten(3, for: UUID())
+        XCTAssertEqual(vm.consumedMassGrams, 50)
+
+        // A post-compute pieces anchor steps too — the stepper is the point of it.
+        vm.components[1] = vm.components[1].withServingAnchor(
+            .pieces(perPieceGrams: 15, unit: "slices", served: 3, left: nil, appliedAtCompute: false))
+        vm.setPiecesEaten(3, for: apple)
+        XCTAssertEqual(vm.components[1].consumedMassGrams, 45)
+        XCTAssertEqual(vm.consumedMassGrams, 45)
+    }
+}
+
+/// The results row's pure stepper helpers — nonisolated statics on a
+/// main-actor View type, so no actor hop is needed.
+final class ConsumedResultsHelperTests: XCTestCase {
+
+    private let label = NutritionPer100g(foodName: "x", calories: 480, protein: 5, carbohydrates: 70, fat: 20, fiber: 2,
+                                         matchedDescription: "Chocolate Sandwich Cookies", source: .nutritionLabel, sourceDetail: "Oreo")
+
+    func testSnappedPiecesRoundsToHalvesAndGuards() {
+        XCTAssertEqual(ConsumedFoodRow.snappedPieces(grams: 34, perPiece: 34.0 / 3), 3)
+        XCTAssertEqual(ConsumedFoodRow.snappedPieces(grams: 40, perPiece: 34.0 / 3), 3.5)
+        XCTAssertEqual(ConsumedFoodRow.snappedPieces(grams: 2, perPiece: 10), 0)
+        XCTAssertEqual(ConsumedFoodRow.snappedPieces(grams: 3, perPiece: 10), 0.5)
+        XCTAssertEqual(ConsumedFoodRow.snappedPieces(grams: 34, perPiece: 0), 0)
+        XCTAssertEqual(ConsumedFoodRow.snappedPieces(grams: .nan, perPiece: 10), 0)
+        XCTAssertEqual(ConsumedFoodRow.snappedPieces(grams: -5, perPiece: 10), 0)
+    }
+
+    func testStepperUpperBoundIsTheLargestOfThreeCeilingsRoundedUpToAHalf() {
+        let top = PortionScale.stops.last!
+        XCTAssertEqual(ConsumedFoodRow.stepperUpperBound(served: 40, current: 3, estimateGrams: 45, perPiece: 10), 80, "twice served")
+        XCTAssertEqual(ConsumedFoodRow.stepperUpperBound(served: 1, current: 60, estimateGrams: 45, perPiece: 10), 62, "two past the current value")
+        XCTAssertEqual(ConsumedFoodRow.stepperUpperBound(served: 1, current: 1, estimateGrams: 120, perPiece: 10), top * 120 / 10,
+                       "the slider's own ceiling, so the stepper can reach whatever the slider can")
+        XCTAssertEqual(ConsumedFoodRow.stepperUpperBound(served: 1, current: 1, estimateGrams: 0, perPiece: 10), top * 50 / 10,
+                       "the slider bases itself on 50 g when the estimate is 0")
+        XCTAssertEqual(ConsumedFoodRow.stepperUpperBound(served: 1, current: 1, estimateGrams: 0, perPiece: 34.0 / 3), 44.5,
+                       "500 g ÷ 11.33 g = 44.1 pieces, rounded up to a half")
+        XCTAssertEqual(ConsumedFoodRow.stepperUpperBound(served: 4, current: 3, estimateGrams: 45, perPiece: 0), 3)
+    }
+
+    func testPiecesCaptionBranches() {
+        XCTAssertEqual(ConsumedFoodRow.piecesCaption(unit: "cookies", served: 6, left: 2, applied: true, itemFinished: false, perPiece: 11.3),
+                       "Counted 6 cookies on the plate from the photo, 2 left")
+        XCTAssertEqual(ConsumedFoodRow.piecesCaption(unit: "cookies", served: 6, left: 0, applied: true, itemFinished: false, perPiece: 11.3),
+                       "Counted 6 cookies on the plate from the photo, none left")
+        XCTAssertEqual(ConsumedFoodRow.piecesCaption(unit: "cookies", served: 6, left: nil, applied: true, itemFinished: true, perPiece: 11.3),
+                       "Counted 6 cookies on the plate from the photo, none left")
+        XCTAssertEqual(ConsumedFoodRow.piecesCaption(unit: "cookies", served: 6, left: nil, applied: true, itemFinished: false, perPiece: 11.3),
+                       "Counted 6 cookies on the plate from the photo, leftovers not counted")
+        XCTAssertEqual(ConsumedFoodRow.piecesCaption(unit: "bagel", served: 1, left: 0, applied: true, itemFinished: false, perPiece: 95),
+                       "Counted 1 bagel on the plate from the photo, none left")
+        XCTAssertEqual(ConsumedFoodRow.piecesCaption(unit: "cookies", served: 2.5, left: 0.5, applied: true, itemFinished: false, perPiece: 11.3),
+                       "Counted 2½ cookies on the plate from the photo, ½ left")
+        XCTAssertEqual(ConsumedFoodRow.piecesCaption(unit: "cookies", served: 6, left: 2, applied: false, itemFinished: false, perPiece: 11.3),
+                       "Label serving scanned after the plate was measured — each step moves the grams by 11.3 g",
+                       "a serving learned after compute claims no count")
+    }
 }
