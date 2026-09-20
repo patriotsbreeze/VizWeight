@@ -43,13 +43,20 @@ struct ServingSize: Equatable {
         return s + " (\(Self.gramsText(portion)))"
     }
 
+    /// "245 g" or "240 ml" — the serving's declared metric amount, in the unit
+    /// the label actually used. `gramsText` always says grams; this one does
+    /// not lie about a volume-declared serving.
+    var metricText: String {
+        String(format: "%.0f %@", grams, isVolumeDeclared ? "ml" : "g")
+    }
+
     /// "1 serving = 3 cookies (51 g)" or "1 serving = 170 g".
     var oneServingText: String {
         if let count, let unit {
             let q = Self.formatQuantity(count, unit: unit)
-            return "1 serving = \(q.text) \(Self.inflect(unit, plural: q.value > 1)) (\(Self.gramsText(grams)))"
+            return "1 serving = \(q.text) \(Self.inflect(unit, plural: q.value > 1)) (\(metricText))"
         }
-        return "1 serving = \(Self.gramsText(grams))"
+        return "1 serving = \(metricText)"
     }
 
     /// "3 cookies = 34 g", "1 cup = 245 g", or just "170 g" — the serving as
@@ -57,9 +64,9 @@ struct ServingSize: Equatable {
     var equationText: String {
         if let count, let unit {
             let q = Self.formatQuantity(count, unit: unit)
-            return "\(q.text) \(Self.inflect(unit, plural: q.value > 1)) = \(Self.gramsText(grams))"
+            return "\(q.text) \(Self.inflect(unit, plural: q.value > 1)) = \(metricText)"
         }
-        return Self.gramsText(grams)
+        return metricText
     }
 
     // MARK: - Serving-anchored mass (countable pieces, serving-derived density)

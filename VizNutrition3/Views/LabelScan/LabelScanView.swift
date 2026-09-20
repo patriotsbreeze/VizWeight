@@ -26,6 +26,12 @@ struct LabelScanView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var cameraRef: LabelCameraController?
     @State private var pickedItem: PhotosPickerItem?
+    /// Which column the review sheet prints, remembered across scans. Lives on
+    /// the view because `@AppStorage` is a `DynamicProperty` and does nothing
+    /// on the coordinator. Per serving is the default: a US panel has no
+    /// per-100 g column, so it is the only figure the user can check against
+    /// the box.
+    @AppStorage(NutritionBasis.storageKey) private var preferredBasis: NutritionBasis = .perServing
 
     init(foodName: String, mode: ScanMode = .label, onResult: @escaping (LabelScanOutcome) -> Void) {
         self.foodName = foodName
@@ -198,7 +204,11 @@ struct LabelScanView: View {
     // MARK: Review
 
     private func reviewView(_ outcome: LabelScanOutcome) -> some View {
-        ScrollView {
+        // Resolved every render, never stored: a scan with no serving weight
+        // shows per 100 g without rewriting the preference behind it.
+        let basis = outcome.resolvedBasis(preferred: preferredBasis)
+        let values = outcome.macros(in: basis)
+        return ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 Text((outcome.productName ?? foodName).capitalized)
                     .font(.title3.bold())
@@ -213,12 +223,17 @@ struct LabelScanView: View {
                 }
 
                 VStack(spacing: 10) {
-                    valueRow("Calories", outcome.nutrition.calories, "kcal")
-                    valueRow("Protein", outcome.nutrition.protein, "g")
-                    valueRow("Carbohydrates", outcome.nutrition.carbohydrates, "g")
-                    valueRow("Fat", outcome.nutrition.fat, "g")
-                    valueRow("Fiber", outcome.nutrition.fiber, "g")
-                    Text("per 100 g")
+                    BasisChips(selected: basis,
+                               perServingTitle: outcome.chipTitle(.perServing),
+                               per100Title: outcome.chipTitle(.per100g),
+                               disabledReason: outcome.perServingUnavailableReason) { preferredBasis = $0 }
+                    Divider().overlay(Color.vizBorder)
+                    valueRow("Calories", values.calories, "kcal")
+                    valueRow("Protein", values.protein, "g")
+                    valueRow("Carbohydrates", values.carbohydrates, "g")
+                    valueRow("Fat", values.fat, "g")
+                    valueRow("Fiber", values.fiber, "g")
+                    Text(outcome.basisCaption(basis))
                         .font(.caption)
                         .foregroundColor(.secondary)
                         .frame(maxWidth: .infinity, alignment: .trailing)
@@ -236,6 +251,13 @@ struct LabelScanView: View {
                 }
                 ForEach(Array(outcome.warnings.enumerated()), id: \.offset) { _, warning in
                     ConfidenceBadge(icon: "exclamationmark.triangle.fill", text: warning, color: .vizAmber)
+                }
+                // Only the per-serving column is scaled by the serving weight,
+                // so a suspicious one is worth saying only while it is showing.
+                if basis == .perServing {
+                    ForEach(Array(outcome.perServingWarnings.enumerated()), id: \.offset) { _, warning in
+                        ConfidenceBadge(icon: "exclamationmark.triangle.fill", text: warning, color: .vizAmber)
+                    }
                 }
 
                 if outcome.clarity == .unclear {
@@ -529,5 +551,58 @@ final class LabelScanCoordinator: ObservableObject {
             phase = .failed(warnings.first
                 ?? "Could not read a nutrition panel. Try again with the panel flat and well lit.")
         }
+    }
+}
+
+/// "Per serving" / "Per 100 g" switch on the scan review sheet. Same chip
+/// idiom as History's `DateChip`: accent fill when selected, hairline border
+/// when not. Hand-rolled rather than a segmented `Picker` because a `Picker`
+/// cannot disable one segment, and a scan with no serving weight must show
+/// the per-serving option greyed with its reason instead of silently dropping
+/// it.
+///
+/// Takes the ALREADY RESOLVED basis plus a callback, not a `Binding`: the
+/// stored preference can still say per-serving while a serving-less scan is
+/// showing per 100 g, and a binding would leave neither chip highlighted.
+struct BasisChips: View {
+    let selected: NutritionBasis
+    let perServingTitle: String
+    let per100Title: String
+    /// Nil when the per-serving chip is available.
+    let disabledReason: String?
+    let onSelect: (NutritionBasis) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                chip(perServingTitle, .perServing, enabled: disabledReason == nil)
+                chip(per100Title, .per100g, enabled: true)
+                Spacer(minLength: 0)
+            }
+            if let disabledReason {
+                Text(disabledReason)
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func chip(_ title: String, _ value: NutritionBasis, enabled: Bool) -> some View {
+        let isSelected = selected == value
+        return Text(title)
+            .font(.system(size: 13, weight: .semibold))
+            .padding(.horizontal, 14)
+            .frame(height: 34)
+            .background(isSelected ? Color.vizGreen : Color.vizBackground)
+            .foregroundColor(isSelected ? .white : (enabled ? .vizText : .secondary))
+            .cornerRadius(12)
+            .overlay(RoundedRectangle(cornerRadius: 12)
+                .stroke(isSelected ? Color.clear : Color.vizBorder, lineWidth: 1))
+            .opacity(enabled ? 1 : 0.45)
+            .contentShape(Rectangle())
+            .onTapGesture { if enabled { onSelect(value) } }
+            .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
     }
 }

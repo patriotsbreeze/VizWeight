@@ -79,6 +79,9 @@ struct FoodConfirmView: View {
     @State private var productPicker: ProductPickerRequest?
     @State private var scanRequest: ScanRequest?
     @State private var searchTasks: [UUID: Task<Void, Never>] = [:]
+    /// Shared with the scan sheet, so the summary row keeps the basis the user
+    /// just read the values in.
+    @AppStorage(NutritionBasis.storageKey) private var preferredBasis: NutritionBasis = .perServing
 
     var body: some View {
         ScrollView {
@@ -489,6 +492,18 @@ struct FoodConfirmView: View {
 
     // MARK: Barcode / label scan
 
+    /// "150.0 kcal/serving" or "61.2 kcal/100 g" — whichever basis the review
+    /// sheet just showed, so the figure the user approved does not change the
+    /// moment the sheet closes. The brand-row and search-suggestion subtitles
+    /// stay per 100 g on purpose: those are candidates to compare against each
+    /// other, and a search hit has no serving at all.
+    private func scanCalorieText(_ scan: LabelScanOutcome) -> String {
+        let basis = scan.resolvedBasis(preferred: preferredBasis)
+        let kcal = scan.macros(in: basis).calories.tenthText
+        guard basis == .perServing else { return "\(kcal) kcal/100 \(scan.servingIsVolume ? "ml" : "g")" }
+        return "\(kcal) kcal/serving"
+    }
+
     @ViewBuilder
     private func labelScanRow(_ food: FoodIdentification, _ s: ItemState) -> some View {
         if let scan = s.labelScan {
@@ -498,7 +513,7 @@ struct FoodConfirmView: View {
                 HStack(spacing: 8) {
                     Image(systemName: inUse ? "checkmark.seal.fill" : "seal")
                         .foregroundColor(inUse ? .vizGreen : .secondary)
-                    Text("\(kind) scanned · \(scan.nutrition.calories.tenthText) kcal/100 g")
+                    Text("\(kind) scanned · \(scanCalorieText(scan))")
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundColor(inUse ? .vizText : .secondary)
                     Spacer()

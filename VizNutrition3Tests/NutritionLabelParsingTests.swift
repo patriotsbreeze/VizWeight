@@ -307,6 +307,191 @@ final class NutritionLabelParsingTests: XCTestCase {
         XCTAssertEqual(outcome.sourceKind, .barcode)
         XCTAssertEqual(outcome.clarity, .clear)
     }
+
+    // MARK: - Review basis
+
+    /// A label scan as the review sheet sees it: the normalised profile plus
+    /// the serving line the panel printed.
+    private func labelOutcome(_ json: String, foodName: String = "x") throws -> LabelScanOutcome {
+        let r = try reading(json)
+        let (n, warnings) = NutritionLabelService.normalize(r, foodName: foodName)
+        return try XCTUnwrap(NutritionLabelService.merge(label: n, labelWarnings: warnings, barcode: nil,
+                                                        foodName: foodName, serving: r.serving))
+    }
+
+    /// The point of the whole feature: per-serving must reproduce the panel
+    /// digit for digit, not "about" it.
+    func testPerServingRoundTripsThePrintedColumn() throws {
+        let outcome = try labelOutcome(yogurtJSON, foodName: "greek yogurt")
+        XCTAssertEqual(outcome.servingAmount, 245)
+        let v = outcome.macros(in: .perServing)
+        XCTAssertEqual(v.calories, 150.0)
+        XCTAssertEqual(v.protein, 25.0)
+        XCTAssertEqual(v.carbohydrates, 9.0)
+        XCTAssertEqual(v.fat, 0.0)
+        XCTAssertEqual(v.fiber, 0.0)
+        XCTAssertEqual(outcome.basisCaption(.perServing), "per serving · 245 g")
+    }
+
+    /// The exactness above survives only because the profile is scaled from
+    /// its raw `Double`. Scaling the DISPLAYED tenth loses 0.1 a field — this
+    /// pins the difference so nobody "simplifies" the helper into it.
+    func testPerServingMustScaleTheRawProfileNotTheDisplayedTenth() throws {
+        let outcome = try labelOutcome(yogurtJSON, foodName: "greek yogurt")
+        XCTAssertEqual(outcome.macros(in: .perServing).calories, 150.0)
+        XCTAssertEqual((outcome.nutrition.calories.roundedToTenth * 245 / 100).roundedToTenth, 149.9,
+                       "scaling the displayed 61.2 instead of 61.2244… drifts")
+    }
+
+    /// A panel printing BOTH columns: the printed per-100 one wins the stored
+    /// profile, so per-serving is that profile scaled back — 139.8, not the
+    /// printed 140. Deliberate: the sheet shows what the pipeline will use.
+    func testBothColumnsShowTheStoredProfileScaledNotThePrintedServing() throws {
+        let outcome = try labelOutcome("""
+        {"found": true, "serving_size_grams": 30,
+         "per_serving": {"calories": 140, "protein_g": 2, "carbs_g": 20, "fat_g": 6, "fiber_g": 1},
+         "per_100": {"basis": "g", "calories": 466, "protein_g": 6.7, "carbs_g": 66.7, "fat_g": 20, "fiber_g": 3.3}}
+        """, foodName: "cookies")
+        XCTAssertEqual(outcome.macros(in: .perServing).calories, 139.8)
+    }
+
+    /// The invariant the whole change rests on: the toggle never touches the
+    /// value that is stored and fed downstream.
+    func testPer100gBasisIsTheStoredProfileUnchanged() throws {
+        let outcome = try labelOutcome(yogurtJSON, foodName: "greek yogurt")
+        let v = outcome.macros(in: .per100g)
+        XCTAssertEqual(v.calories, outcome.nutrition.calories.roundedToTenth)
+        XCTAssertEqual(v.protein, outcome.nutrition.protein.roundedToTenth)
+        XCTAssertEqual(v.carbohydrates, outcome.nutrition.carbohydrates.roundedToTenth)
+        XCTAssertEqual(v.fat, outcome.nutrition.fat.roundedToTenth)
+        XCTAssertEqual(v.fiber, outcome.nutrition.fiber.roundedToTenth)
+        XCTAssertEqual(outcome.basisCaption(.per100g), "per 100 g")
+        XCTAssertEqual(outcome.chipTitle(.per100g), "Per 100 g")
+    }
+
+    /// A household-only serving has no weight to scale by. The chip goes away
+    /// and the values stay per 100 g — a weight is never invented.
+    func testHouseholdOnlyServingDisablesPerServing() throws {
+        let outcome = try XCTUnwrap(NutritionLabelService.merge(
+            label: labelProfile(kcal: 466), labelWarnings: [], barcode: nil, foodName: "cookies", serving: nil))
+        XCTAssertNil(outcome.servingAmount)
+        XCTAssertEqual(outcome.resolvedBasis(preferred: .perServing), .per100g)
+        XCTAssertEqual(outcome.macros(in: .perServing).calories, outcome.nutrition.calories.roundedToTenth)
+        XCTAssertEqual(outcome.perServingUnavailableReason,
+                       "This label gives no serving weight, so only per-100 g values can be shown.")
+    }
+
+    /// A preference is a preference: one serving-less product must not rewrite
+    /// it for every later scan.
+    func testPer100gPreferenceIsNeverUpgradedAndPerServingIsNeverLost() throws {
+        let withServing = try labelOutcome(yogurtJSON, foodName: "greek yogurt")
+        let without = try XCTUnwrap(NutritionLabelService.merge(
+            label: labelProfile(kcal: 466), labelWarnings: [], barcode: nil, foodName: "cookies", serving: nil))
+        XCTAssertEqual(withServing.resolvedBasis(preferred: .per100g), .per100g)
+        XCTAssertEqual(withServing.resolvedBasis(preferred: .perServing), .perServing)
+        XCTAssertEqual(without.resolvedBasis(preferred: .perServing), .per100g,
+                       "downgraded for display only — the stored preference is untouched")
+    }
+
+    /// A millilitre serving is the one case where per-serving is MORE honest
+    /// than per-100: the printed values are exact, and it is the per-100 view
+    /// that assumes 1 g/ml. So the chip stays, and the other one says "ml".
+    func testVolumeDeclaredServingKeepsPerServingAndRelabelsPer100() throws {
+        let outcome = try labelOutcome("""
+        {"found": true, "serving_size_text": "1 cup (240ml)", "serving_size_ml": 240,
+         "per_serving": {"calories": 120, "protein_g": 8, "carbs_g": 12, "fat_g": 5, "fiber_g": 0}}
+        """, foodName: "milk")
+        XCTAssertTrue(outcome.servingIsVolume)
+        XCTAssertEqual(outcome.servingAmount, 240)
+        XCTAssertNil(outcome.perServingUnavailableReason)
+        XCTAssertEqual(outcome.macros(in: .perServing).calories, 120.0)
+        XCTAssertEqual(outcome.chipTitle(.per100g), "Per 100 ml")
+        XCTAssertEqual(outcome.basisCaption(.per100g), "per 100 ml")
+        XCTAssertEqual(outcome.basisCaption(.perServing), "per serving · 240 ml")
+        XCTAssertEqual(outcome.servingSize?.oneServingText, "1 serving = 1 cup (240 ml)")
+    }
+
+    /// FDC's junk unit codes ("MG", "IU") are mis-entered grams, not units:
+    /// converting 245 MG would give a 0.245 g serving, a 1000x error.
+    func testNonMetricDatabaseUnitDisablesPerServingWithoutConverting() throws {
+        var row = brandedRow(kcal: 59)
+        row = BrandedFood(fdcId: row.fdcId, description: row.description, brandOwner: row.brandOwner,
+                          brandName: row.brandName, gtinUpc: row.gtinUpc, servingSize: 245,
+                          servingSizeUnit: "MG", householdServingFullText: "1 cup", nutrition: row.nutrition)
+        XCTAssertNil(row.serving)
+        let outcome = NutritionLabelService.barcodeOutcome(row, foodName: "yogurt")
+        XCTAssertNil(outcome.servingAmount)
+        XCTAssertEqual(outcome.resolvedBasis(preferred: .perServing), .per100g)
+        XCTAssertEqual(outcome.perServingUnavailableReason,
+                       "The database lists this serving in \"MG\", not grams — per 100 g only.")
+    }
+
+    /// The Atwater check is per 100 g and cannot see a bad serving size, so
+    /// the band is the only guard against a misread "245" becoming "2450".
+    func testOutOfBandServingWeightDisablesPerServing() throws {
+        for grams in [2450.0, 1001.0] {
+            let outcome = try XCTUnwrap(NutritionLabelService.merge(
+                label: labelProfile(kcal: 61), labelWarnings: [], barcode: nil, foodName: "yogurt",
+                serving: ServingSize(grams: grams, householdText: nil)))
+            XCTAssertNil(outcome.servingAmount, "\(grams) g is a misread, not a serving")
+            XCTAssertEqual(outcome.resolvedBasis(preferred: .perServing), .per100g)
+            XCTAssertTrue(try XCTUnwrap(outcome.perServingUnavailableReason).contains("can't be right"))
+        }
+    }
+
+    /// Suspicious-but-possible servings are shown, not hidden — with a badge.
+    func testSuspiciousServingWeightsWarnButStayAvailable() throws {
+        func outcome(_ serving: ServingSize) throws -> LabelScanOutcome {
+            try XCTUnwrap(NutritionLabelService.merge(label: labelProfile(kcal: 61), labelWarnings: [],
+                                                      barcode: nil, foodName: "x", serving: serving))
+        }
+        let tiny = try outcome(ServingSize(grams: 1, householdText: "0.95 ONZ"))
+        XCTAssertEqual(tiny.servingAmount, 1)
+        XCTAssertTrue(tiny.perServingWarnings.contains { $0.contains("round to 0.0") })
+
+        let huge = try outcome(ServingSize(grams: 450, householdText: "1 container"))
+        XCTAssertTrue(huge.perServingWarnings.contains { $0.contains("per serving or per container") })
+
+        let contradictory = try outcome(ServingSize(grams: 1, householdText: "1 cup"))
+        XCTAssertTrue(contradictory.perServingWarnings.contains { $0.contains("doesn't fit the measure") })
+
+        let sane = try outcome(ServingSize(grams: 245, householdText: "1 cup"))
+        XCTAssertTrue(sane.perServingWarnings.isEmpty)
+    }
+
+    /// `merge` prefers the label's serving line even when it just threw the
+    /// label's numbers away. Until that is fixed the sheet must say so rather
+    /// than pass the scaled figure off as the database's own.
+    func testBarcodeRescueWithALabelServingIsFlagged() throws {
+        let row = brandedRow(kcal: 59)
+        let rescued = try XCTUnwrap(NutritionLabelService.merge(
+            label: labelProfile(kcal: 900, protein: 1, carbs: 1, fat: 1),   // Atwater-implausible
+            labelWarnings: [], barcode: row, foodName: "yogurt",
+            serving: ServingSize(grams: 245, householdText: "1 cup")))
+        XCTAssertEqual(rescued.sourceKind, .barcode)
+        XCTAssertEqual(rescued.servingAmount, 245, "the label's serving, not the row's 170 g")
+        XCTAssertTrue(rescued.perServingWarnings.contains { $0.contains("came from the label photo") })
+
+        let clean = NutritionLabelService.barcodeOutcome(row, foodName: "yogurt")
+        XCTAssertTrue(clean.perServingWarnings.isEmpty)
+    }
+
+    func testBarcodeOutcomePerServingUsesTheRowServing() throws {
+        let outcome = NutritionLabelService.barcodeOutcome(brandedRow(kcal: 59), foodName: "yogurt")
+        XCTAssertEqual(outcome.servingAmount, 170)
+        XCTAssertEqual(outcome.macros(in: .perServing).calories, 100.3)   // 59 x 1.7
+        XCTAssertEqual(outcome.macros(in: .per100g).calories, 59.0)
+        XCTAssertEqual(outcome.basisCaption(.perServing), "per serving · 170 g")
+    }
+
+    /// The raw values are the persisted preference; renaming one would silently
+    /// reset everybody to the default.
+    func testBasisRawValuesArePersistable() {
+        XCTAssertEqual(NutritionBasis(rawValue: "perServing"), .perServing)
+        XCTAssertEqual(NutritionBasis(rawValue: "per100g"), .per100g)
+        XCTAssertNil(NutritionBasis(rawValue: "junk"))
+        XCTAssertEqual(NutritionBasis.storageKey, "scanReviewBasis")
+    }
 }
 
 /// The scan sheet's state machine in barcode mode, driven through the

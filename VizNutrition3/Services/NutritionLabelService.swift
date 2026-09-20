@@ -62,6 +62,122 @@ struct LabelScanOutcome: Equatable {
     var clarity: Clarity = .clear
 }
 
+/// Which column the scan review sheet prints. A US Nutrition Facts panel has
+/// no per-100 g column at all, so per serving is what the shopper can check
+/// against the box — and the default. Display only: everything downstream
+/// (`onResult`, the override, storage) is always the per-100 g profile.
+enum NutritionBasis: String, CaseIterable {
+    /// One serving exactly as printed on the panel — the US label column.
+    case perServing
+    /// The app's storage basis, and the only honest view for a scan that has
+    /// no serving weight.
+    case per100g
+
+    /// `@AppStorage` key. Screen-scoped, so a future app-wide units preference
+    /// cannot collide with it.
+    static let storageKey = "scanReviewBasis"
+}
+
+extension LabelScanOutcome {
+    /// Widest serving weight that can be real. Both `serving` bridges only
+    /// guard `g > 0`, so a "245" misread as "2450" would otherwise scale every
+    /// per-serving value tenfold with nothing to catch it — the Atwater check
+    /// is per 100 g and cannot see a bad serving size.
+    static let maxServingGrams = 1000.0
+
+    /// One serving's declared metric amount, when the scan honestly has one.
+    /// Nil for a household-only serving ("2 cookies") and for a non-metric FDC
+    /// unit ("MG", "IU") — `BrandedFood.serving` already returns nil there —
+    /// and for an out-of-band weight. A serving weight is never guessed, so
+    /// nil means the per-serving column cannot be offered at all.
+    var servingAmount: Double? {
+        guard let g = servingSize?.grams, g.isFinite, g > 0, g <= Self.maxServingGrams else { return nil }
+        return g
+    }
+
+    /// True when that amount is millilitres taken at 1 g/ml — the per-100
+    /// profile is then really per 100 ml, and saying "per 100 g" would be the
+    /// one part of the conversion the label never authorised.
+    var servingIsVolume: Bool { servingSize?.isVolumeDeclared ?? false }
+
+    /// Why the per-serving chip is unavailable — the line under the chips.
+    /// Nil when it is available.
+    var perServingUnavailableReason: String? {
+        if servingAmount != nil { return nil }
+        if let g = servingSize?.grams, g.isFinite, g > Self.maxServingGrams {
+            return "The serving weight reads \(ServingSize.gramsText(g)), which can't be right — per 100 g only."
+        }
+        if let unit = barcodeProduct?.servingSizeUnit,
+           !ServingSize.metricUnits.contains(unit.lowercased()) {
+            return "The database lists this serving in \"\(unit)\", not grams — per 100 g only."
+        }
+        return "This label gives no serving weight, so only per-100 g values can be shown."
+    }
+
+    /// The basis actually shown: the user's preference, downgraded to per 100 g
+    /// when this scan has no serving. The stored preference is never rewritten
+    /// — one odd product must not flip it for every later scan.
+    func resolvedBasis(preferred: NutritionBasis) -> NutritionBasis {
+        preferred == .perServing && servingAmount == nil ? .per100g : preferred
+    }
+
+    /// Values in the given basis, off the raw profile — never off a displayed
+    /// tenth, which would cost ±0.05 × g/100 per field and lose the one thing
+    /// per-serving mode is for. `scaled(toGrams:)` is the same maths the
+    /// pipeline applies to a portion, on the same tenths grid, and
+    /// `scaled(toGrams: 100)` is the identity, so both bases share one path.
+    func macros(in basis: NutritionBasis) -> MealMacros {
+        nutrition.scaled(toGrams: basis == .perServing ? (servingAmount ?? 100) : 100)
+    }
+
+    /// "g", or "ml" when the profile is really per 100 ml.
+    private var per100Unit: String { servingIsVolume ? "ml" : "g" }
+
+    /// Caption under the value card: "per serving · 245 g" or "per 100 g".
+    func basisCaption(_ basis: NutritionBasis) -> String {
+        guard basis == .perServing, servingAmount != nil, let s = servingSize else {
+            return "per 100 \(per100Unit)"
+        }
+        return "per serving · \(s.metricText)"
+    }
+
+    /// Chip label: "Per serving", and "Per 100 g" or "Per 100 ml".
+    func chipTitle(_ basis: NutritionBasis) -> String {
+        basis == .perServing ? "Per serving" : "Per 100 \(per100Unit)"
+    }
+
+    /// Badges for a serving weight that is present but suspicious. Only the
+    /// per-serving view is scaled by it, so the sheet shows these in that
+    /// basis alone.
+    var perServingWarnings: [String] {
+        guard let g = servingAmount, let s = servingSize else { return [] }
+        var out: [String] = []
+        if g < 5 {
+            out.append("One serving is just \(s.metricText) — per-serving values round to 0.0. Check the serving line.")
+        }
+        if g >= 400 {
+            let measure = s.unit.map { " (\"\(ServingSize.inflect($0, plural: false))\")" } ?? ""
+            out.append("One serving is \(s.metricText)\(measure) — check whether the panel prints per serving or per container.")
+        }
+        // A volume household measure whose grams imply an impossible density
+        // ("1 cup = 1 g") means the two halves of the serving line disagree.
+        // `derivedDensity` already rejects anything outside the 0.1–1.4 g/cm³
+        // food band, so a nil here on a volume unit is the contradiction.
+        if !s.isVolumeDeclared, let unit = s.unit,
+           ServingSize.volumeMillilitres(unit: unit) != nil, s.derivedDensity == nil {
+            out.append("The serving line reads \"\(s.equationText)\" — that weight doesn't fit the measure. Check it.")
+        }
+        // `merge` prefers the label's serving line even in the branches where
+        // the label's own numbers were discarded as unreliable, so a rescued
+        // outcome can scale the database's values by an OCR'd weight. Say so
+        // rather than let the number pass as the row's own.
+        if sourceKind == .barcode, let rowServing = barcodeProduct?.serving, rowServing != s {
+            out.append("The values are the database's; the serving weight came from the label photo.")
+        }
+        return out
+    }
+}
+
 /// Reads a photographed Nutrition Facts panel with Gemini and turns it into a
 /// per-100 g profile. The printed label is the most direct source for the
 /// exact product in hand, so it is primary; a barcode seen in the same camera
