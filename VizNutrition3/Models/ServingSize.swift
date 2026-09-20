@@ -90,6 +90,11 @@ struct ServingSize: Equatable {
     }
 
     private static let fluidOunceML = 29.5735
+
+    /// Grams in one avoirdupois ounce of MASS — for a net weight a user reads
+    /// off a package ("NET WT 16 OZ"), never for an FDC `servingSizeUnit`,
+    /// where "MG"/"IU" are mis-entered grams rather than real units.
+    static let massOunceGrams = 28.349523125
     private static let volumeUnitsML: [String: Double] = [
         "cup": 236.588,
         "tbsp": 14.787, "tablespoon": 14.787,

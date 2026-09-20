@@ -4,6 +4,10 @@ import SwiftUI
 /// brand candidate (pre-filled with the candidate text) or "Search brands…".
 struct BrandedProductPickerView: View {
     let service: BrandedFoodService
+    /// Drop rows with no metric serving weight. Set when the caller is here
+    /// to BORROW a serving weight — a row without one cannot answer that,
+    /// so offering it would only waste a tap.
+    let requiresServing: Bool
     let onPick: (BrandedFood) -> Void
 
     @Environment(\.dismiss) private var dismiss
@@ -13,8 +17,10 @@ struct BrandedProductPickerView: View {
     @State private var error: String?
     @FocusState private var fieldFocused: Bool
 
-    init(initialQuery: String, service: BrandedFoodService, onPick: @escaping (BrandedFood) -> Void) {
+    init(initialQuery: String, service: BrandedFoodService, requiresServing: Bool = false,
+         onPick: @escaping (BrandedFood) -> Void) {
         self.service = service
+        self.requiresServing = requiresServing
         self.onPick = onPick
         _query = State(initialValue: initialQuery)
     }
@@ -108,7 +114,7 @@ struct BrandedProductPickerView: View {
         do {
             let rows = try await service.search(query: q, pageSize: 15)
             if Task.isCancelled { return }
-            results = rows
+            results = requiresServing ? rows.filter { $0.serving != nil } : rows
         } catch {
             if Task.isCancelled { return }
             self.error = "Search failed: \(error.localizedDescription)"
