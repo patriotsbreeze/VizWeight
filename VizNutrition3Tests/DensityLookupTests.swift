@@ -841,3 +841,93 @@ final class AlgorithmDocWorkedExampleTests: XCTestCase {
                                                            footprintCellCM2: 88, raisedM: 0.009), 138)
     }
 }
+
+/// Pins the claim the code-identity gap report rests on: with the anchor gate
+/// closed, the serving-anchoring work added after git 38294d3 moves no number.
+/// Both functions are the seams that work reaches the mass path through, so a
+/// future refactor that breaks either invalidates every "HEAD reproduces this
+/// row" verdict in validation_data/092126_code_identity_gap.md.
+@MainActor
+final class AnchorGateNeutralityTests: XCTestCase {
+    private func comp(_ name: String, volume: Double) -> FoodComponentResult {
+        FoodComponentResult(
+            food: FoodIdentification(
+                name: name,
+                normalizedBoundingBox: CGRect(x: 0, y: 0, width: 1, height: 1),
+                isGranular: false),
+            volumeCM3: volume,
+            densityEntry: nil)
+    }
+
+    /// Nil anchor vectors — and a vector of all-nil slots — must leave the
+    /// legacy weights untouched, on every split branch.
+    func testNilAnchorsLeaveEverySplitBranchUnchanged() {
+        let vm = ConsumedViewModel()
+        let before = [comp("apple", volume: 120), comp("bagel", volume: 80)]
+        let leftovers = ["apple": 40.0]
+        let allNil: [Double?] = [nil, nil]
+
+        for (label, hybrid, keys, fused) in [
+            ("proportional", false, [String: Double](), nil as [Double]?),
+            ("fusedProportional", false, [String: Double](), [75, 25] as [Double]?),
+            ("leftoversHybrid", true, leftovers, nil as [Double]?),
+        ] {
+            let base = vm.attributeDetailed(before: before, afterVolByKey: keys,
+                                            consumedMass: 158, hybrid: hybrid,
+                                            fusedWeights: fused)
+            let anchored = vm.attributeDetailed(before: before, afterVolByKey: keys,
+                                                consumedMass: 158, hybrid: hybrid,
+                                                fusedWeights: fused,
+                                                anchoredServed: allNil,
+                                                anchoredEaten: allNil)
+            XCTAssertEqual(base.branch, anchored.branch, "\(label): branch changed")
+            XCTAssertEqual(base.hybrid, anchored.hybrid, "\(label): hybrid flag changed")
+            XCTAssertEqual(base.consumedMasses.count, anchored.consumedMasses.count)
+            for (i, m) in base.consumedMasses.enumerated() {
+                XCTAssertEqual(m, anchored.consumedMasses[i], accuracy: 0,
+                               "\(label): mass \(i) moved with all-nil anchors")
+            }
+        }
+    }
+
+    /// `attribute` must stay a pure pass-through of `attributeDetailed`.
+    func testAttributeIsExactlyAttributeDetailedWithoutTheBranch() {
+        let vm = ConsumedViewModel()
+        let before = [comp("apple", volume: 120), comp("bagel", volume: 80)]
+        let thin = vm.attribute(before: before, afterVolByKey: [:], consumedMass: 158, hybrid: false)
+        let full = vm.attributeDetailed(before: before, afterVolByKey: [:], consumedMass: 158, hybrid: false)
+        XCTAssertEqual(thin.consumedMasses, full.consumedMasses)
+        XCTAssertEqual(thin.hybrid, full.hybrid)
+    }
+
+    /// With no density swap, the double-fuse isolation must collapse to the
+    /// single fuse the 09/18 build ran.
+    func testFuseIsolatingDensitySwapsCollapsesWithoutASwap() {
+        let items = [
+            PhotoOnlyFusion.ItemInput(volumeCM3: 120, densityMean: 0.9,
+                                      volumeMeasured: true, llmGrams: 100, densityMax: 1.2),
+            PhotoOnlyFusion.ItemInput(volumeCM3: 45, densityMean: 0.45,
+                                      volumeMeasured: true, llmGrams: 36, densityMax: 0.8),
+        ]
+        let plain = PhotoOnlyFusion.fuse(items: items)
+
+        // nil legacy vector -> identical
+        let nilLegacy = ConsumedViewModel.fuseIsolatingDensitySwaps(items: items, legacyItems: nil)
+        // legacy identical to items -> no slot marked swapped -> identical
+        let sameLegacy = ConsumedViewModel.fuseIsolatingDensitySwaps(items: items, legacyItems: items)
+        // wrong-length legacy -> guarded, identical
+        let shortLegacy = ConsumedViewModel.fuseIsolatingDensitySwaps(items: items,
+                                                                     legacyItems: [items[0]])
+
+        for (label, out) in [("nil", nilLegacy), ("same", sameLegacy), ("short", shortLegacy)] {
+            XCTAssertEqual(out.count, plain.count, "\(label): item count changed")
+            for (i, o) in out.enumerated() {
+                XCTAssertEqual(o.massGrams, plain[i].massGrams, accuracy: 0,
+                               "\(label): mass \(i) differs from the single fuse")
+                XCTAssertEqual(o.usedLLM, plain[i].usedLLM, "\(label): usedLLM \(i) differs")
+                XCTAssertEqual(o.lowConfidence, plain[i].lowConfidence,
+                               "\(label): lowConfidence \(i) differs")
+            }
+        }
+    }
+}
