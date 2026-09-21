@@ -199,6 +199,45 @@ Two different serving accessors come out of this (Models/FoodResolution.swift:78
 
 **NEW — Label mode with clarity.** The label prompt now asks for `"legibility": "clear"|"partial"|"unclear"` (:73-97); `readingClarity` (:138-145) maps that field alone — never the free-text notes — to `LabelScanOutcome.Clarity`, with a not-found or failed read counted as `.unclear` (:523). `merge` (:210-258) can only *raise* clarity: an Atwater-implausible read (§2.2 F37) with a barcode row present is replaced by the row and reported `.barcode`/`.unclear`; implausible without a row stays the label but becomes `.unclear`; a legible label that disagrees with its barcode row by >15% on energy keeps an informational warning. The review sheet shows the amber "This capture looks unclear — retake?" banner **only for `.unclear`** (:233-247), with *Retake* first and *Use anyway* second; `.partial` shows only its warnings.
 
+**NEW — Serving-weight resolution.** A panel that prints per-serving values but no metric serving size used to dead-end: `normalize` returned nil, `merge` (handed `label: nil`, no barcode) returned nil, and `read()` landed on `.failed` — throwing away a per-serving column it had read perfectly. `LabelReading` now also carries `servingsPerContainer` and `netWeightGrams` (the prompt asks for both, converting oz/lb), and `NutritionLabelService.servingWeight(for:)` resolves a weight in order of directness:
+
+| tier | source | note |
+|---|---|---|
+| printed metric mass | `.printed` | silent |
+| printed millilitres | `.printedVolume` | existing 1 g/ml warning |
+| `netWeightGrams ÷ servingsPerContainer` | `.package` | exact arithmetic on two printed numbers |
+
+Every tier is gated by `0 < g ≤ LabelScanOutcome.maxServingGrams` (`plausibleServingGrams`), and the package tier additionally needs `servingsPerContainer ≥ 1` — a count below 1 would multiply rather than divide. The Atwater check is per 100 g and blind to a bad serving size, so this band is the only guard against "245" misread as "2450".
+
+When all three miss, `needsServingWeight(_:)` is true and `LabelScanCoordinator` resolves one instead of failing (`Phase.needsServingWeight(LabelReading)`):
+
+1. a barcode latched in the same capture → `.barcode`, applied **silently** (the row is already resolved; no network, no interruption);
+2. otherwise the recovery sheet asks for the package's net weight (g/oz, `ServingSize.massOunceGrams`) plus the servings count when the panel didn't print it → `.package`;
+3. *I don't know* → `BrandedProductPickerView(requiresServing: true)`, and the row the **user picks** supplies the weight → `.usdaRow`. The picker is used rather than the top FDC hit because a free-text search verifies nothing, unlike `lookup(gtin:)`'s `gtinMatches`;
+4. failing that, the user states the serving weight → `.manual`;
+5. giving up → `.failed`, naming what was missing.
+
+The resolved weight goes back through the same pure `normalize(_:foodName:servingGramsOverride:)`, so the outcome is an ordinary `LabelScanOutcome` and nothing downstream changes. `servingWeightNote` puts the provenance in the warnings whenever the weight was not printed ("Serving weight (56.6 g) came from the package: 453 g ÷ 8 servings"), so a borrowed or typed figure never passes as the label's own. Crucially the label keeps **its own numbers** — unlike the pre-existing barcode rescue at :326-374, which replaces them with the database row's.
+
+Deliberately not a tier: household measure × looked-up density. `volumeMillilitres` and the density chain would supply it, but tier 1 of that chain has no head-noun requirement (limitation 3 below), so an uncurated food silently lands on `raw kiwi fruit` — a wrong density here would mean a wrong serving weight and wrong calories with nothing to catch it. It also never helps "2 cookies".
+
+`LabelScanCoordinator.actionableReason` also fixes a display bug: Gemini's free-text `notes` is appended to `warnings` first, so `.failed(warnings.first)` showed the model's commentary and buried the real reason.
+
+**NEW — Review basis (display only).** The review sheet used to print a hardcoded `per 100 g`, which is the storage basis and appears nowhere on a US panel. It now defaults to **per serving as printed** with a `Per serving | Per 100 g` chip pair (`BasisChips`, Views/LabelScan/LabelScanView.swift), remembered in the app's only `@AppStorage` key, `NutritionBasis.storageKey == "scanReviewBasis"` (default `.perServing`). All of the logic is pure and unit-tested in `extension LabelScanOutcome` (Services/NutritionLabelService.swift, after `LabelScanOutcome`):
+
+$$
+\text{shown}(b) = \texttt{nutrition.scaled(toGrams:}\; g_b \texttt{)}, \qquad
+g_b = \begin{cases} g_{\text{serving}} & b = \texttt{.perServing} \\ 100 & b = \texttt{.per100g} \end{cases}
+$$
+
+- `servingAmount` — `servingSize?.grams` gated to finite, `> 0`, `<= maxServingGrams` (1000). Both `serving` bridges only guard `g > 0`, and the Atwater check is per 100 g and blind to the serving size, so this band is the only thing standing between a misread "245 → 2450" and a tenfold per-serving column. Nil ⇒ the per-serving chip is greyed with `perServingUnavailableReason`; **no weight is invented and no unit is converted** (FDC's `MG`/`IU` are mis-entered grams, ~2.3% of Branded rows — converting 245 MG would give a 0.245 g serving).
+- `resolvedBasis(preferred:)` downgrades the **display** to `.per100g` when `servingAmount == nil`. The stored preference is never rewritten, so one odd product cannot flip it for every later scan.
+- Per serving is **computed, never the retained printed column.** For a US panel `normalize` stored `perServing × 100/g` unrounded, so `× g/100` is its exact inverse (150 → 61.224489795918366 → 150.0). Where a panel prints *both* columns the per-100 one wins the profile, so per serving reads `per100 × g/100` (139.8 against a printed 140) — deliberate: the sheet must show the number the pipeline will use, and a retained block would also have to be cleared in both barcode-rescue branches or silently pair the label's column with the database's values. `LabelScanOutcome` therefore gains **no stored property**.
+- `servingIsVolume` (`ServingSize.isVolumeDeclared`) relabels the second chip *Per 100 ml* and the caption *per 100 ml*. Per serving stays available for a millilitre serving: those printed values are exact, and it is the per-100 **g** view that assumes 1 g/ml. `ServingSize.metricText` ("245 g" / "240 ml") now backs `oneServingText` and `equationText`, which said "g" for a millilitre serving until now (~18% of Branded rows are `ml`/`MLT`).
+- `perServingWarnings` — amber badges shown in the per-serving basis only, since a bad serving weight cannot touch the per-100 view: serving `< 5 g` (values round to 0.0), `>= 400 g` (may be a per-container column, which this feature must never present as a serving), a volume household unit whose `derivedDensity` is nil (grams contradict the measure), and a `.barcode` outcome whose `servingSize` is not the row's own — `merge` prefers the label's serving line even in the branches where it just discarded the label's numbers (:217-225, :248-256), so the sheet says where each half came from rather than passing the scaled figure off as the database's.
+
+`onResult(outcome)` still hands back the identical `LabelScanOutcome` with the identical `NutritionPer100g`; nothing in the mass, anchor, density or storage path sees this change. `FoodConfirmView.labelScanRow` reads the same key so the summary line keeps the basis the user just approved, while the brand-row and search-suggestion subtitles stay `kcal/100 g` — those are candidates to compare against each other, and a search hit has no serving at all.
+
 On the results screen the same two buttons exist on every row (`ConsumedResultsView.swift:116-125`); a scan there goes through `applyNutritionOverride` (ViewModels/ConsumedViewModel.swift:1288-1311), which sets `overrideSource = .scan` and re-derives that row's macros from the stored grams (see step 12 for what it does to the anchor).
 
 *Worked plate:* apple confirmed as-is (no override). The user picks the Oreo Branded row on the confirm card — `overrideSource = .brandRow`, `anchorServing = ServingSize(grams: 34, householdText: "3 COOKIES (34g)")` — and the granola Branded row, `anchorServing = ServingSize(grams: 55, householdText: "1/2 cup (55g)")`. Under OLD the same picks set the nutrition but never the mass.

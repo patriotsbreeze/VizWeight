@@ -26,6 +26,22 @@ struct LabelScanView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var cameraRef: LabelCameraController?
     @State private var pickedItem: PhotosPickerItem?
+    /// Which column the review sheet prints, remembered across scans. Lives on
+    /// the view because `@AppStorage` is a `DynamicProperty` and does nothing
+    /// on the coordinator. Per serving is the default: a US panel has no
+    /// per-100 g column, so it is the only figure the user can check against
+    /// the box.
+    @AppStorage(NutritionBasis.storageKey) private var preferredBasis: NutritionBasis = .perServing
+    // Recovery sheet: what the user types when the panel printed no serving
+    // weight. `netWeightIsOunces` toggles the unit of the net-weight field
+    // only — the servings count and the direct gram field are unitless.
+    @State private var netWeightText = ""
+    @State private var netWeightIsOunces = false
+    @State private var servingsText = ""
+    @State private var directGramsText = ""
+    @State private var showingRowPicker = false
+    @State private var rowPickerQuery = ""
+    @State private var askingDirectly = false
 
     init(foodName: String, mode: ScanMode = .label, onResult: @escaping (LabelScanOutcome) -> Void) {
         self.foodName = foodName
@@ -42,6 +58,8 @@ struct LabelScanView: View {
                     cameraLayer
                 case .review(let outcome):
                     reviewView(outcome)
+                case .needsServingWeight(let reading):
+                    servingWeightView(reading)
                 case .failed(let message):
                     failedView(message)
                 case .barcodeNotFound(let gtin):
@@ -198,7 +216,11 @@ struct LabelScanView: View {
     // MARK: Review
 
     private func reviewView(_ outcome: LabelScanOutcome) -> some View {
-        ScrollView {
+        // Resolved every render, never stored: a scan with no serving weight
+        // shows per 100 g without rewriting the preference behind it.
+        let basis = outcome.resolvedBasis(preferred: preferredBasis)
+        let values = outcome.macros(in: basis)
+        return ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 Text((outcome.productName ?? foodName).capitalized)
                     .font(.title3.bold())
@@ -213,12 +235,17 @@ struct LabelScanView: View {
                 }
 
                 VStack(spacing: 10) {
-                    valueRow("Calories", outcome.nutrition.calories, "kcal")
-                    valueRow("Protein", outcome.nutrition.protein, "g")
-                    valueRow("Carbohydrates", outcome.nutrition.carbohydrates, "g")
-                    valueRow("Fat", outcome.nutrition.fat, "g")
-                    valueRow("Fiber", outcome.nutrition.fiber, "g")
-                    Text("per 100 g")
+                    BasisChips(selected: basis,
+                               perServingTitle: outcome.chipTitle(.perServing),
+                               per100Title: outcome.chipTitle(.per100g),
+                               disabledReason: outcome.perServingUnavailableReason) { preferredBasis = $0 }
+                    Divider().overlay(Color.vizBorder)
+                    valueRow("Calories", values.calories, "kcal")
+                    valueRow("Protein", values.protein, "g")
+                    valueRow("Carbohydrates", values.carbohydrates, "g")
+                    valueRow("Fat", values.fat, "g")
+                    valueRow("Fiber", values.fiber, "g")
+                    Text(outcome.basisCaption(basis))
                         .font(.caption)
                         .foregroundColor(.secondary)
                         .frame(maxWidth: .infinity, alignment: .trailing)
@@ -236,6 +263,13 @@ struct LabelScanView: View {
                 }
                 ForEach(Array(outcome.warnings.enumerated()), id: \.offset) { _, warning in
                     ConfidenceBadge(icon: "exclamationmark.triangle.fill", text: warning, color: .vizAmber)
+                }
+                // Only the per-serving column is scaled by the serving weight,
+                // so a suspicious one is worth saying only while it is showing.
+                if basis == .perServing {
+                    ForEach(Array(outcome.perServingWarnings.enumerated()), id: \.offset) { _, warning in
+                        ConfidenceBadge(icon: "exclamationmark.triangle.fill", text: warning, color: .vizAmber)
+                    }
                 }
 
                 if outcome.clarity == .unclear {
@@ -290,6 +324,212 @@ struct LabelScanView: View {
                 .font(.system(size: 15, weight: .semibold, design: .monospaced))
                 .foregroundColor(.vizText)
         }
+    }
+
+    // MARK: Serving weight
+
+    /// The panel's values were read but nothing says what one serving weighs.
+    /// Lead with what WAS read so the scan visibly was not wasted, then ask
+    /// for the one missing number — the package's net weight, which is
+    /// printed on the front and which the servings-per-container line turns
+    /// into a serving weight exactly. "I don't know" borrows a weight from a
+    /// USDA Branded row instead, and failing that the user can state the
+    /// serving weight outright.
+    private func servingWeightView(_ reading: LabelReading) -> some View {
+        let servings = Double(servingsText.replacingOccurrences(of: ",", with: "."))
+            ?? reading.servingsPerContainer
+        let net = netWeightGrams
+        let packageWeight = (net.map { n in servings.map { n / $0 } } ?? nil)
+        let direct = Double(directGramsText.replacingOccurrences(of: ",", with: "."))
+
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                Text((reading.productName ?? foodName).capitalized)
+                    .font(.title3.bold())
+                    .foregroundColor(.vizText)
+                Text("Read from the panel — we just need to know what one serving weighs.")
+                    .font(.subheadline)
+                    .foregroundColor(.secondary)
+
+                VStack(spacing: 10) {
+                    if let line = reading.servingSizeText {
+                        HStack {
+                            Text("Serving").font(.subheadline).foregroundColor(.vizText)
+                            Spacer()
+                            Text(line)
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundColor(.vizText)
+                        }
+                        Divider().overlay(Color.vizBorder)
+                    }
+                    if let b = reading.perServing {
+                        valueRow("Calories", b.calories, "kcal")
+                        valueRow("Protein", b.protein, "g")
+                        valueRow("Carbohydrates", b.carbs, "g")
+                        valueRow("Fat", b.fat, "g")
+                        valueRow("Fiber", b.fiber, "g")
+                        Text("per serving")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .trailing)
+                    }
+                }
+                .padding(16)
+                .background(Color.vizCard)
+                .cornerRadius(16)
+                .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.vizBorder, lineWidth: 1))
+
+                if askingDirectly {
+                    directEntryCard(reading, grams: direct)
+                } else {
+                    packageEntryCard(reading, servings: servings, resolved: packageWeight)
+                }
+
+                secondaryButton("Retake — include the whole serving line") { coordinator.retake() }
+            }
+            .padding(20)
+        }
+        .background(Color.vizBackground.ignoresSafeArea())
+        .sheet(isPresented: $showingRowPicker) {
+            BrandedProductPickerView(initialQuery: rowPickerQuery,
+                                     service: BrandedFoodService(nutritionService: NutritionService()),
+                                     requiresServing: true) { row in
+                showingRowPicker = false
+                guard let g = row.serving?.grams else { return }
+                coordinator.resolveServingWeight(.init(grams: g, source: .usdaRow),
+                                                 for: reading, foodName: foodName)
+            }
+        }
+    }
+
+    /// Net weight ÷ servings per container. Both numbers are printed, so the
+    /// result is arithmetic rather than an estimate.
+    private func packageEntryCard(_ reading: LabelReading, servings: Double?, resolved: Double?) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("How much does the whole package weigh?")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundColor(.vizText)
+            Text("It's the NET WT on the front of the package.")
+                .font(.caption)
+                .foregroundColor(.secondary)
+
+            HStack(spacing: 8) {
+                TextField("e.g. 453", text: $netWeightText)
+                    .keyboardType(.decimalPad)
+                    .font(.system(size: 17, weight: .semibold, design: .monospaced))
+                    .padding(.horizontal, 12)
+                    .frame(height: 44)
+                    .background(Color.vizBackground)
+                    .cornerRadius(12)
+                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.vizBorder, lineWidth: 1))
+                unitChip("g", selected: !netWeightIsOunces) { netWeightIsOunces = false }
+                unitChip("oz", selected: netWeightIsOunces) { netWeightIsOunces = true }
+            }
+
+            if reading.servingsPerContainer == nil {
+                Text("Servings per container")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                TextField("e.g. 8", text: $servingsText)
+                    .keyboardType(.decimalPad)
+                    .font(.system(size: 17, weight: .semibold, design: .monospaced))
+                    .padding(.horizontal, 12)
+                    .frame(height: 44)
+                    .background(Color.vizBackground)
+                    .cornerRadius(12)
+                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.vizBorder, lineWidth: 1))
+            } else if let s = reading.servingsPerContainer {
+                Text("The panel says \(s == s.rounded() ? String(Int(s)) : s.tenthText) servings per container.")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+            }
+
+            if let g = resolved {
+                Text("One serving = \(ServingSize.gramsText(g))")
+                    .font(.caption)
+                    .foregroundColor(.vizGreen)
+            }
+
+            primaryButton("Use this weight") {
+                guard let g = resolved else { return }
+                coordinator.resolveServingWeight(.init(grams: g, source: .package),
+                                                 for: reading, foodName: foodName)
+            }
+            .disabled(resolved == nil)
+            .opacity(resolved == nil ? 0.45 : 1)
+
+            secondaryButton("I don't know") {
+                rowPickerQuery = [reading.brand, reading.productName ?? foodName]
+                    .compactMap { $0 }.joined(separator: " ")
+                showingRowPicker = true
+                askingDirectly = true
+            }
+        }
+        .padding(16)
+        .background(Color.vizCard)
+        .cornerRadius(16)
+        .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.vizBorder, lineWidth: 1))
+    }
+
+    /// Last resort once the package arithmetic and the USDA rows are out.
+    private func directEntryCard(_ reading: LabelReading, grams: Double?) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("What does one serving weigh?")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundColor(.vizText)
+            if let line = reading.servingSizeText {
+                Text("One serving is \(line).")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+            }
+            TextField("grams", text: $directGramsText)
+                .keyboardType(.decimalPad)
+                .font(.system(size: 17, weight: .semibold, design: .monospaced))
+                .padding(.horizontal, 12)
+                .frame(height: 44)
+                .background(Color.vizBackground)
+                .cornerRadius(12)
+                .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.vizBorder, lineWidth: 1))
+
+            primaryButton("Use these values") {
+                guard let g = grams else { return }
+                coordinator.resolveServingWeight(.init(grams: g, source: .manual),
+                                                 for: reading, foodName: foodName)
+            }
+            .disabled(grams == nil)
+            .opacity(grams == nil ? 0.45 : 1)
+
+            secondaryButton("Search USDA again") {
+                rowPickerQuery = [reading.brand, reading.productName ?? foodName]
+                    .compactMap { $0 }.joined(separator: " ")
+                showingRowPicker = true
+            }
+            secondaryButton("Give up on this label") { coordinator.abandonServingWeight() }
+        }
+        .padding(16)
+        .background(Color.vizCard)
+        .cornerRadius(16)
+        .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.vizBorder, lineWidth: 1))
+    }
+
+    /// The typed net weight in grams, converting when the oz chip is on.
+    private var netWeightGrams: Double? {
+        guard let v = Double(netWeightText.replacingOccurrences(of: ",", with: ".")),
+              v.isFinite, v > 0 else { return nil }
+        return netWeightIsOunces ? v * ServingSize.massOunceGrams : v
+    }
+
+    private func unitChip(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Text(title)
+            .font(.system(size: 13, weight: .semibold))
+            .frame(width: 44, height: 44)
+            .background(selected ? Color.vizGreen : Color.vizBackground)
+            .foregroundColor(selected ? .white : .vizText)
+            .cornerRadius(12)
+            .overlay(RoundedRectangle(cornerRadius: 12)
+                .stroke(selected ? Color.clear : Color.vizBorder, lineWidth: 1))
+            .contentShape(Rectangle())
+            .onTapGesture(perform: action)
     }
 
     // MARK: Failed / not found
@@ -349,6 +589,10 @@ final class LabelScanCoordinator: ObservableObject {
         case scanning
         case processing
         case review(LabelScanOutcome)
+        /// The panel's values were read but nothing on it says what one
+        /// serving weighs. Everything needed for a profile is in hand except
+        /// that one number, so the sheet asks for it instead of failing.
+        case needsServingWeight(LabelReading)
         case failed(String)
         /// Barcode mode: the digits were read but FDC has no Branded row.
         case barcodeNotFound(String)
@@ -389,8 +633,10 @@ final class LabelScanCoordinator: ObservableObject {
     }
 
     var isReviewing: Bool {
-        if case .review = phase { return true }
-        return false
+        switch phase {
+        case .review, .needsServingWeight: return true
+        default: return false
+        }
     }
 
     /// Back to the viewfinder. Barcode mode forgets the row it just resolved
@@ -519,6 +765,21 @@ final class LabelScanCoordinator: ObservableObject {
             waited += 1
         }
 
+        // The panel gave values but no weight to scale them by. A barcode
+        // already latched in this capture answers it for free, so spend that
+        // before asking the user anything.
+        if let r = reading, NutritionLabelService.needsServingWeight(r) {
+            if let g = barcodeProduct?.serving?.grams,
+               let rescued = completed(r, foodName: foodName,
+                                       weight: .init(grams: g, source: .barcode),
+                                       readWarnings: warnings) {
+                phase = .review(rescued)
+                return
+            }
+            phase = .needsServingWeight(r)
+            return
+        }
+
         // No reading at all (no key, call failed) is unclear by definition.
         let clarity = reading.map(NutritionLabelService.readingClarity) ?? .unclear
         if let outcome = NutritionLabelService.merge(label: label, labelWarnings: warnings,
@@ -526,8 +787,105 @@ final class LabelScanCoordinator: ObservableObject {
                                                      serving: serving, clarity: clarity) {
             phase = .review(outcome)
         } else {
-            phase = .failed(warnings.first
-                ?? "Could not read a nutrition panel. Try again with the panel flat and well lit.")
+            phase = .failed(Self.actionableReason(warnings, notes: reading?.notes))
         }
+    }
+
+    /// Re-run the pure pipeline with a serving weight the caller resolved.
+    /// Nil only if the reading somehow yields no profile even with a weight,
+    /// which `needsServingWeight` has already ruled out.
+    func completed(_ r: LabelReading, foodName: String,
+                   weight: NutritionLabelService.ServingWeight,
+                   readWarnings: [String] = []) -> LabelScanOutcome? {
+        let (profile, warnings) = NutritionLabelService.normalize(r, foodName: foodName,
+                                                                  servingGramsOverride: weight)
+        guard profile != nil else { return nil }
+        // The resolved weight is the serving now, whatever the panel printed.
+        let serving = ServingSize(grams: weight.grams, householdText: r.servingSizeText,
+                                  isVolumeDeclared: weight.source == .printedVolume)
+        let extra = readWarnings.filter { !warnings.contains($0) }
+        return NutritionLabelService.merge(label: profile, labelWarnings: warnings + extra,
+                                           barcode: barcodeProduct, foodName: foodName,
+                                           serving: serving,
+                                           clarity: NutritionLabelService.readingClarity(r))
+    }
+
+    /// Finish a `.needsServingWeight` scan once the sheet has a weight.
+    func resolveServingWeight(_ weight: NutritionLabelService.ServingWeight,
+                              for r: LabelReading, foodName: String) {
+        if let outcome = completed(r, foodName: foodName, weight: weight) {
+            phase = .review(outcome)
+        } else {
+            phase = .failed("Those values could not be turned into a nutrition profile. Try retaking the panel.")
+        }
+    }
+
+    /// The user declined to supply a weight. Say what is missing rather than
+    /// repeating the generic capture advice.
+    func abandonServingWeight() {
+        phase = .failed("This label prints no serving weight, so its values can't be scaled. "
+                        + "Retake with the whole serving line in frame, or scan the barcode instead.")
+    }
+
+    /// Gemini's free-text `notes` is appended first, so `warnings.first` shows
+    /// the model's commentary and buries the reason the scan actually failed.
+    /// Prefer any warning this app wrote; fall back to the note, then to the
+    /// generic advice.
+    nonisolated static func actionableReason(_ warnings: [String], notes: String?) -> String {
+        if let ours = warnings.first(where: { $0 != notes }) { return ours }
+        return warnings.first ?? "Could not read a nutrition panel. Try again with the panel flat and well lit."
+    }
+}
+
+/// "Per serving" / "Per 100 g" switch on the scan review sheet. Same chip
+/// idiom as History's `DateChip`: accent fill when selected, hairline border
+/// when not. Hand-rolled rather than a segmented `Picker` because a `Picker`
+/// cannot disable one segment, and a scan with no serving weight must show
+/// the per-serving option greyed with its reason instead of silently dropping
+/// it.
+///
+/// Takes the ALREADY RESOLVED basis plus a callback, not a `Binding`: the
+/// stored preference can still say per-serving while a serving-less scan is
+/// showing per 100 g, and a binding would leave neither chip highlighted.
+struct BasisChips: View {
+    let selected: NutritionBasis
+    let perServingTitle: String
+    let per100Title: String
+    /// Nil when the per-serving chip is available.
+    let disabledReason: String?
+    let onSelect: (NutritionBasis) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                chip(perServingTitle, .perServing, enabled: disabledReason == nil)
+                chip(per100Title, .per100g, enabled: true)
+                Spacer(minLength: 0)
+            }
+            if let disabledReason {
+                Text(disabledReason)
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func chip(_ title: String, _ value: NutritionBasis, enabled: Bool) -> some View {
+        let isSelected = selected == value
+        return Text(title)
+            .font(.system(size: 13, weight: .semibold))
+            .padding(.horizontal, 14)
+            .frame(height: 34)
+            .background(isSelected ? Color.vizGreen : Color.vizBackground)
+            .foregroundColor(isSelected ? .white : (enabled ? .vizText : .secondary))
+            .cornerRadius(12)
+            .overlay(RoundedRectangle(cornerRadius: 12)
+                .stroke(isSelected ? Color.clear : Color.vizBorder, lineWidth: 1))
+            .opacity(enabled ? 1 : 0.45)
+            .contentShape(Rectangle())
+            .onTapGesture { if enabled { onSelect(value) } }
+            .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
     }
 }
