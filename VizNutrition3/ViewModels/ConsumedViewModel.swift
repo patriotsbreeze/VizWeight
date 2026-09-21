@@ -559,7 +559,16 @@ final class ConsumedViewModel: ObservableObject {
                 // cannot be attributed to either copy: those keys never anchor.
                 let keyHistogram = before.reduce(into: [String: Int]()) { $0[self.canonicalKey($1.food.name), default: 0] += 1 }
                 let skipKeys = Set(keyHistogram.filter { $0.value > 1 }.map(\.key))
-                let anchoring = ServingAnchoredMass.gate(before.map { self.resolutions[self.canonicalKey($0.food.name)] })
+                // Serving anchoring is NO-SCALE ONLY. On a weighted plate the
+                // scale already pins the total, so an anchor cannot improve it —
+                // it only re-splits an already-constrained total, and injects the
+                // piece count as a fresh error source into every OTHER item too,
+                // because the split normalises by Σw. Keeping the weighted arm on
+                // the pre-anchor path makes it byte-identical to git 38294d3 (the
+                // build the 2026-09-18 dataset was captured on) and preserves that
+                // dataset as a valid baseline for it.
+                let anchoring = !usesScale
+                    && ServingAnchoredMass.gate(before.map { self.resolutions[self.canonicalKey($0.food.name)] })
 
                 // Best-effort after-scan: sum after-volumes per canonical food key.
                 var afterVolByKey: [String: Double] = [:]
