@@ -397,8 +397,8 @@ VizNutrition3/
 │                   FoodConfirmView, BrandedProductPickerView and SourceCaption
 │                   live here and are used by the shipping flow)
 └── Resources/      Bundled density/nutrition datasets, Metal shaders
-VizNutrition3Tests/ 384 tests across 15 files — 219 pre-brand, plus BrandedFoodTests (19),
-                    FoodResolutionTests (81), NutritionLabelParsingTests (56) and
+VizNutrition3Tests/ 390 tests across 15 files — 219 pre-brand, plus BrandedFoodTests (19),
+                    FoodResolutionTests (87), NutritionLabelParsingTests (56) and
                     WebNutritionSearchTests (9); golden-vector pins for fusion/allocation,
                     ALGORITHM.md's worked plate (AlgorithmDocWorkedExampleTests) and
                     the opt-in networked PipelineScoringTests (RUN_SCORING=1)
