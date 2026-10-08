@@ -175,10 +175,11 @@ final class ConsumedNoWeightMathTests: XCTestCase {
     }
 }
 
-/// Pins the serving-anchor overlays on the two mass paths: the weighted split
-/// (`attribute`) and the no-scale fused masses (`anchoredConsumedMasses`).
-/// Nil anchor vectors must take the legacy path EXACTLY — a weighted plate
-/// with no branded/label item is byte-identical to the previous build.
+/// Pins label-serving grams on the two mass paths: the weighted split
+/// (`weightedSplit`, which holds a counted label item FIXED and shares the
+/// rest of the scale total among the other foods) and the no-scale fused
+/// masses (`anchoredConsumedMasses`). A weighted plate with no label pin must
+/// take the standard split EXACTLY — byte-identical to the previous build.
 @MainActor
 final class ServingAnchorAttributionTests: XCTestCase {
 
@@ -204,95 +205,126 @@ final class ServingAnchorAttributionTests: XCTestCase {
     /// Leftovers: 40 cm³ of cookies (54 g eaten by volume), 50 cm³ of apple (45 g).
     private lazy var leftovers = [vm.canonicalKey("zz-test-cookies"): 40.0, vm.canonicalKey("zz-test-apple"): 50.0]
 
-    func testProportionalSplitUsesAnchoredServedWeight() {
-        // Fused weights say 50/50; the label says 34 g of cookies were served.
-        let r = vm.attribute(before: [cookies, apple], afterVolByKey: [:], consumedMass: 100, hybrid: false,
-                             fusedWeights: [60, 60], anchoredServed: [34, nil], anchoredEaten: [nil, nil])
+    /// Countable label pin: `pieces` × 34/3 g (a "3 cookies (34g)" serving).
+    private func cookiePin(_ pieces: Double, _ source: PieceSource = .counted) -> RowPin {
+        .label(LabelPin(perPieceGrams: 34.0 / 3, unit: "cookies", piecesEaten: pieces, source: source))
+    }
+
+    private func inputs(_ before: [FoodComponentResult], after: [String: Double] = [:], total: Double,
+                        fused: [Double]? = nil, state: WeightedAfterState = .scanned) -> WeightedSplitInputs {
+        WeightedSplitInputs(total: total, before: before, afterVolByKey: after, fusedWeights: fused, afterState: state)
+    }
+
+    func testMixedPlateFixesTheLabelRowAndSplitsTheRestByFusedWeights() {
+        // The label says 3 cookies (34 g) were eaten: they get exactly 34 g,
+        // and the two other foods share the remaining 66 g by their fused
+        // weights 60 : 30 — their own ratio, not diluted by the cookies'.
+        let r = vm.weightedSplit(inputs([cookies, apple, rice], total: 100, fused: [60, 60, 30]),
+                                 rows: [WeightedRowInput(pin: cookiePin(3)), WeightedRowInput(), WeightedRowInput()])
         XCTAssertFalse(r.hybrid)
-        XCTAssertEqual(r.consumedMasses[0], 100 * 34 / 94, accuracy: 1e-9)
-        XCTAssertEqual(r.consumedMasses[1], 100 * 60 / 94, accuracy: 1e-9)
-        XCTAssertEqual(r.consumedMasses.reduce(0, +), 100, accuracy: 1e-9, "the scale total is still honoured")
+        XCTAssertEqual(r.consumed[0], 34, accuracy: 1e-9)
+        XCTAssertEqual(r.consumed[1], 44, accuracy: 1e-9)
+        XCTAssertEqual(r.consumed[2], 22, accuracy: 1e-9)
+        XCTAssertEqual(r.rowBranch, [.labelFixed, .fusedProportional, .fusedProportional])
+        XCTAssertEqual(r.plateBranch, .fusedProportional)
+        XCTAssertEqual(r.consumed.reduce(0, +), 100, accuracy: 1e-9, "the scale total is still honoured")
+        XCTAssertEqual(r.warnings, [nil, nil, nil])
     }
 
-    func testProportionalSplitAnchorsWithoutFusedWeights() {
-        // No LLM estimate: the anchor overlays the volume × density weights.
-        let r = vm.attribute(before: [cookies, apple], afterVolByKey: [:], consumedMass: 100, hybrid: false,
-                             fusedWeights: nil, anchoredServed: [34, nil], anchoredEaten: nil)
-        XCTAssertEqual(r.consumedMasses[0], 100 * 34 / 124, accuracy: 1e-9)
-        XCTAssertEqual(r.consumedMasses[1], 100 * 90 / 124, accuracy: 1e-9)
-        // Degenerate fused weights fall back to volumes, then the overlay applies.
-        let zero = vm.attribute(before: [cookies, apple], afterVolByKey: [:], consumedMass: 100, hybrid: false,
-                                fusedWeights: [0, 0], anchoredServed: [34, nil], anchoredEaten: nil)
-        XCTAssertEqual(zero.consumedMasses[0], 100 * 34 / 124, accuracy: 1e-9)
-    }
-
-    func testHybridSplitUsesPiecesEatenWhenCounted() {
-        // Two cookies eaten (22.67 g by the label) replace the 54 g volume difference.
-        let r = vm.attribute(before: [cookies, apple], afterVolByKey: leftovers, consumedMass: 100, hybrid: true,
-                             anchoredServed: [34, nil], anchoredEaten: [22.67, nil])
-        XCTAssertTrue(r.hybrid)
-        XCTAssertEqual(r.consumedMasses[0], 100 * 22.67 / (22.67 + 45), accuracy: 1e-9)
-        XCTAssertEqual(r.consumedMasses[1], 100 * 45 / (22.67 + 45), accuracy: 1e-9)
-    }
-
-    func testHybridSplitKeepsVolumeDiffWhenAfterUncounted() {
-        // Served anchored but the after count failed: the leftovers path
-        // keeps its own before − after volume weight for that item.
-        let r = vm.attribute(before: [cookies, apple], afterVolByKey: leftovers, consumedMass: 100, hybrid: true,
-                             anchoredServed: [34, nil], anchoredEaten: [nil, nil])
-        XCTAssertTrue(r.hybrid)
-        XCTAssertEqual(r.consumedMasses[0], 100 * 54 / 99, accuracy: 1e-9)
-        XCTAssertEqual(r.consumedMasses[1], 100 * 45 / 99, accuracy: 1e-9)
-        // Zero pieces eaten is a real answer, not a fallback.
-        let none = vm.attribute(before: [cookies, apple], afterVolByKey: leftovers, consumedMass: 100, hybrid: true,
-                                anchoredServed: [34, nil], anchoredEaten: [0, nil])
-        XCTAssertEqual(none.consumedMasses[0], 0, accuracy: 1e-9)
-        XCTAssertEqual(none.consumedMasses[1], 100, accuracy: 1e-9)
-    }
-
-    func testLegacyAttributeIsByteIdenticalWithoutAnchors() {
-        let allLeft = [vm.canonicalKey("zz-test-cookies"): 200.0, vm.canonicalKey("zz-test-apple"): 200.0]
-        let cases: [(after: [String: Double], hybrid: Bool, fused: [Double]?, total: Double)] = [
-            ([:], false, nil, 158),
-            ([:], false, [75, 25], 158),
-            ([:], false, [0, 0], 42),
-            (leftovers, true, nil, 158),
-            (leftovers, true, [75, 25], 300),
-            (leftovers, false, [75, 25], 300),
-            ([:], true, nil, 100),            // hybrid asked for, nothing left → hybrid weights are the full volumes × ρ
-            (allLeft, true, [75, 25], 100),   // every weight zero → proportional fallback on the fused weights
-        ]
-        for (i, c) in cases.enumerated() {
-            let legacy = vm.attribute(before: [cookies, apple], afterVolByKey: c.after, consumedMass: c.total,
-                                      hybrid: c.hybrid, fusedWeights: c.fused)
-            let nilVectors = vm.attribute(before: [cookies, apple], afterVolByKey: c.after, consumedMass: c.total,
-                                          hybrid: c.hybrid, fusedWeights: c.fused,
-                                          anchoredServed: nil, anchoredEaten: nil)
-            let nilSlots = vm.attribute(before: [cookies, apple], afterVolByKey: c.after, consumedMass: c.total,
-                                        hybrid: c.hybrid, fusedWeights: c.fused,
-                                        anchoredServed: [nil, nil], anchoredEaten: [nil, nil])
-            XCTAssertEqual(legacy.consumedMasses, nilVectors.consumedMasses, "case \(i): nil vectors")
-            XCTAssertEqual(legacy.consumedMasses, nilSlots.consumedMasses, "case \(i): nil slots")
-            XCTAssertEqual(legacy.hybrid, nilVectors.hybrid, "case \(i)")
-            XCTAssertEqual(legacy.hybrid, nilSlots.hybrid, "case \(i)")
-            XCTAssertEqual(legacy.consumedMasses.reduce(0, +), c.total, accuracy: 1e-9, "case \(i): total honoured")
+    func testMixedPlateWithoutFusedWeightsSplitsTheRestByVolume() {
+        // No usable fusion — nil, all-zero, or the wrong length — the free
+        // rows fall back to volume × density (90 : 90).
+        for fused in [nil, [0, 0, 0], [60]] as [[Double]?] {
+            let r = vm.weightedSplit(inputs([cookies, apple, rice], total: 100, fused: fused),
+                                     rows: [WeightedRowInput(pin: cookiePin(3))])
+            XCTAssertEqual(r.consumed[0], 34, accuracy: 1e-9, "\(String(describing: fused))")
+            XCTAssertEqual(r.consumed[1], 33, accuracy: 1e-9, "\(String(describing: fused))")
+            XCTAssertEqual(r.consumed[2], 33, accuracy: 1e-9, "\(String(describing: fused))")
+            XCTAssertEqual(r.rowBranch, [.labelFixed, .volumeProportional, .volumeProportional])
         }
     }
 
-    func testMixedPlateMovesUnanchoredOnlyThroughDenominator() {
-        // Legacy proportional weights are 90/90/90. Anchoring the cookies at
-        // 34 g must leave the two unanchored items in their 1:1 ratio, moving
-        // both only through the shared denominator (the scale total is fixed).
-        let legacy = vm.attribute(before: [cookies, apple, rice], afterVolByKey: [:], consumedMass: 158, hybrid: false)
-        let anchored = vm.attribute(before: [cookies, apple, rice], afterVolByKey: [:], consumedMass: 158, hybrid: false,
-                                    anchoredServed: [34, nil, nil], anchoredEaten: nil)
-        XCTAssertEqual(legacy.consumedMasses[1], 158.0 / 3, accuracy: 1e-9)
-        XCTAssertEqual(anchored.consumedMasses[0], 158 * 34 / 214, accuracy: 1e-9)
-        XCTAssertEqual(anchored.consumedMasses[1], 158 * 90 / 214, accuracy: 1e-9)
-        XCTAssertEqual(anchored.consumedMasses[2], anchored.consumedMasses[1], accuracy: 1e-9)
-        XCTAssertEqual(anchored.consumedMasses[1] / legacy.consumedMasses[1], 270.0 / 214, accuracy: 1e-9,
-                       "unanchored items scale by the denominator ratio only")
-        XCTAssertEqual(anchored.consumedMasses.reduce(0, +), 158, accuracy: 1e-9, "scale total untouched")
+    func testHybridRemainderUsesTheFreeRowsVolumeDifference() {
+        // Two cookies eaten by the counts (22.67 g). Of the free rows the
+        // apple reappears after the meal (1 of 2 keys → hybrid): apple ΔV
+        // 50 × 0.9 = 45, rice finished 100 × 0.9 = 90.
+        let r = vm.weightedSplit(inputs([cookies, apple, rice], after: leftovers, total: 100),
+                                 rows: [WeightedRowInput(pin: cookiePin(2))])
+        XCTAssertTrue(r.hybrid)
+        XCTAssertEqual(r.consumed[0], 2 * 34.0 / 3, accuracy: 1e-9)
+        XCTAssertEqual(r.consumed[1], (100 - 68.0 / 3) * 45 / 135, accuracy: 1e-9)
+        XCTAssertEqual(r.consumed[2], (100 - 68.0 / 3) * 90 / 135, accuracy: 1e-9)
+        XCTAssertEqual(r.consumed[1], 25.7778, accuracy: 1e-4)
+        XCTAssertEqual(r.consumed[2], 51.5556, accuracy: 1e-4)
+        XCTAssertEqual(r.rowBranch, [.labelFixed, .leftoversHybrid, .leftoversHybrid])
+    }
+
+    func testUncountedLeftoversFixAtTheVolumeFractionOfServed() {
+        // 3 cookies served, still on the plate (40 of 100 cm³ left) but the
+        // after count failed: 60% of the volume is gone → 1.8 pieces, 20.4 g.
+        let pin = ConsumedViewModel.labelPin(anchor: (34.0 / 3, "cookies", 3, nil), presentAfter: true,
+                                             afterState: .scanned, volume: 100, volumeAfter: 40)
+        XCTAssertEqual(pin?.source, .volumeFraction)
+        XCTAssertEqual(pin?.piecesEaten ?? 0, 1.8, accuracy: 1e-9)
+        XCTAssertEqual(pin?.grams ?? 0, 20.4, accuracy: 1e-9)
+        let r = vm.weightedSplit(inputs([cookies, apple], after: leftovers, total: 100),
+                                 rows: [WeightedRowInput(pin: pin.map(RowPin.label) ?? .free)])
+        XCTAssertEqual(r.consumed[0], 20.4, accuracy: 1e-9)
+        XCTAssertEqual(r.consumed[1], 79.6, accuracy: 1e-9)
+        // Zero pieces eaten is a real answer, not a fallback.
+        let none = vm.weightedSplit(inputs([cookies, apple], after: leftovers, total: 100),
+                                    rows: [WeightedRowInput(pin: cookiePin(0))])
+        XCTAssertEqual(none.consumed[0], 0, accuracy: 1e-9)
+        XCTAssertEqual(none.consumed[1], 100, accuracy: 1e-9)
+    }
+
+    func testNoPinsIsExactlyTheStandardSplit() {
+        let allLeft = [vm.canonicalKey("zz-test-cookies"): 200.0, vm.canonicalKey("zz-test-apple"): 200.0]
+        let onlyApple = [vm.canonicalKey("zz-test-apple"): 50.0]
+        let cases: [(after: [String: Double], fused: [Double]?, total: Double)] = [
+            ([:], nil, 158),
+            ([:], [75, 25], 158),
+            ([:], [0, 0], 42),
+            (leftovers, nil, 158),
+            (leftovers, [75, 25], 300),
+            (onlyApple, [75, 25], 300),     // 1 of 2 keys matched → hybrid
+            (allLeft, [75, 25], 100),       // every hybrid weight zero → proportional fallback on the fused weights
+        ]
+        let unusable = [WeightedRowInput(pin: .label(LabelPin(perPieceGrams: 10, unit: "x", piecesEaten: .nan,
+                                                               source: .counted))),
+                        WeightedRowInput(pin: .user(grams: .nan))]
+        for (i, c) in cases.enumerated() {
+            let keys = Set([cookies, apple].map { vm.canonicalKey($0.food.name) })
+            let standard = vm.attributeDetailed(before: [cookies, apple], afterVolByKey: c.after, consumedMass: c.total,
+                                                hybrid: ConsumedViewModel.wantsHybrid(beforeKeys: keys,
+                                                                                      afterVolByKey: c.after),
+                                                fusedWeights: c.fused)
+            for rows in [[], [WeightedRowInput(), WeightedRowInput()], unusable] {
+                let r = vm.weightedSplit(inputs([cookies, apple], after: c.after, total: c.total, fused: c.fused),
+                                         rows: rows)
+                XCTAssertEqual(r.consumed, standard.consumedMasses, "case \(i): masses")
+                XCTAssertEqual(r.hybrid, standard.hybrid, "case \(i): hybrid")
+                XCTAssertEqual(r.plateBranch, standard.branch, "case \(i): branch")
+                XCTAssertEqual(r.rowBranch, [standard.branch, standard.branch], "case \(i): row branches")
+                XCTAssertEqual(r.consumed.reduce(0, +), c.total, accuracy: 1e-9, "case \(i): total honoured")
+            }
+        }
+    }
+
+    func testMixedPlateFreeRowsKeepTheirRatioAndShareTheRemainder() {
+        // Standard weights are 90/90/90. Holding the cookies at 34 g leaves
+        // the other two in their 1:1 ratio, sharing 158 − 34 = 124 g.
+        let standard = vm.weightedSplit(inputs([cookies, apple, rice], total: 158), rows: [])
+        let pinned = vm.weightedSplit(inputs([cookies, apple, rice], total: 158),
+                                      rows: [WeightedRowInput(pin: cookiePin(3))])
+        XCTAssertEqual(standard.consumed[1], 158.0 / 3, accuracy: 1e-9)
+        XCTAssertEqual(pinned.consumed[0], 34, accuracy: 1e-9)
+        XCTAssertEqual(pinned.consumed[1], 62, accuracy: 1e-9)
+        XCTAssertEqual(pinned.consumed[2], 62, accuracy: 1e-9)
+        XCTAssertEqual(pinned.consumed[1] / standard.consumed[1], 1.177215, accuracy: 1e-6,
+                       "free items scale by remainder ÷ their old share only")
+        XCTAssertEqual(pinned.consumed.reduce(0, +), 158, accuracy: 1e-9, "scale total untouched")
+        XCTAssertEqual(pinned.remainder, 124, accuracy: 1e-9)
     }
 
     func testNoScaleOverlayLeavesUnanchoredItemsUntouched() {
@@ -572,6 +604,34 @@ final class MassLogFormatterTests: XCTestCase {
         XCTAssertFalse(d.anchored)
         XCTAssertEqual(d, MassDiagnostics())
     }
+
+    /// A label row held at, or rescaled from, its counted pieces — and a row
+    /// the slider set, or one the label rows left at 0 — got its grams from
+    /// somewhere other than V × prior, so final ÷ V is a real ratio.
+    func testLabelBranchesPrintARealRatio() {
+        for branch in [SplitBranch.labelFixed, .labelScaled, .noRemainder, .userSet] {
+            var d = MassDiagnostics()
+            d.anchor = "scale"
+            d.splitBranch = branch
+            XCTAssertEqual(MassLog.impliedText(finalGrams: 50, volumeCM3: 100, diagnostics: d),
+                           "0.50 g/cm³ (final/V)", "\(branch)")
+        }
+    }
+
+    func testSplitLineFields() {
+        let r = WeightedSplitResult(consumed: [74.9, 34, 49.1], served: [169, 34, 76.7],
+                                    rowBranch: [.leftoversHybrid, .labelFixed, .leftoversHybrid],
+                                    plateBranch: .leftoversHybrid, hybrid: true, warnings: [nil, nil, nil],
+                                    userGrams: 0, labelGrams: 34, remainder: 124)
+        XCTAssertEqual(MassLog.splitLine(r, total: 158),
+                       "[Split] C 158.0 · user 0.0 ×0 · label 34.0 ×1 · remainder 124.0 over 2 · hybrid Y · split leftoversHybrid")
+        let over = WeightedSplitResult(consumed: [18.9, 11.1, 0], served: [34, 20, 90],
+                                       rowBranch: [.labelScaled, .labelScaled, .noRemainder],
+                                       plateBranch: .labelScaled, hybrid: false, warnings: [nil, nil, nil],
+                                       userGrams: 0, labelGrams: 54, remainder: -24)
+        XCTAssertEqual(MassLog.splitLine(over, total: 30),
+                       "[Split] C 30.0 · user 0.0 ×0 · label 54.0 ×2 · remainder -24.0 over 1 · hybrid N · split labelScaled")
+    }
 }
 
 /// `ConsumedViewModel.massDiagnostics` — the per-item diagnostics fill that
@@ -839,5 +899,412 @@ final class AlgorithmDocWorkedExampleTests: XCTestCase {
         // 88 cm² × 9 mm × 100 × 1.2 = 95.04 cm³ of slack: 138 sits inside [69.96, 165].
         XCTAssertEqual(MealAnalyzer.slabBoundedPhotoVolume(photoVolume: 138, rawVolume: 165,
                                                            footprintCellCM2: 88, raisedM: 0.009), 138)
+    }
+
+    /// Step 8b, NEW weighted plate: the Oreo's 3 counted pieces are held at
+    /// 3 × 34/3 = 34 g; apple and granola share 158 − 34 = 124 g by their
+    /// leftovers weights (2 of 2 free keys reappear → hybrid), with the
+    /// granola on its label-serving density.
+    func testWeightedPlateR1MatchesStep8bNew() {
+        let vm = ConsumedViewModel()
+        func plate(granolaDensity: Double) -> [FoodComponentResult] {
+            [component("apple", volume: 206.1, density: 0.82),
+             component("oreo cookies", volume: 45, density: 0.90),
+             component("granola", volume: 165, density: granolaDensity)]
+        }
+        let leftovers = [vm.canonicalKey("apple"): 98.0, vm.canonicalKey("granola"): 40.0]
+        XCTAssertEqual(Set(plate(granolaDensity: 0.45).map { vm.canonicalKey($0.food.name) }).count, 3)
+        let pin = ConsumedViewModel.labelPin(anchor: (34.0 / 3, "cookies", 3, nil), presentAfter: false,
+                                             afterState: .scanned, volume: 45, volumeAfter: 0)
+        XCTAssertEqual(pin?.source, .absentAfter)
+        func rows(_ pin: LabelPin?) -> [WeightedRowInput] {
+            [WeightedRowInput(), WeightedRowInput(pin: pin.map(RowPin.label) ?? .free, labelServedGrams: 34),
+             WeightedRowInput()]
+        }
+        func split(_ density: Double, _ pin: LabelPin?) -> WeightedSplitResult {
+            vm.weightedSplit(WeightedSplitInputs(total: 158, before: plate(granolaDensity: density),
+                                                 afterVolByKey: leftovers, fusedWeights: nil, afterState: .scanned),
+                             rows: rows(pin))
+        }
+
+        let r = split(granolaServingDensity, pin)
+        XCTAssertEqual(r.consumed[0], 74.90, accuracy: 0.01, "124 × 88.642 / 146.760")
+        XCTAssertEqual(r.consumed[1], 34, accuracy: 1e-12, "3 × 11.333, exactly")
+        XCTAssertEqual(r.consumed[2], 49.10, accuracy: 0.01, "124 × 58.118 / 146.760")
+        XCTAssertEqual(r.consumed.reduce(0, +), 158, accuracy: 1e-9)
+        XCTAssertEqual(r.rowBranch, [.leftoversHybrid, .labelFixed, .leftoversHybrid])
+        XCTAssertTrue(r.hybrid)
+        XCTAssertEqual(r.served[0], 169.00, accuracy: 0.01)
+        XCTAssertEqual(r.served[1], 34.00, accuracy: 1e-12)
+        XCTAssertEqual(r.served[2], 76.72, accuracy: 0.01)
+
+        let noSwap = split(0.45, pin)
+        XCTAssertEqual(noSwap.consumed[0], 75.86, accuracy: 0.01)
+        XCTAssertEqual(noSwap.consumed[2], 48.14, accuracy: 0.01)
+
+        let four = split(granolaServingDensity,
+                         LabelPin(perPieceGrams: 34.0 / 3, unit: "cookies", piecesEaten: 4, source: .stepper))
+        XCTAssertEqual(four.consumed[0], 68.05, accuracy: 0.01)
+        XCTAssertEqual(four.consumed[1], 45.33, accuracy: 0.01)
+        XCTAssertEqual(four.consumed[2], 44.62, accuracy: 0.01)
+
+        // No pin: exactly the OLD split of the test above.
+        let old = split(0.45, nil)
+        let legacy = vm.attribute(before: plate(granolaDensity: 0.45), afterVolByKey: leftovers,
+                                  consumedMass: 158, hybrid: true)
+        XCTAssertEqual(old.consumed, legacy.consumedMasses)
+
+        // Proportional fallback (the after scan matched nothing): the free
+        // rows share 124 g by the fused masses, 163.59 : 35.49.
+        let fallback = vm.weightedSplit(
+            WeightedSplitInputs(total: 158, before: plate(granolaDensity: granolaServingDensity), afterVolByKey: [:],
+                                fusedWeights: [163.5936, 36, 35.4876], afterState: .scanned),
+            rows: rows(pin))
+        XCTAssertEqual(fallback.consumed[0], 101.90, accuracy: 0.01)
+        XCTAssertEqual(fallback.consumed[1], 34, accuracy: 1e-12)
+        XCTAssertEqual(fallback.consumed[2], 22.10, accuracy: 0.01)
+    }
+}
+
+/// Pins the claim the validation baseline rests on: on a weighted plate with
+/// no label pin, the label-split work moves no number — `weightedSplit` with
+/// every row free IS the standard split, and the fusion isolation collapses
+/// to the single fuse the 09/18 build ran.
+@MainActor
+final class AnchorGateNeutralityTests: XCTestCase {
+    private func comp(_ name: String, volume: Double) -> FoodComponentResult {
+        FoodComponentResult(
+            food: FoodIdentification(
+                name: name,
+                normalizedBoundingBox: CGRect(x: 0, y: 0, width: 1, height: 1),
+                isGranular: false),
+            volumeCM3: volume,
+            densityEntry: nil)
+    }
+
+    /// No pins — an empty row vector or every row `.free` — must leave the
+    /// standard split untouched, bit for bit, on every split branch.
+    func testNoPinsLeaveEverySplitBranchUnchanged() {
+        let vm = ConsumedViewModel()
+        let before = [comp("apple", volume: 120), comp("bagel", volume: 80)]
+        let leftovers = [vm.canonicalKey("apple"): 40.0]
+        let keys = Set(before.map { vm.canonicalKey($0.food.name) })
+
+        for (label, after, fused) in [
+            ("volumeProportional", [String: Double](), nil as [Double]?),
+            ("fusedProportional", [String: Double](), [75, 25] as [Double]?),
+            ("leftoversHybrid", leftovers, nil as [Double]?),
+        ] {
+            let hybrid = ConsumedViewModel.wantsHybrid(beforeKeys: keys, afterVolByKey: after)
+            let base = vm.attributeDetailed(before: before, afterVolByKey: after,
+                                            consumedMass: 158, hybrid: hybrid, fusedWeights: fused)
+            XCTAssertEqual(base.branch.rawValue, label)
+            for rows in [[], [WeightedRowInput(), WeightedRowInput()]] {
+                let split = vm.weightedSplit(
+                    WeightedSplitInputs(total: 158, before: before, afterVolByKey: after,
+                                        fusedWeights: fused, afterState: .scanned),
+                    rows: rows)
+                XCTAssertEqual(base.branch, split.plateBranch, "\(label): branch changed")
+                XCTAssertEqual(base.hybrid, split.hybrid, "\(label): hybrid flag changed")
+                XCTAssertEqual(base.consumedMasses.count, split.consumed.count)
+                for (i, m) in base.consumedMasses.enumerated() {
+                    XCTAssertEqual(m, split.consumed[i], accuracy: 0, "\(label): mass \(i) moved with no pins")
+                }
+            }
+        }
+    }
+
+    /// `attribute` must stay a pure pass-through of `attributeDetailed`.
+    func testAttributeIsExactlyAttributeDetailedWithoutTheBranch() {
+        let vm = ConsumedViewModel()
+        let before = [comp("apple", volume: 120), comp("bagel", volume: 80)]
+        let thin = vm.attribute(before: before, afterVolByKey: [:], consumedMass: 158, hybrid: false)
+        let full = vm.attributeDetailed(before: before, afterVolByKey: [:], consumedMass: 158, hybrid: false)
+        XCTAssertEqual(thin.consumedMasses, full.consumedMasses)
+        XCTAssertEqual(thin.hybrid, full.hybrid)
+    }
+
+    /// With no density swap, the double-fuse isolation must collapse to the
+    /// single fuse the 09/18 build ran.
+    func testFuseIsolatingDensitySwapsCollapsesWithoutASwap() {
+        let items = [
+            PhotoOnlyFusion.ItemInput(volumeCM3: 120, densityMean: 0.9,
+                                      volumeMeasured: true, llmGrams: 100, densityMax: 1.2),
+            PhotoOnlyFusion.ItemInput(volumeCM3: 45, densityMean: 0.45,
+                                      volumeMeasured: true, llmGrams: 36, densityMax: 0.8),
+        ]
+        let plain = PhotoOnlyFusion.fuse(items: items)
+
+        // nil legacy vector -> identical
+        let nilLegacy = ConsumedViewModel.fuseIsolatingDensitySwaps(items: items, legacyItems: nil)
+        // legacy identical to items -> no slot marked swapped -> identical
+        let sameLegacy = ConsumedViewModel.fuseIsolatingDensitySwaps(items: items, legacyItems: items)
+        // wrong-length legacy -> guarded, identical
+        let shortLegacy = ConsumedViewModel.fuseIsolatingDensitySwaps(items: items,
+                                                                     legacyItems: [items[0]])
+
+        for (label, out) in [("nil", nilLegacy), ("same", sameLegacy), ("short", shortLegacy)] {
+            XCTAssertEqual(out.count, plain.count, "\(label): item count changed")
+            for (i, o) in out.enumerated() {
+                XCTAssertEqual(o.massGrams, plain[i].massGrams, accuracy: 0,
+                               "\(label): mass \(i) differs from the single fuse")
+                XCTAssertEqual(o.usedLLM, plain[i].usedLLM, "\(label): usedLLM \(i) differs")
+                XCTAssertEqual(o.lowConfidence, plain[i].lowConfidence,
+                               "\(label): lowConfidence \(i) differs")
+            }
+        }
+    }
+}
+
+/// The weighted split's three cases — no label item, some, all — and its
+/// guards: the scale total always holds, label rows are exact unless the
+/// total forces a rescale, and slider grams are never rescaled. Pure inputs.
+@MainActor
+final class WeightedLabelSplitTests: XCTestCase {
+    private let vm = ConsumedViewModel()
+
+    private func comp(_ name: String, volume: Double = 100, density: Double = 0.9) -> FoodComponentResult {
+        FoodComponentResult(
+            food: FoodIdentification(name: name, normalizedBoundingBox: CGRect(x: 0, y: 0, width: 1, height: 1),
+                                     isGranular: false),
+            volumeCM3: volume,
+            densityEntry: DensityEntry(name: name, density_mean: density, density_min: density * 0.8,
+                                       density_max: density * 1.2, variance: 0.01, algorithm: "voxel", aliases: nil))
+    }
+
+    private func label(_ grams: Double, pieces: Double = 1) -> WeightedRowInput {
+        WeightedRowInput(pin: .label(LabelPin(perPieceGrams: grams / max(pieces, 1), unit: "piece",
+                                              piecesEaten: pieces, source: .counted)))
+    }
+
+    private func split(_ before: [FoodComponentResult], _ rows: [WeightedRowInput], total: Double,
+                       after: [String: Double] = [:], fused: [Double]? = nil,
+                       state: WeightedAfterState = .scanned) -> WeightedSplitResult {
+        vm.weightedSplit(WeightedSplitInputs(total: total, before: before, afterVolByKey: after,
+                                             fusedWeights: fused, afterState: state), rows: rows)
+    }
+
+    func testWantsHybridIsTheMatchedKeyRule() {
+        XCTAssertTrue(ConsumedViewModel.wantsHybrid(beforeKeys: ["a", "b"], afterVolByKey: ["a": 1]))
+        XCTAssertFalse(ConsumedViewModel.wantsHybrid(beforeKeys: ["a", "b", "c"], afterVolByKey: ["a": 1]))
+        XCTAssertFalse(ConsumedViewModel.wantsHybrid(beforeKeys: ["a"], afterVolByKey: [:]))
+        XCTAssertFalse(ConsumedViewModel.wantsHybrid(beforeKeys: [], afterVolByKey: ["a": 1]))
+        XCTAssertTrue(ConsumedViewModel.wantsHybrid(beforeKeys: ["a"], afterVolByKey: ["a": 0]),
+                      "a key with 0 cm³ left still counts as matched")
+    }
+
+    func testHybridDecisionCountsOnlyTheFreeRowsKeys() {
+        // Two finished label items, an apple with leftovers, finished rice.
+        // Over the free rows' keys 1 of 2 matched → hybrid: apple ΔV 45,
+        // rice 90 share 158 − 62 = 96. (Over all four keys it would be 1 of
+        // 4 → proportional, 48 / 48.)
+        let before = [comp("zz-test-oreo"), comp("zz-test-chips"), comp("zz-test-apple"), comp("zz-test-rice")]
+        XCTAssertEqual(Set(before.map { vm.canonicalKey($0.food.name) }).count, 4)
+        let after = [vm.canonicalKey("zz-test-apple"): 50.0]
+        let r = split(before, [label(34), label(28)], total: 158, after: after)
+        XCTAssertTrue(r.hybrid)
+        XCTAssertEqual(r.consumed[0], 34, accuracy: 1e-9)
+        XCTAssertEqual(r.consumed[1], 28, accuracy: 1e-9)
+        XCTAssertEqual(r.consumed[2], 32, accuracy: 1e-9)
+        XCTAssertEqual(r.consumed[3], 64, accuracy: 1e-9)
+    }
+
+    func testFusedWeightsAreSubsetFromTheWholePlateFusion() {
+        let before = [comp("apple", volume: 206.1, density: 0.82), comp("oreo cookies", volume: 45),
+                      comp("granola", volume: 165, density: 0.465)]
+        let r = split(before, [WeightedRowInput(), label(34, pieces: 3), WeightedRowInput()], total: 158,
+                      fused: [163.5936, 36, 35.4876])
+        XCTAssertEqual(r.consumed[0], 101.8961, accuracy: 1e-4)
+        XCTAssertEqual(r.consumed[1], 34, accuracy: 1e-9)
+        XCTAssertEqual(r.consumed[2], 22.1039, accuracy: 1e-4)
+        XCTAssertEqual(r.rowBranch, [.fusedProportional, .labelFixed, .fusedProportional])
+    }
+
+    func testRemainderWithEveryFreeWeightZeroFallsBackLikeTheStandardSplit() {
+        // Apple and granola untouched after the meal: their leftovers
+        // weights are 0, so the 6 g the label leaves go by V × ρ.
+        let before = [comp("apple", volume: 206.1, density: 0.82), comp("oreo cookies", volume: 45),
+                      comp("granola", volume: 165, density: 0.45)]
+        let after = [vm.canonicalKey("apple"): 206.1, vm.canonicalKey("granola"): 165.0]
+        let r = split(before, [WeightedRowInput(), label(34, pieces: 3), WeightedRowInput()], total: 40, after: after)
+        XCTAssertEqual(r.consumed[0], 4.1686, accuracy: 1e-4)
+        XCTAssertEqual(r.consumed[1], 34, accuracy: 1e-9)
+        XCTAssertEqual(r.consumed[2], 1.8314, accuracy: 1e-4)
+        XCTAssertEqual(r.rowBranch[0], .volumeProportional)
+        XCTAssertFalse(r.hybrid)
+    }
+
+    func testLabelGramsAtTheScaleTotalLeaveTheRestZero() {
+        let r = split([comp("zz-test-oreo"), comp("zz-test-apple"), comp("zz-test-rice")], [label(34)], total: 34)
+        XCTAssertEqual(r.consumed, [34, 0, 0])
+        XCTAssertEqual(r.rowBranch[0], .labelFixed)
+        XCTAssertEqual(r.warnings, [nil, nil, nil])
+    }
+
+    func testOverTotalShrinksLabelRowsAndZeroesTheRest() {
+        let r = split([comp("zz-test-oreo"), comp("zz-test-chips"), comp("zz-test-apple")],
+                      [label(34), label(20)], total: 30)
+        XCTAssertEqual(r.consumed[0], 18.8889, accuracy: 1e-4)
+        XCTAssertEqual(r.consumed[1], 11.1111, accuracy: 1e-4)
+        XCTAssertEqual(r.consumed[2], 0)
+        XCTAssertEqual(r.consumed.reduce(0, +), 30, accuracy: 1e-9)
+        XCTAssertEqual(r.rowBranch, [.labelScaled, .labelScaled, .noRemainder])
+        XCTAssertEqual(r.plateBranch, .labelScaled)
+        XCTAssertNotNil(r.warnings[0])
+        XCTAssertNotNil(r.warnings[1])
+        XCTAssertNil(r.warnings[2], "the free row is not what the user should fix")
+        XCTAssertEqual(r.remainder, -24, accuracy: 1e-9)
+    }
+
+    func testAllLabelPlateScalesToTheScaleTotal() {
+        let two = [comp("zz-test-oreo"), comp("zz-test-chips")]
+        let up = split(two, [label(34), label(20)], total: 60)
+        XCTAssertEqual(up.consumed[0], 37.7778, accuracy: 1e-4)
+        XCTAssertEqual(up.consumed[1], 22.2222, accuracy: 1e-4)
+        XCTAssertEqual(up.warnings, [nil, nil], "scaling up to the scale is the all-branded rule, not an error")
+        XCTAssertEqual(up.rowBranch, [.labelScaled, .labelScaled])
+
+        let exact = split(two, [label(34), label(20)], total: 54)
+        XCTAssertEqual(exact.consumed, [34, 20])
+        XCTAssertEqual(exact.rowBranch, [.labelFixed, .labelFixed])
+
+        let down = split(two, [label(34), label(20)], total: 40)
+        XCTAssertEqual(down.consumed[0], 25.1852, accuracy: 1e-4)
+        XCTAssertEqual(down.consumed[1], 14.8148, accuracy: 1e-4)
+        XCTAssertNotNil(down.warnings[0])
+        XCTAssertNotNil(down.warnings[1])
+
+        let one = split([comp("zz-test-oreo")], [label(34)], total: 158)
+        XCTAssertEqual(one.consumed, [158])
+    }
+
+    func testAllLabelNothingEatenSplitsByServedLabelGrams() {
+        let two = [comp("zz-test-oreo"), comp("zz-test-chips")]
+        let zero = { (served: Double?) in
+            WeightedRowInput(pin: .label(LabelPin(perPieceGrams: 10, unit: "piece", piecesEaten: 0, source: .counted)),
+                             labelServedGrams: served)
+        }
+        let r = split(two, [zero(34), zero(20)], total: 10)
+        XCTAssertEqual(r.consumed[0], 6.2963, accuracy: 1e-4)
+        XCTAssertEqual(r.consumed[1], 3.7037, accuracy: 1e-4)
+        XCTAssertNotNil(r.warnings[0])
+        XCTAssertNotNil(r.warnings[1])
+        let noServed = split(two, [zero(nil), zero(nil)], total: 10)
+        XCTAssertEqual(noServed.consumed, [5, 5])
+    }
+
+    func testUserPinsAreNeverRescaled() {
+        let three = [comp("zz-test-apple"), comp("zz-test-oreo"), comp("zz-test-rice")]
+        let user = WeightedRowInput(pin: .user(grams: 100))
+        let r = split(three, [user, label(34), WeightedRowInput()], total: 158)
+        XCTAssertEqual(r.consumed, [100, 34, 24])
+        XCTAssertEqual(r.rowBranch, [.userSet, .labelFixed, .volumeProportional])
+
+        let tight = split(three, [user, label(34), WeightedRowInput()], total: 120)
+        XCTAssertEqual(tight.consumed[0], 100)
+        XCTAssertEqual(tight.consumed[1], 20, accuracy: 1e-9)
+        XCTAssertEqual(tight.consumed[2], 0)
+        XCTAssertNotNil(tight.warnings[1])
+        XCTAssertNil(tight.warnings[0])
+
+        let noFree = split(Array(three.prefix(2)), [user, label(34)], total: 158)
+        XCTAssertEqual(noFree.consumed[0], 100)
+        XCTAssertEqual(noFree.consumed[1], 58, accuracy: 1e-9)
+        XCTAssertEqual(noFree.rowBranch, [.userSet, .labelScaled])
+
+        let over = split([three[0], three[2]], [WeightedRowInput(pin: .user(grams: 200)), WeightedRowInput()],
+                         total: 158)
+        XCTAssertEqual(over.consumed, [158, 0])
+        XCTAssertNotNil(over.warnings[0])
+        XCTAssertEqual(over.consumed.reduce(0, +), 158, accuracy: 1e-9)
+    }
+
+    func testUnusablePinsFallBackToTheStandardSplit() {
+        let two = [comp("zz-test-oreo"), comp("zz-test-apple")]
+        let standard = split(two, [], total: 158)
+        for pin in [
+            RowPin.label(LabelPin(perPieceGrams: 10, unit: "x", piecesEaten: .nan, source: .counted)),
+            .label(LabelPin(perPieceGrams: 0, unit: "x", piecesEaten: 3, source: .counted)),
+            .label(LabelPin(perPieceGrams: 10, unit: "x", piecesEaten: -1, source: .counted)),
+            .label(LabelPin(perPieceGrams: .infinity, unit: "x", piecesEaten: 1, source: .counted)),
+            .user(grams: .nan),
+        ] {
+            let r = split(two, [WeightedRowInput(pin: pin)], total: 158)
+            XCTAssertEqual(r.consumed, standard.consumed, "\(pin)")
+            XCTAssertEqual(r.plateBranch, standard.plateBranch, "\(pin)")
+        }
+        let negative = split(two, [WeightedRowInput(pin: .user(grams: -5))], total: 158)
+        XCTAssertEqual(negative.consumed, [0, 158])
+    }
+
+    func testServedRules() {
+        let before = [comp("zz-test-apple", volume: 206.1, density: 0.82), comp("zz-test-oreo", volume: 45)]
+        let after = [vm.canonicalKey("zz-test-apple"): 98.0]
+        let rows = [WeightedRowInput(), WeightedRowInput(pin: .free, labelServedGrams: 34)]
+        let scanned = split(before, rows, total: 158, after: after)
+        XCTAssertEqual(scanned.served[0], 206.1 * 0.82, "volume × prior, bit for bit")
+        XCTAssertEqual(scanned.served[1], 34, "the label's count × grams per piece")
+        for state in [WeightedAfterState.declaredFinished, .scanned] {
+            let finished = split(before, rows, total: 158, after: state == .scanned ? [:] : after, state: state)
+            XCTAssertEqual(finished.served, finished.consumed, "\(state): a finished plate has no leftovers")
+        }
+        let failed = split(before, rows, total: 158, after: [:], state: .scanFailed)
+        XCTAssertEqual(failed.served[0], 206.1 * 0.82, "a failed after scan is not a finished plate")
+    }
+
+    func testLabelPinRulesTable() {
+        let a = (perPiece: 10.0, unit: "piece", before: 3.0, after: nil as Double?)
+        func pin(_ anchor: (perPiece: Double, unit: String, before: Double, after: Double?) = a,
+                 present: Bool = true, state: WeightedAfterState = .scanned,
+                 v: Double = 100, va: Double = 40) -> LabelPin? {
+            ConsumedViewModel.labelPin(anchor: anchor, presentAfter: present, afterState: state,
+                                       volume: v, volumeAfter: va)
+        }
+        XCTAssertEqual(pin(state: .declaredFinished)?.piecesEaten, 3)
+        XCTAssertEqual(pin(state: .declaredFinished)?.source, .declaredFinished)
+        XCTAssertNil(pin(state: .scanFailed), "no after volumes: nothing says what was left")
+        XCTAssertEqual(pin(present: false)?.piecesEaten, 3)
+        XCTAssertEqual(pin(present: false)?.source, .absentAfter)
+        XCTAssertEqual(pin((10, "piece", 3, 1))?.piecesEaten, 2)
+        XCTAssertEqual(pin((10, "piece", 3, 1))?.source, .counted)
+        XCTAssertEqual(pin((10, "piece", 3, 5))?.piecesEaten, 0, "more left than served is none eaten")
+        XCTAssertEqual(pin()?.piecesEaten ?? 0, 1.8, accuracy: 1e-12)
+        XCTAssertEqual(pin()?.source, .volumeFraction)
+        XCTAssertNil(pin(v: 0))
+        XCTAssertNil(pin(va: .nan))
+        XCTAssertEqual(pin(va: 150)?.piecesEaten, 0)
+        XCTAssertEqual(pin((10, "piece", 3, .nan))?.source, .volumeFraction, "a non-finite count is uncounted")
+        XCTAssertNil(pin((0, "piece", 3, nil)))
+        XCTAssertNil(pin((10, "piece", 0, nil)))
+    }
+
+    func testWeightedSplitAlwaysHonoursTheScaleTotal() {
+        let three = [comp("zz-test-oreo"), comp("zz-test-apple"), comp("zz-test-rice")]
+        let after = [vm.canonicalKey("zz-test-apple"): 50.0, vm.canonicalKey("zz-test-rice"): 100.0]
+        let free = WeightedRowInput()
+        let rowSets: [[WeightedRowInput]] = [
+            [], [free, free, free], [label(34), free, free], [free, label(20), free], [label(200), free, free],
+            [label(34), label(28), free], [label(34), label(28), label(10)],
+            [label(0, pieces: 0), label(0, pieces: 0), label(0, pieces: 0)],
+            [WeightedRowInput(pin: .label(LabelPin(perPieceGrams: 10, unit: "x", piecesEaten: .nan, source: .counted))),
+             free, free],
+            [WeightedRowInput(pin: .user(grams: 100)), free, free],
+            [WeightedRowInput(pin: .user(grams: 100)), label(34), free],
+            [WeightedRowInput(pin: .user(grams: 200)), free, free],
+            [WeightedRowInput(pin: .user(grams: .nan)), free, free],
+            [WeightedRowInput(pin: .user(grams: 50)), WeightedRowInput(pin: .user(grams: 50)),
+             WeightedRowInput(pin: .user(grams: 50))],
+        ]
+        for afterVolumes in [[:], after] {
+            for fused in [nil, [75, 25, 10]] as [[Double]?] {
+                for (k, rows) in rowSets.enumerated() {
+                    let r = split(three, rows, total: 158, after: afterVolumes, fused: fused)
+                    XCTAssertEqual(r.consumed.reduce(0, +), 158, accuracy: 1e-9, "rows \(k)")
+                    XCTAssertTrue(r.consumed.allSatisfy { $0.isFinite && $0 >= 0 }, "rows \(k)")
+                    XCTAssertTrue(r.served.allSatisfy { $0.isFinite && $0 >= 0 }, "rows \(k)")
+                    XCTAssertEqual(r.rowBranch.count, 3)
+                }
+            }
+        }
     }
 }

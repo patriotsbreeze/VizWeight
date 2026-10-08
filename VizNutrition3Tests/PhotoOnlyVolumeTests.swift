@@ -325,18 +325,13 @@ final class SplitBranchTests: XCTestCase {
         let after = [keyA: 40.0]
         for hybrid in [false, true] {
             for fused in [nil, [75, 25], [0, 0], [75]] as [[Double]?] {
-                for anchored in [nil, [34, nil]] as [[Double?]?] {
-                    let eaten: [Double?]? = anchored == nil ? nil : [20, nil]
-                    let detailed = vm.attributeDetailed(before: before, afterVolByKey: after, consumedMass: 158,
-                                                        hybrid: hybrid, fusedWeights: fused,
-                                                        anchoredServed: anchored, anchoredEaten: eaten)
-                    let wrapped = vm.attribute(before: before, afterVolByKey: after, consumedMass: 158,
-                                               hybrid: hybrid, fusedWeights: fused,
-                                               anchoredServed: anchored, anchoredEaten: eaten)
-                    XCTAssertEqual(wrapped.consumedMasses, detailed.consumedMasses, "hybrid \(hybrid) fused \(String(describing: fused))")
-                    XCTAssertEqual(wrapped.hybrid, detailed.hybrid)
-                    XCTAssertEqual(wrapped.consumedMasses.reduce(0, +), 158, accuracy: 1e-9, "the scale total is always honoured")
-                }
+                let detailed = vm.attributeDetailed(before: before, afterVolByKey: after, consumedMass: 158,
+                                                    hybrid: hybrid, fusedWeights: fused)
+                let wrapped = vm.attribute(before: before, afterVolByKey: after, consumedMass: 158,
+                                           hybrid: hybrid, fusedWeights: fused)
+                XCTAssertEqual(wrapped.consumedMasses, detailed.consumedMasses, "hybrid \(hybrid) fused \(String(describing: fused))")
+                XCTAssertEqual(wrapped.hybrid, detailed.hybrid)
+                XCTAssertEqual(wrapped.consumedMasses.reduce(0, +), 158, accuracy: 1e-9, "the scale total is always honoured")
             }
         }
     }

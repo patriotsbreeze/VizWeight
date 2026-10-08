@@ -6,9 +6,9 @@ How the app turns a LiDAR scan of a plate into "grams eaten per food" and the ca
 
 Conventions used throughout:
 
-- **Shipping path only.** Everything below describes `ConsumedViewModel.compute()` (ViewModels/ConsumedViewModel.swift:508-901), the before/after "calories consumed" flow that `HomeView` opens. `ResultsViewModel` (the single-meal flow) still compiles but no UI reaches it; it is covered only in §2.5.
-- **OLD / NEW.** OLD is the pipeline as it shipped before serving anchoring, the per-food Barcode and Label scan modes, last-write-wins overrides and the mass instrumentation (git `38294d3`). NEW is this working tree. Where a step's numbers differ the walkthrough shows both. Where they are identical only one is shown, and the "byte-identical" column in §1.5 says why.
-- **`file:line` references** are to the working tree of 2026-09-18. Line numbers rot; the symbol name beside each one does not. Seven files were rewritten by the instrumentation pass (Track D) while this document was being written — `ViewModels/ConsumedViewModel.swift`, `Services/MealAnalyzer.swift`, `Views/Consumed/ConsumedResultsView.swift`, `Views/History/MealDetailView.swift`, `ViewModels/ResultsViewModel.swift`, `Models/FoodComponent.swift` and `Models/MealEntry.swift`. Every citation into those files was re-derived symbol by symbol against the tree at 23:58 on 2026-09-18, after that pass's last edit; if it moves again, re-sweep those seven files by symbol. The symbols themselves will not change.
+- **Shipping path only.** Everything below describes `ConsumedViewModel.compute()` (ViewModels/ConsumedViewModel.swift:744-1179), the before/after "calories consumed" flow that `HomeView` opens. `ResultsViewModel` (the single-meal flow) still compiles but no UI reaches it; it is covered only in §2.5.
+- **OLD / NEW.** OLD is the pipeline as it shipped before serving anchoring, the per-food Barcode and Label scan modes, last-write-wins overrides and the mass instrumentation (git `38294d3`). NEW is this working tree: `main` at `9803d7e` plus the weighted label split (`bf444cc`, counted label items held fixed in the weighted split; `4319e3f`, the live results-screen re-split). Where step 8b says **"the previous build"** it means `main` at `9803d7e`, whose weighted split took a counted label item in as a *weight* (`604ac1d`). Where a step's numbers differ the walkthrough shows both. Where they are identical only one is shown, and the "byte-identical" column in §1.5 says why.
+- **`file:line` references** are to the working tree of 2026-09-18, except four files the weighted label split rewrote — `ViewModels/ConsumedViewModel.swift`, `Views/Consumed/ConsumedResultsView.swift`, `Views/Consumed/PortionSliderView.swift` and `Models/FoodComponent.swift` — whose citations were re-derived symbol by symbol on 2026-10-08. Line numbers rot; the symbol name beside each one does not. Seven files were rewritten by the instrumentation pass (Track D) while this document was first written — `ViewModels/ConsumedViewModel.swift`, `Services/MealAnalyzer.swift`, `Views/Consumed/ConsumedResultsView.swift`, `Views/History/MealDetailView.swift`, `ViewModels/ResultsViewModel.swift`, `Models/FoodComponent.swift` and `Models/MealEntry.swift`; every citation into those files was re-derived against the tree at 23:58 on 2026-09-18, after that pass's last edit. If one moves again, re-sweep it by symbol. The symbols themselves will not change.
 - **Units.** Volumes in cm³ (the estimators work in metres and convert once), masses in grams, densities in g/cm³, macros on a 0.1 grid.
 - Formulas are given twice: a plain-ASCII line you can paste into a calculator, and a rendered block.
 
@@ -31,15 +31,24 @@ The two identities everything else serves:
 
 ```
 no scale : consumed_i = max(0, m_before_i - m_after_i)      where m = fuse(V * rho, LLM grams)
-scale    : consumed_i = C * w_i / sum_j w_j                   where C = W_before - W_after
+scale    : C = W_before - W_after, shared three ways (step 8b, F25), with F_i = pieces eaten * grams per piece
+           no counted label item (B empty)   : consumed_i = C * w_i / sum_j w_j
+           some, the rest N, sum F <= C      : consumed_i = F_i for i in B ;  consumed_i = (C - sum F) * w_i / sum_{j in N} w_j for i in N
+           every item in B, or sum F > C     : consumed_i = C * F_i / sum F for i in B ;  0 for the rest (sum F > C warns)
 ```
 
 $$
 \text{no scale: } c_i = \max(0,\; m^{\text{before}}_i - m^{\text{after}}_i), \qquad
-\text{scale: } c_i = C \cdot \frac{w_i}{\sum_j w_j},\; C = W_{\text{before}} - W_{\text{after}}
+\text{scale: } c_i = \begin{cases}
+C\,\dfrac{w_i}{\sum_j w_j} & \mathcal B = \varnothing\\[4pt]
+F_i & i\in\mathcal B,\ \mathcal N\neq\varnothing,\ \Sigma_F \le C\\[4pt]
+(C-\Sigma_F)\,\dfrac{w_i}{\sum_{j\in\mathcal N} w_j} & i\in\mathcal N,\ \Sigma_F \le C\\[4pt]
+C\,\dfrac{F_i}{\Sigma_F} & i\in\mathcal B,\ (\mathcal N=\varnothing \lor \Sigma_F > C)\\[4pt]
+0 & i\in\mathcal N,\ \Sigma_F > C
+\end{cases},\quad C = W_{\text{before}} - W_{\text{after}}
 $$
 
-NEW in this version: when a food's nutrition comes from a **Branded row or a scanned label whose serving is countable** ("3 COOKIES (34g)"), its grams come from *pieces counted on the plate × grams per piece* instead of volume × density; when the serving is a **volume measure** ("1/2 cup (55g)") the label's own density replaces the generic prior. Both are gated so a plate with no branded/label item computes byte-identical numbers and makes no extra network call (`ServingAnchoredMass.gate`, Models/ServingSize.swift:332).
+NEW in this version: when a food's nutrition comes from a **Branded row or a scanned label whose serving is countable** ("3 COOKIES (34g)"), its grams come from *pieces counted on the plate × grams per piece* instead of volume × density; when the serving is a **volume measure** ("1/2 cup (55g)") the label's own density replaces the generic prior. On a **weighted** plate a counted label item is **held fixed** at exactly pieces eaten × grams per piece, and every other food shares what is left of the scale total by the standard split run on those foods alone; when every food is a counted label item the label grams are scaled to the total instead, and when the label grams exceed the scale total they are shrunk to it, the other foods get nothing and the label rows warn. Volume-type servings (which keep the density swap) and grams-only servings are never held; they share the remainder like any other food. On the results screen a weighted plate re-splits live when a label is scanned or the stepper or slider moves, so the headline always stays the scale reading (step 12). All of it is gated so a plate with no branded/label item computes byte-identical numbers and makes no extra network call (`ServingAnchoredMass.gate`, Models/ServingSize.swift:332), and a weighted plate with no *counted* label item takes the previous build's split call verbatim.
 
 ### 1.2 The pipeline in one screen
 
@@ -88,7 +97,9 @@ Each box names the class that owns it. Boxes 1–4 run once per frame (before an
               ▼
  ┌──────────────────────────┐
  │ 8  MASS PER FOOD         │  ConsumedViewModel.compute:  no scale → fusedConsumedMasses +
- │ served_i, consumed_i     │  anchoredConsumedMasses;  scale → attribute (hybrid | proportional)
+ │ served_i, consumed_i     │  anchoredConsumedMasses;  scale → weightedSplit: counted label items
+ │                          │  fixed (labelPin) + attribute over the rest (hybrid | proportional)
+ │                          │  | all-label rescale to C
  └────────────┬─────────────┘
               ▼
  ┌──────────────────────────┐
@@ -107,12 +118,14 @@ Each box names the class that owns it. Boxes 1–4 run once per frame (before an
  ┌──────────────────────────┐
  │ 12 CORRECTIONS           │  PortionSlider / PortionScale · ServingSize · pieces stepper
  │ slider, servings, pieces │  (ConsumedViewModel.setConsumedMass / setPiecesEaten) · rescan
- │ rescan                   │  (applyNutritionOverride → anchorAfterRescan)
+ │ rescan, re-split         │  (applyNutritionOverride → anchorAfterRescan | weightedRescan →
+ │                          │  piece count) · weighted: resplitWeightedPlate on the frozen inputs
  └────────────┬─────────────┘
               ▼
  ┌──────────────────────────┐
  │ 13 SAVE + DIAGNOSTICS    │  ConsumedResultsView.makeFoodComponent → FoodComponent, MealEntry;
- │                          │  MassDiagnostics · [Anchor] / [Mass] / [Plate] logs · MealDetailView
+ │                          │  MassDiagnostics · [Anchor] / [Split] / [Mass] / [Plate] logs ·
+ │                          │  MealDetailView
  └──────────────────────────┘
 ```
 
@@ -141,9 +154,9 @@ Assumed per-100 g profiles (realistic label / database values, again not a recor
 
 What OLD and NEW disagree on for this plate, in one line each:
 
-- **Oreo** — NEW: the serving is countable, so its grams are *3 counted cookies × 11.333 g* = 34.0 g (no scale) or a 34.0 g weight in the scale split; OLD: fusion of 45 cm³ × 0.90 with the 36 g LLM guess.
-- **Granola** — NEW: "1/2 cup (55g)" implies ρ = 55 ÷ (0.5 × 236.588) = 0.465 g/cm³, which replaces the curated 0.45 on both frames; OLD: 0.45.
-- **Apple** — identical in both, by construction (§1.4 step 7 and step 8).
+- **Oreo** — NEW: the serving is countable, so its grams are *3 counted cookies × 11.333 g* = 34.0 g — on the no-scale plate, and on the weighted plate too, where the 34.0 g is held fixed out of C and apple + granola share the remaining 158 − 34 = 124 g; OLD: fusion of 45 cm³ × 0.90 with the 36 g LLM guess (no scale), or a 40.5 g weight in the scale split.
+- **Granola** — NEW: "1/2 cup (55g)" implies ρ = 55 ÷ (0.5 × 236.588) = 0.465 g/cm³, which replaces the curated 0.45 on both frames; OLD: 0.45. A volume-type serving is never held fixed: on the weighted plate the granola stays a free food and only its density changes.
+- **Apple** — identical in both on the no-scale plate, by construction (§1.4 step 7 and step 8a). On the weighted plate its weight is unchanged, but its grams move 75.54 → 74.90 through the remainder it shares with the granola (step 8b).
 
 ### 1.4 The steps
 
@@ -188,7 +201,7 @@ $$
 \text{winner} = \begin{cases} \ell & \text{if } \ell = \texttt{lastOverride} \text{ and present}(\ell) \\ \text{first present of } (\text{scan}, \text{suggestion}, \text{brandRow}) & \text{otherwise} \end{cases}
 $$
 
-(`effectiveOverride`, :594-608). `resolve` (:622-693) writes the winner's per-100 g profile into `override`, records it in `overrideSource`, and **always carries `labelScan`** so a losing scan can still be shown ("Not in use — your later brand pick / suggestion sets the nutrition", with a *Use* button) and re-seeded on the after card (`defaultState`, :149-). The after card is authoritative — a cleared scan or a deselected brand row sticks; the only carry-forward in `ConsumedViewModel.mergeResolution` (ViewModels/ConsumedViewModel.swift:425, the static rule; the instance method at :413 calls it) is a tapped *generic* suggestion under an unchanged name, because the card cannot always re-seed that one.
+(`effectiveOverride`, :594-608). `resolve` (:622-693) writes the winner's per-100 g profile into `override`, records it in `overrideSource`, and **always carries `labelScan`** so a losing scan can still be shown ("Not in use — your later brand pick / suggestion sets the nutrition", with a *Use* button) and re-seeded on the after card (`defaultState`, :149-). The after card is authoritative — a cleared scan or a deselected brand row sticks; the only carry-forward in `ConsumedViewModel.mergeResolution` (ViewModels/ConsumedViewModel.swift:660, the static rule; the instance method at :648 calls it) is a tapped *generic* suggestion under an unchanged name, because the card cannot always re-seed that one.
 
 Two different serving accessors come out of this (Models/FoodResolution.swift:78-101):
 
@@ -238,7 +251,7 @@ $$
 
 `onResult(outcome)` still hands back the identical `LabelScanOutcome` with the identical `NutritionPer100g`; nothing in the mass, anchor, density or storage path sees this change. `FoodConfirmView.labelScanRow` reads the same key so the summary line keeps the basis the user just approved, while the brand-row and search-suggestion subtitles stay `kcal/100 g` — those are candidates to compare against each other, and a search hit has no serving at all.
 
-On the results screen the same two buttons exist on every row (`ConsumedResultsView.swift:116-125`); a scan there goes through `applyNutritionOverride` (ViewModels/ConsumedViewModel.swift:1288-1311), which sets `overrideSource = .scan` and re-derives that row's macros from the stored grams (see step 12 for what it does to the anchor).
+On the results screen the same two buttons exist on every row (`ConsumedResultsView.swift:116-126`); a scan there goes through `applyNutritionOverride` (ViewModels/ConsumedViewModel.swift:1764-1818), which sets `overrideSource = .scan` and re-derives that row's macros from the stored grams. On a weighted plate a scan whose serving is countable then also counts that food's pieces on the stored photos and re-splits the scale total with the row held at its count (see step 12 for the rules and for what a scan does to the anchor).
 
 *Worked plate:* apple confirmed as-is (no override). The user picks the Oreo Branded row on the confirm card — `overrideSource = .brandRow`, `anchorServing = ServingSize(grams: 34, householdText: "3 COOKIES (34g)")` — and the granola Branded row, `anchorServing = ServingSize(grams: 55, householdText: "1/2 cup (55g)")`. Under OLD the same picks set the nutrition but never the mass.
 
@@ -318,7 +331,7 @@ $$
 \text{pvol} = \min\!\big(\max(V_{\text{photo}},\ \max(V_{\text{raw}} - \text{slab},\,0.1)),\ V_{\text{raw}}\big)
 $$
 
-where `footprint_cm2` counts occupied 1 cm XZ cells (`footprintAreaCM2`, :471-479) and the 1.2 is slack for tilt and grid quantisation. `pvol` is computed in **every** mode but read only by the no-scale paths (`ConsumedViewModel.volumeSelector`, ViewModels/ConsumedViewModel.swift:502-506: weighted flows read `volumeCM3`, no-scale flows read `volumeCM3PhotoOnly` when > 0).
+where `footprint_cm2` counts occupied 1 cm XZ cells (`footprintAreaCM2`, :471-479) and the 1.2 is slack for tilt and grid quantisation. `pvol` is computed in **every** mode but read only by the no-scale paths (`ConsumedViewModel.volumeSelector`, ViewModels/ConsumedViewModel.swift:738-742: weighted flows read `volumeCM3`, no-scale flows read `volumeCM3PhotoOnly` when > 0).
 
 *Worked granola:* the slice integral from the table gives V_raw = 165.0. The support ring finds the heap's contact surface 9 mm above the global plane (source `ring`); re-integrating from there gives 138.0. Footprint 88 cm² → slab = 88 × 0.009 × 100 × 1.2 = **95.04 cm³**; floor = 165.0 − 95.04 = 69.96; the clamp leaves 138.0 inside [69.96, 165.0], so **pvol = 138.0**. `volumeDebug` gains `pbase 0.012(+9mm ring) slab 95 pvol 138`. *Apple and Oreo:* raise 0 (dead zone) → pvol = V_raw (206.1, 45.0).
 
@@ -349,7 +362,7 @@ $$
 \rho_{\text{serving}} = \frac{g_{\text{serving}}}{n \cdot \mathrm{ml}(\text{unit})},\qquad 0.1 \le \rho_{\text{serving}} \le 1.4
 $$
 
-`volumeMillilitres` (:71-83) accepts cup 236.588, tbsp/tablespoon 14.787, tsp/teaspoon 4.929, ml 1, l/liter/litre 1000, pint 473.176, quart 946.353 and the one two-token form "fl oz" 29.5735; "cup dry", "cup prepared", oz and g give nil. A serving whose metric size was printed in **ml** is flagged `isVolumeDeclared` (Branded rows with `servingSizeUnit` ml/mlt, :282-288; label readings that fell back to `servingSizeML`, :295-301) and never derives a density — the ratio would be a circular 1.0. `ServingAnchoredMass.densityEntry` (:339-343) wraps the value with the same `makeEntry` band, named "<food> (label serving)", and `applyDensityOverrides` (:349-363) swaps it into `densityEntry` on **both** frames before anything reads a density (ViewModels/ConsumedViewModel.swift:582-602), appending `· ρ 0.465 (serving)` to `volumeDebug`. Duplicate keys on one plate (`skipKeys`, :560-561) are never swapped. The chain's *selection* in `MealAnalyzer` is untouched; the swap happens after `computeVolumes` returns, and `entry.algorithm` is read only for hull routing, which the top+side estimator pre-empts in both shipping modes.
+`volumeMillilitres` (:71-83) accepts cup 236.588, tbsp/tablespoon 14.787, tsp/teaspoon 4.929, ml 1, l/liter/litre 1000, pint 473.176, quart 946.353 and the one two-token form "fl oz" 29.5735; "cup dry", "cup prepared", oz and g give nil. A serving whose metric size was printed in **ml** is flagged `isVolumeDeclared` (Branded rows with `servingSizeUnit` ml/mlt, :282-288; label readings that fell back to `servingSizeML`, :295-301) and never derives a density — the ratio would be a circular 1.0. `ServingAnchoredMass.densityEntry` (:339-343) wraps the value with the same `makeEntry` band, named "<food> (label serving)", and `applyDensityOverrides` (:349-363) swaps it into `densityEntry` on **both** frames before anything reads a density (ViewModels/ConsumedViewModel.swift:819-840), appending `· ρ 0.465 (serving)` to `volumeDebug`. Duplicate keys on one plate (`skipKeys`, :797-798) are never swapped. The chain's *selection* in `MealAnalyzer` is untouched; the swap happens after `computeVolumes` returns, and `entry.algorithm` is read only for hull routing, which the top+side estimator pre-empts in both shipping modes.
 
 *Worked plate:*
 - Apple → exact name hit on curated `apple`: **0.82**, band [0.75, 0.92], σ 0.03.
@@ -361,9 +374,9 @@ $$
 
 Both branches call Gemini once for the before frame with every item's name and bbox and get grams per item (Services/PortionEstimationService.swift:37-57; temperature 0.1; answers outside 1–3000 g or with an inverted range are dropped to nil, :166-169; any failure → all nil). The prompt asks for the mass *as served, including inedible parts*. On the sentinel API key the service returns 120 g for every item (:188-192), so the pipeline is exercisable offline.
 
-**NEW — piece count**, only on anchored plates and only for items whose winning serving is countable (`pieceCounts`, ViewModels/ConsumedViewModel.swift:1245-1263; no countable item → no call). `PieceCountService` (Services/PieceCountService.swift) sends the same bbox convention and the label's own count ("count in cookies (one label serving = 3 cookies)"), accepts finite answers in 0…500 rounded to the nearest half (:78-79), aligns by index then by unclaimed name, and never throws (all nil on failure). Options: temperature 0, 1024 tokens, 15 s, one attempt (:110-114). On the sentinel key it returns the serving count itself (:103-105).
+**NEW — piece count**, only on anchored plates and only for items whose winning serving is countable (`pieceCounts`, ViewModels/ConsumedViewModel.swift:1721-1738; no countable item → no call). `PieceCountService` (Services/PieceCountService.swift) sends the same bbox convention and the label's own count ("count in cookies (one label serving = 3 cookies)"), accepts finite answers in 0…500 rounded to the nearest half (:78-79), aligns by index then by unclaimed name, and never throws (all nil on failure). Options: temperature 0, 1024 tokens, 15 s, one attempt (:110-114). On the sentinel key it returns the serving count itself (:103-105).
 
-Timing (ViewModels/ConsumedViewModel.swift:628-634): the before-frame portion call and the before-frame count are awaited at one shared point after the density swap; the after-frame count runs beside the after-volume sums for **both** branches (:610-620); the after-frame *portion* call is no-scale only (:759). A weighted plate with no branded/label item therefore makes zero extra calls; a weighted plate with one makes exactly one extra call per frame.
+Timing (ViewModels/ConsumedViewModel.swift:865-871): the before-frame portion call and the before-frame count are awaited at one shared point after the density swap; the after-frame count runs beside the after-volume sums for **both** branches (:847-857); the after-frame *portion* call is no-scale only (:1013). A weighted plate with no branded/label item therefore makes zero extra calls; a weighted plate with one makes exactly one extra call per frame in `compute()`. NEW: a label or barcode scanned on a weighted results row whose serving is countable adds one more call per frame, for that food alone — the before frame always, the after frame only when the after scan ran and still shows that food (`launchLabelCount`, :1900-1923; same `pieceCounts` prompt). No-scale results rows never count.
 
 A serving is **countable** (`isCountable`, Models/ServingSize.swift:103-115) when its count is a whole number ≥ 1, no token of its unit is a measure word, and the original household text's parenthetical (lowercased — FDC stores "1 PACKAGE (2 BARS)") contains no count of a non-metric unit (`nonMetricCountPattern`, :119). So "3 COOKIES (34g)" is countable, "1 cup (245g)" is a measure, "1 PACKAGE (2 BARS)" is rejected.
 
@@ -371,7 +384,7 @@ A serving is **countable** (`isCountable`, Models/ServingSize.swift:103-115) whe
 
 #### Step 7 — Fusion (`PhotoOnlyFusion.fuse` through `ConsumedViewModel.fuseIsolatingDensitySwaps`)
 
-Constants (Algorithms/PhotoOnlyFusion.swift:41-46): `sigmaLLM` 0.33, `sigmaGeomGood` 0.10, `sigmaGeomBad` 0.60, `gateLow` 0.6, `gateHigh` 1.6, `biasVolumeFloor` 0.2. Inputs per item: the **pvol** volume (both branches use `volumeSelector(usesScale: false)` for fusion, :690 and :748), ρ, ρ_max, `volumeMeasured`, LLM grams.
+Constants (Algorithms/PhotoOnlyFusion.swift:41-46): `sigmaLLM` 0.33, `sigmaGeomGood` 0.10, `sigmaGeomBad` 0.60, `gateLow` 0.6, `gateHigh` 1.6, `biasVolumeFloor` 0.2. Inputs per item: the **pvol** volume (both branches use `volumeSelector(usesScale: false)` for fusion, ViewModels/ConsumedViewModel.swift:935 and :1003), ρ, ρ_max, `volumeMeasured`, LLM grams.
 
 **Stage 1 — shared base-plane bias** (:85-91): over items with a measured volume and a positive LLM guess,
 
@@ -412,23 +425,23 @@ $$
 
 Plausibility never fires: llm/V' is 0.746, 0.900 and 0.226 against ρ_max 0.92, 1.20 and 0.60.
 
-**NEW — the isolation rule.** Fusion is not per item: the bias is the plate-wide minimum δ, so swapping one item's ρ can move every other item's fused mass (a "1 cup (30g)" swap in the unit test lifts two untouched neighbours from 80 → 89.1 g and 124.6 → 133.7 g). To keep the mixed-plate rule — *unanchored items are byte-identical to the unanchored plate* — the frame is fused **twice** (`fuseIsolatingDensitySwaps`, ViewModels/ConsumedViewModel.swift:1088-1099): once with the swapped priors, once with the chain's originals; a swapped item takes its value from the swapped plate and every other item from the untouched one. An unanchored plate passes `legacyItems == nil` and makes exactly one `fuse` call — the pre-anchor path.
+**NEW — the isolation rule.** Fusion is not per item: the bias is the plate-wide minimum δ, so swapping one item's ρ can move every other item's fused mass (a "1 cup (30g)" swap in the unit test lifts two untouched neighbours from 80 → 89.1 g and 124.6 → 133.7 g). To keep the mixed-plate rule — *unanchored items are byte-identical to the unanchored plate* — the frame is fused **twice** (`fuseIsolatingDensitySwaps`, ViewModels/ConsumedViewModel.swift:1564-1576): once with the swapped priors, once with the chain's originals; a swapped item takes its value from the swapped plate and every other item from the untouched one. An unanchored plate passes `legacyItems == nil` and makes exactly one `fuse` call — the pre-anchor path.
 
 **Worked plate, before frame, NEW** (granola ρ 0.46494): δ_granola = 138.0 − 64.52 = 73.48, so the Oreo still pins the bias at 5.0; g = 133.0 × 0.46494 = 61.84, r = 2.061 (still LOW), m = exp((2.7778·4.12450 + 9.1827·3.40120)/11.9605) = **35.49**. Apple and Oreo are taken from the untouched plate: **163.59** and **36.00** — in this example the swapped plate happens to give the same values because the Oreo pins the bias either way; the rule guarantees it in general.
 
 **After frame** (apple 98 cm³ / 80 g; granola 40 cm³ / 12 g): δ = 0.439 and 13.33 (OLD) → bias 0.439. Apple: V' = 97.561, g = 80.00, r = 1.000 → **80.00**. Granola OLD: V' = 39.561, g = 17.80, r = 1.484 (in gate), m = exp((100·2.87932 + 9.1827·2.48491)/109.1827) = **17.22**. Granola NEW: g = 39.561 × 0.46494 = 18.39, r = 1.533, m = **17.74** (17.7446 exactly; 17.7466 → 17.75 if ρ is rounded to 0.465 before fusing — a pinning test should feed the exact derived value or allow ±0.01). Likewise the apple pins at **163.59**: the exact fuse output is 163.5936 at bias 5.0, not 163.58. The swap applies to the after frame too, which is why the leftover granola moves.
 
-`photoOnlyFusionState` (no-scale only, set at :799 from `fusionState(of:)`, :1156-1160): any item used the LLM → `.fused`, and `.fusedLowConfidence` if any of those was flagged (here: yes, the granola) → the results caption reads "low confidence, scan and AI portion estimates disagree".
+`photoOnlyFusionState` (no-scale only, set at :1053 from `fusionState(of:)`, :1632-1636): any item used the LLM → `.fused`, and `.fusedLowConfidence` if any of those was flagged (here: yes, the granola) → the results caption reads "low confidence, scan and AI portion estimates disagree".
 
-#### Step 8 — Mass per food (`ConsumedViewModel.compute`, `attribute`, `fusedConsumedMasses`, `anchoredConsumedMasses`)
+#### Step 8 — Mass per food (`ConsumedViewModel.compute`, `weightedSplit`, `attribute`, `fusedConsumedMasses`, `anchoredConsumedMasses`)
 
-**NEW — the anchor vectors** (:553-558, :646-668). One slot per before-item, nil = not anchored. For an item whose winner's serving is countable and whose before count is > 0 (`pieceAnchor`, Models/ServingSize.swift:368-374):
+**NEW — the anchor vectors** (ViewModels/ConsumedViewModel.swift:790-794, :883-904). One slot per before-item, nil = not anchored. For an item whose winner's serving is countable and whose before count is > 0 (`pieceAnchor`, Models/ServingSize.swift:368-374):
 
 ```
 perPiece = grams / count ;  anchoredServed = n_before * perPiece
 piecesEaten = n_before                if the key is absent from the after scan
             = max(0, n_before - n_after) if present and counted
-            = nil                     if present but uncounted   → caller falls back to its volume/fusion estimate
+            = nil                     if present but uncounted   → no scale: served × the fused eaten fraction (8a)
 anchoredEaten = piecesEaten * perPiece
 ```
 
@@ -437,11 +450,35 @@ p = \frac{g_{\text{serving}}}{n_{\text{serving}}},\quad s = n_{\text{before}}\,p
 e = \begin{cases} n_{\text{before}}\,p & \neg\text{presentAfter}\\ \max(0, n_{\text{before}} - n_{\text{after}})\,p & \text{counted}\\ \text{nil} & \text{uncounted}\end{cases}
 $$
 
-`presentAfter(key)` is one predicate shared with `itemFinished`: `!((afterVolByKey[key] ?? 0) <= 0)` (`afterScanShows`, :1125-1127). After-plate counts are summed per key like the volumes, but a key is reported **only when every segment of it was counted** (`pieceCountsByKey`, :1109-1117) — a partial sum would under-report leftovers with no warning. **Plausibility is flagged, never rejected** (`anchorPlausible`, ServingSize.swift:393-402): the warning "Piece count looks off — check the pieces stepper" appears only when the anchored grams disagree with **both** the geometry (V·ρ) and the LLM grams by more than 2.5× in either direction; with the portion call failed there is only one reference and it never flags (geometry alone is the signal the anchor exists to overrule).
+**NEW — pieces eaten on a weighted plate** (`labelPin`, :1281-1308, called per anchored row at :961-967). The weighted split holds a row at F_i = pieces eaten × p, and has to know the pieces in every after-plate state, not only the counted ones:
 
-*Worked Oreo:* perPiece = 34/3 = **11.333 g**; anchoredServed = 3 × 11.333 = **34.0**; absent from the after scan → piecesEaten = 3 → anchoredEaten = **34.0**. Plausibility: 34.0 vs geometry 45 × 0.90 = 40.5 (ratio 0.84) and LLM 36 (0.94) → plausible, no warning.
+| After-plate state | Pieces eaten (`PieceSource`) |
+|---|---|
+| Declared finished ("I ate everything") | n_before (`.declaredFinished`) |
+| After scan taken but its volumes could not be computed | **none — the row is not fixed** and shares the remainder like any other food |
+| Scanned, key absent | n_before (`.absentAfter`) |
+| Scanned, present, every after segment counted | max(0, n_before − n_after) (`.counted`) |
+| Scanned, present but uncounted | n_before × clamp((V − V_after)/V, 0, 1) (`.volumeFraction`); V ≤ 0 or a non-finite value → not fixed |
 
-##### 8a — No scale (`.photoOnly`, :743-800)
+```
+pieces = n_before                                  declared finished, or scanned and absent
+       = nil                                       after scan failed            (row stays free)
+       = max(0, n_before - n_after)                scanned, present, counted
+       = n_before * clamp((V - Vafter) / V, 0, 1)  scanned, present, uncounted  (V <= 0 or non-finite → nil)
+F_i = pieces * perPiece
+```
+
+$$
+F_i = p\cdot\begin{cases} n_{\text{before}} & \text{finished or absent}\\ \max(0, n_{\text{before}} - n_{\text{after}}) & \text{counted}\\ n_{\text{before}}\operatorname{clamp}\!\big((V_i - V^{\text{after}}_i)/V_i,\,0,\,1\big) & \text{uncounted}\\ \text{none (free row)} & \text{after scan failed}\end{cases}
+$$
+
+A failed after scan is *not* "absent": with no after volumes at all nothing says what was left, so the count holds nothing. The uncounted rule is the no-scale path's eaten fraction (8a) taken in volume space, on the legacy V_raw the weighted path reads.
+
+`presentAfter(key)` is one predicate shared with `itemFinished`: `!((afterVolByKey[key] ?? 0) <= 0)` (`afterScanShows`, :1601-1603). After-plate counts are summed per key like the volumes, but a key is reported **only when every segment of it was counted** (`pieceCountsByKey`, :1585-1593) — a partial sum would under-report leftovers with no warning. **Plausibility is flagged, never rejected** (`anchorPlausible`, ServingSize.swift:393-402): the warning "Piece count looks off — check the pieces stepper" appears only when the anchored grams disagree with **both** the geometry (V·ρ) and the LLM grams by more than 2.5× in either direction; with the portion call failed there is only one reference and it never flags (geometry alone is the signal the anchor exists to overrule).
+
+*Worked Oreo:* perPiece = 34/3 = **11.333 g**; anchoredServed = 3 × 11.333 = **34.0**; absent from the after scan → piecesEaten = 3 → anchoredEaten = **34.0**, and on the weighted plate `labelPin` gives 3 pieces (`.absentAfter`), F = **34.0**. Plausibility: 34.0 vs geometry 45 × 0.90 = 40.5 (ratio 0.84) and LLM 36 (0.94) → plausible, no warning.
+
+##### 8a — No scale (`.photoOnly`, :997-1054)
 
 ```
 fusedServed_i   = m_before_i
@@ -456,7 +493,7 @@ c^{\text{fused}}_i = \max\!\big(0,\ m^{\text{before}}_i - \textstyle\sum_{k(j)=k
 c_i = \begin{cases} e_i & \text{anchored, counted}\\ s_i \cdot \operatorname{clamp}(c^{\text{fused}}_i / m^{\text{before}}_i, 0, 1) & \text{anchored, uncounted}\\ c^{\text{fused}}_i & \text{unanchored}\end{cases}
 $$
 
-(`fusedConsumedMasses` :1027-1036, `anchoredConsumedMasses` :1044-1063; the fraction is guarded against a zero or non-finite fused served mass). Mass-space differencing is deliberate: the LLM anchor corrects each frame *before* the subtraction, because base-plane errors do not cancel between two independent captures.
+(`fusedConsumedMasses` :1500-1509, `anchoredConsumedMasses` :1517-1537; the fraction is guarded against a zero or non-finite fused served mass). Mass-space differencing is deliberate: the LLM anchor corrects each frame *before* the subtraction, because base-plane errors do not cancel between two independent captures.
 
 | Item | OLD served | OLD consumed | NEW served | NEW consumed |
 |---|---|---|---|---|
@@ -469,37 +506,65 @@ Every cell is the rounded display of an exactly computed value — the NEW grano
 
 Device log, NEW: `[Anchor] oreo cookies: before 3.0 × 11.33 g cookies, after - → consumed 34.0 g (fused was 36.0 g)`.
 
-##### 8b — With a scale (`.topOblique`, :682-742)
+##### 8b — With a scale (`.topOblique`, :927-996)
 
-The scale sets the total exactly: C = 660 − 502 = **158 g**. `attribute` (:911-926, a thin wrapper over `attributeDetailed`, :933-1002, which also reports the split branch that ran) splits it by weights:
+The scale sets the total exactly: C = 660 − 502 = **158 g**. NEW shares it with `weightedSplit` (:1340-1477), a pure function that `compute()` and every results-screen re-split (step 12) call on the same frozen inputs. Each row is one of two kinds:
+
+- a **label row** (set 𝓑): its winning serving is countable, its key is not duplicated on the plate, the before photo was counted and `labelPin` knows the pieces eaten (the table above). It is held at **F_i = pieces eaten × grams per piece**.
+- a **free row** (set 𝓝): everything else — generic foods, volume-type servings (they keep step 5's density swap and nothing more), grams-only servings, uncounted items, an item whose after scan failed, a duplicated key.
+
+The free rows go through the **standard split** — the pre-existing arithmetic of `attribute` (:1189-1200, a thin wrapper over `attributeDetailed`, :1208-1260, which also reports the branch that ran), run on the free rows only:
 
 ```
-hybrid (used when >= 50% of before keys match an after key and the after scan is non-empty):
-    w_i = anchoredEaten_i ?? max(0, V_i - min(Vafter_i, 1.2 V_i)) * rho_i          (legacy V_raw, not pvol)
-    if sum w == 0 → fall back to proportional
-proportional:
-    w_i = fusedWeights_i (fused masses, when any item used the LLM and the sum > 0) else V_i * rho_i
-    then w_i = anchoredServed_i where anchored
-consumed_i = C * w_i / sum w ;  all-zero weights → C / n each
+C   = W_before − W_after                 scale total (> 0)
+F_i = piecesEaten_i × gramsPerPiece_i    countable label serving ("3 cookies (34g)") with a photo/stepper count
+B   = rows with F_i ;  N = every other row (generic foods, volume-type or grams-only servings, uncounted, after scan failed, duplicate key) ;  SF = Σ_{i∈B} F_i
+standard(S, T): the pre-existing split, run on rows S only
+    hybrid = (≥ 50% of S's keys appear in the after scan) and the after scan is non-empty
+    w_i = hybrid ? max(0, V_i − min(Vafter_i, 1.2·V_i))·ρ_i   (all zero → proportional)          (legacy V_raw, not pvol)
+                 : fused_i (Σ_S fused > 0) else V_i·ρ_i
+    c_i = T·w_i / Σ_S w        (Σ_S w = 0 → T/|S| each)
+NO BRANDED    B = ∅          : c = standard(all, C)                          byte-identical to the previous build
+SOME BRANDED  B ≠ ∅, N ≠ ∅
+              SF ≤ C         : c_i = F_i (i∈B) ;  c_N = standard(N, C − SF)
+              SF > C         : c_i = C·F_i/SF (i∈B) ; c_i = 0 (i∈N) ; warn → "check the pieces stepper"
+ALL BRANDED   N = ∅
+              SF > 0         : c_i = C·F_i/SF        (SF = C → F_i exactly ; SF > C → warn)
+              SF = 0         : c_i = C·s_i/Σs,  s_i = n_before·gramsPerPiece  (Σs = 0 → C/|B|) ; warn
+Results screen: slider grams U are taken off the top — T = C − ΣU replaces C above; U rows never rescale.
+served_i = plateFinished ? c_i : (labelServed_i ?? V_i·ρ_i)
 ```
 
 $$
-w^{\text{hyb}}_i = e_i \;\text{if anchored, else}\; \max\!\big(0,\ V_i - \min(V^{\text{after}}_i, 1.2V_i)\big)\rho_i,\qquad
-c_i = C\,\frac{w_i}{\sum_j w_j}
+c_i=\begin{cases}
+C\,\dfrac{w_i}{\sum_{j} w_j} & \mathcal B=\varnothing\\[4pt]
+F_i & i\in\mathcal B,\ \mathcal N\neq\varnothing,\ \Sigma_F\le C\\[4pt]
+(C-\Sigma_F)\,\dfrac{w_i}{\sum_{j\in\mathcal N} w_j} & i\in\mathcal N,\ \Sigma_F\le C\\[4pt]
+C\,\dfrac{F_i}{\Sigma_F} & i\in\mathcal B,\ (\mathcal N=\varnothing\ \lor\ \Sigma_F>C),\ \Sigma_F>0\\[4pt]
+0 & i\in\mathcal N,\ \Sigma_F>C
+\end{cases}\qquad \Sigma_F=\sum_{i\in\mathcal B}F_i,\quad w \text{ from } \mathrm{standard}(\mathcal N)
 $$
 
-The overlays *assign* rather than multiply, so all-nil anchor vectors take the identical legacy path (pinned by `testLegacyAttributeIsByteIdenticalWithoutAnchors`). The fused masses are still computed on weighted plates (:688-703) but only the proportional path reads them; here the hybrid path wins (2 of 3 keys matched).
+with T = C − ΣU in place of C once the user has set grams with the slider. The fine print, all in `weightedSplit`:
+
+- **No label row** runs `attributeDetailed` over every row with the whole total and `wantsHybrid` (:1266-1270) over every key — the previous build's call with the previous build's arguments, so the numbers are byte-identical and no extra call is made (pinned by `AnchorGateNeutralityTests`).
+- **Some label rows:** the hybrid test counts **only the free rows' keys**, and the fused weights are the whole-plate fusion sliced to the free rows (the fusion still runs on weighted plates, :934-947; only the proportional path reads it). Σ_F = C exactly leaves the free rows 0 g with no warning; a remainder whose free weights are all zero falls back exactly as the standard split does (proportional, then T/|𝓝|).
+- **Over the total** (Σ_F > T with free rows present) shrinks the label rows to T in proportion and gives the free rows 0 (`SplitBranch.noRemainder`); every label row warns "Counted pieces add up to X g, more than the Y g the scale leaves for them — check the pieces stepper" (to 0.1 g). There is no tolerance beyond floating-point rounding: 1 g over is over.
+- **Every row a label row:** the label grams are scaled to T whichever way (`.labelScaled`; Σ_F = T is reported `.labelFixed`); scaling *up* is the rule, not an error, so only Σ_F > T warns. If the counts say nothing was eaten (Σ_F = 0) the rows share T by their served label grams, with "The piece counts say nothing was eaten, but the scale measured X g — check the pieces stepper". A plate whose only food is a label item therefore takes C, whatever the count.
+- **Slider grams** (step 12) come off the top and are never rescaled. The view model's clamp and lock keep ΣU ≤ C and at least one non-slider row; should either fail, the slider rows are scaled to C (with a warning unless they already summed to it) and the others get 0 — so the rows always sum to C (`testWeightedSplitAlwaysHonoursTheScaleTotal`).
+
+**Worked plate.** The Oreo is the one label row (absent from the after scan → 3 pieces eaten); apple and granola are free. Both free keys reappear in the after scan, so the remainder is split by the leftovers hybrid (2 of 2 free keys; OLD's test was 2 of 3 keys):
 
 | Item | OLD weight | OLD consumed | NEW weight | NEW consumed |
 |---|---|---|---|---|
-| Apple | (206.1 − 98) × 0.82 = 88.642 | 158 × 88.642 / 185.392 = **75.54** | 88.642 (unchanged) | 158 × 88.642 / 180.760 = **77.48** |
-| Oreo | (45 − 0) × 0.90 = 40.500 | **34.52** | **34.000** (3 pieces eaten) | **29.72** |
-| Granola | (165 − 40) × 0.45 = 56.250 | **47.94** | (165 − 40) × 0.46494 = 58.118 | **50.80** |
-| Σ weights / Σ consumed | 185.392 | 158.00 | 180.760 | 158.00 |
+| Apple | (206.1 − 98) × 0.82 = 88.642 | 158 × 88.642 / 185.392 = **75.54** | 88.642 (free) | 124 × 88.642 / 146.760 = **74.90** |
+| Oreo | (45 − 0) × 0.90 = 40.500 | **34.52** | fixed: 3 × 11.333 = **34.000** (label row) | **34.00** |
+| Granola | (165 − 40) × 0.45 = 56.250 | **47.94** | (165 − 40) × 0.46494 = 58.118 (free) | 124 × 58.118 / 146.760 = **49.10** |
+| Σ | Σw 185.392 | 158.00 | Σ_F 34.000 · R = 158 − 34 = 124 · Σ_𝓝 w 146.760 | 158.00 |
 
-**The shared-denominator note.** The Oreo's anchor enters the weighted split as a *weight* of 34.0 g, not as its final grams: the scale total is honoured, so it lands at 29.72 g. The apple's own weight did not change, yet its grams moved 75.54 → 77.48 (+2.6%) purely because Σw fell from 185.39 to 180.76. That is the mixed-plate criterion: on a weighted plate an unanchored item may move only through the shared denominator; on a no-scale plate it may not move at all.
+**The remainder note.** The Oreo keeps exactly its counted 34.00 g, and the scale total is honoured by the free rows alone: they share R = C − Σ_F = 124 g in their own ratio, apple : granola = 88.642 : 58.118, which no count can change. The apple's weight is the OLD one, yet its grams move 75.54 → 74.90 — through the smaller remainder and the granola's swapped density, never through a weight of the Oreo's. Without the density swap the free rows would get 75.86 / 48.14 (Oreo 34.00). The flip side is that a counting error now lands on the free foods gram for gram: a 4-cookie count holds the Oreo at 45.33 g and leaves 112.67 g, giving **68.05 / 45.33 / 44.62**. That is the mixed-plate criterion on a weighted plate: *free rows keep their mutual ratios and share C − ΣU − Σ_F*; on a no-scale plate they do not move at all. For comparison, the previous build (`604ac1d`'s weight overlay) fed the 34 g into Σw as a weight and gave 77.48 / 29.72 / 50.80 — the counted Oreo was never held at its count.
 
-Served masses (:725-730): when the plate is finished (declared, or the after scan ran and found nothing) served = consumed for every item; otherwise `anchoredServed_i ?? V_i × ρ_i` with the legacy volume:
+Served masses (`weightedSplit`, :1467-1472): when the plate is finished (declared, or the after scan ran and found nothing) served = consumed for every row; otherwise `labelServed_i ?? V_i × ρ_i` with the legacy volume, where labelServed = n_before × p for any row with a counted label serving (held or not):
 
 | Item | OLD served | NEW served |
 |---|---|---|
@@ -507,11 +572,18 @@ Served masses (:725-730): when the plate is finished (declared, or the after sca
 | Oreo | 45 × 0.90 = 40.50 | 34.00 |
 | Granola | 165 × 0.45 = 74.25 | 165 × 0.46494 = 76.72 |
 
-Had the after scan matched nothing (say the leftovers were re-identified under different names), the split would have been proportional by the fused masses: 158 × [163.59, 36.00, 35.22]/234.81 = 110.08 / 24.22 / 23.70 under OLD.
+Had the after scan matched nothing (say the leftovers were re-identified under different names), the split would have been proportional by the fused masses: 158 × [163.59, 36.00, 35.22]/234.81 = 110.08 / 24.22 / 23.70 under OLD. Under NEW the Oreo is still held (it is absent either way) and only the free rows go proportional, by their slice of the fused masses: 124 × [163.59, 35.49] / 199.08 = **101.90 / 34.00 / 22.10**.
+
+Two hypothetical variations of the same plate show the other branches:
+
+- **Over the total.** Weighed 660 → 630 g (C = 30) with the same count: Σ_F = 34 > 30, so the Oreo is scaled to 30 × 34/34 = **30.00 g** (`labelScaled`), apple and granola get **0** (`noRemainder`), and the Oreo row warns "Counted pieces add up to 34 g, more than the 30 g the scale leaves for them — check the pieces stepper".
+- **Every food a label item.** Oreos (34 g counted) and chips (28 g counted) alone at C = 100: 𝓝 = ∅, so both scale to the total, 100 × 34/62 = **54.84** and 100 × 28/62 = **45.16**, with no warning. At C = 62 they keep 34 / 28 exactly; below 62 they shrink and warn.
+
+Device log, NEW: `[Anchor] oreo cookies: before 3.0 × 11.33 g cookies, after - → consumed 34.0 g (split was 34.2 g)` — on a weighted plate the comparison is the standard split with no label row, 158 × 40.5 / 187.260 on the swapped granola (`anchorLogLine`, :1542-1552) — then `[Split] C 158.0 · user 0.0 ×0 · label 34.0 ×1 · remainder 124.0 over 2 · hybrid Y · split leftoversHybrid` (`MassLog.splitLine`, :329-342; printed when the plate has an anchor, and again on every results-screen re-split except a slider move).
 
 #### Step 9 — Nutrition per 100 g (`NutritionService.fetchNutrition`, overrides)
 
-Per item (`ConsumedViewModel.nutrition(for:)`, ViewModels/ConsumedViewModel.swift:1272-1281): a `FoodResolution.override` (brand row, tapped suggestion or scan) is used as-is with the food name rewritten; otherwise `NutritionService.fetchNutrition(for:hint:)` (Services/NutritionService.swift:201-) runs two FDC searches in parallel — the generic tiers and Branded — and decides whether Branded rows may lead (`brandSignal`, :364-: an explicit hint, or a query word that appears in the Branded results' brand names and in no generic description). The deterministic generic pick is the minimum of the rank tuple (`selectBestFood`, :565-600):
+Per item (`ConsumedViewModel.nutrition(for:)`, ViewModels/ConsumedViewModel.swift:1748-1757): a `FoodResolution.override` (brand row, tapped suggestion or scan) is used as-is with the food name rewritten; otherwise `NutritionService.fetchNutrition(for:hint:)` (Services/NutritionService.swift:201-) runs two FDC searches in parallel — the generic tiers and Branded — and decides whether Branded rows may lead (`brandSignal`, :364-: an explicit hint, or a query word that appears in the Branded results' brand names and in no generic description). The deterministic generic pick is the minimum of the rank tuple (`selectBestFood`, :565-600):
 
 ```
 rank = ( headPenalty + min(noise, 1),  prepMismatch,  -specificity,  dataTypePriority,  usdaIndex )   lowest wins
@@ -523,7 +595,7 @@ $$
 \text{rank}(d) = \big(h(d) + \min(\nu(d), 1),\ \pi(d),\ -\sigma(d),\ \tau(d),\ i\big),\quad \text{pick} = \arg\min_d \text{rank}(d)\ \text{with}\ h < 2
 $$
 
-A Gemini adjudication then re-decides over the same merged list and may veto everything; a veto, no head-noun match, or two empty searches falls to a Google-grounded web search (accepted only if Atwater-plausible, `WebNutritionSearchService.swift:72`), then bundled CoFID (`lookupCoFID`, :112-148: `score = 10·overlap − 15·prepMismatch − 5·weighedWith`), then the resolver's own terminal estimate, `NutritionService.fallbackNutrition` (:699-730, reached from `webSearchOrLocalFallback` :336-341): keyword profiles, each flagged `isEstimate` — chicken/turkey 165 kcal, salmon/fish 208, beef/steak 250, rice 130, pasta/noodle 158, salad/lettuce/green 20, potato 93, bread 265, egg 155 — and only then the generic 150 kcal / 8 P / 18 C / 5 F / 2 fiber default. A parsed row at 0 kcal takes the same `fallbackNutrition` (:324-329) unless it is a Branded product that genuinely reports zero energy. That chain never throws. The separate 150/8/18/5/2 estimate in `ConsumedViewModel.nutrition(for:)` (ViewModels/ConsumedViewModel.swift:1280) is a guard, not a tier: it fires only when `fetchNutrition` itself throws (network or decoding failure), and is flagged `isEstimate` too. The cache key folds in the brand hint (:187-189).
+A Gemini adjudication then re-decides over the same merged list and may veto everything; a veto, no head-noun match, or two empty searches falls to a Google-grounded web search (accepted only if Atwater-plausible, `WebNutritionSearchService.swift:72`), then bundled CoFID (`lookupCoFID`, :112-148: `score = 10·overlap − 15·prepMismatch − 5·weighedWith`), then the resolver's own terminal estimate, `NutritionService.fallbackNutrition` (:699-730, reached from `webSearchOrLocalFallback` :336-341): keyword profiles, each flagged `isEstimate` — chicken/turkey 165 kcal, salmon/fish 208, beef/steak 250, rice 130, pasta/noodle 158, salad/lettuce/green 20, potato 93, bread 265, egg 155 — and only then the generic 150 kcal / 8 P / 18 C / 5 F / 2 fiber default. A parsed row at 0 kcal takes the same `fallbackNutrition` (:324-329) unless it is a Branded product that genuinely reports zero energy. That chain never throws. The separate 150/8/18/5/2 estimate in `ConsumedViewModel.nutrition(for:)` (ViewModels/ConsumedViewModel.swift:1756) is a guard, not a tier: it fires only when `fetchNutrition` itself throws (network or decoding failure), and is flagged `isEstimate` too. The cache key folds in the brand hint (:187-189).
 
 *Worked plate:* apple → generic leg → 171688 (SR Legacy, data-type priority 1, head noun "apple" in the description); Oreo and granola → their Branded rows' profiles (`source == .brandDB`), never the resolver.
 
@@ -541,7 +613,7 @@ $$
 \eta = \begin{cases}1 & \text{edible-basis profile or "weighed with"}\\ 1 - r_{\text{SR-28}}(\text{fdcId}) & \text{tier 1}\\ 1 - r_{\text{keyword}} & \text{tier 2}\\ 1 & \text{no row}\end{cases}
 $$
 
-(Algorithms/RefuseAdjustment.swift:152-157 and :123-144; table order is load-bearing, :60-94). Whether the discount hits the *consumed* grams depends on `itemFinished` (ViewModels/ConsumedViewModel.swift:828-829): declared finished, or the after scan ran and this key is absent. A finished item carried its refuse off the plate, so consumed is discounted; an unfinished item's before − after is already flesh-only and is not. Served is always discounted.
+(Algorithms/RefuseAdjustment.swift:152-157 and :123-144; table order is load-bearing, :60-94). Whether the discount hits the *consumed* grams depends on `itemFinished` (ViewModels/ConsumedViewModel.swift:1082-1083): declared finished, or the after scan ran and this key is absent. A finished item carried its refuse off the plate, so consumed is discounted; an unfinished item's before − after is already flesh-only and is not. Served is always discounted.
 
 *Worked plate:* apple `srRefuse[171688] = 0.10` → η = 0.90; present after → not finished → consumed macros on 100% of the grams, served macros on 90%. Oreo and granola: Brand Database → η = 1.0; the Oreo is finished (absent), the granola is not — both irrelevant at η = 1.
 
@@ -558,7 +630,7 @@ M^{c} = \frac{c_i\,(\text{finished}?\,\eta:1)}{100}\,\mathbf{n}_i,\qquad M^{s} =
 \text{round}_{0.1}(\cdot)\ \text{after each op},\qquad M^{\ell} = \max(M^{s} - M^{c}, 0)
 $$
 
-(`ConsumedComponent.macros`, ViewModels/ConsumedViewModel.swift:265-271, Models/NutritionData.swift:99-108, :144-163, :168; totals `recomputeTotals` :1374-1390).
+(`ConsumedComponent.macros`, ViewModels/ConsumedViewModel.swift:439-444, Models/NutritionData.swift:99-108, :144-163, :168; totals `recomputeTotals` :2091-2107).
 
 Per-item consumed kcal and the plate totals for all four runs:
 
@@ -566,23 +638,29 @@ Per-item consumed kcal and the plate totals for all four runs:
 |---|---|---|---|---|---|---|
 | No scale, OLD | 83.59 g → 43.5 | 36.00 g → 169.4 | 18.00 g → 78.5 | **291.4 / 2.9 / 51.1 / 10.1 / 4.4** | 399.7 / 4.7 / 72.4 / 12.8 / 7.2 | 108.3 / 1.8 / 21.3 / 2.7 / 2.8 |
 | No scale, NEW | 83.59 g → 43.5 | 34.00 g → 160.0 | 17.74 g → 77.4 | **280.9 / 2.8 / 49.4 / 9.7 / 4.3** | 391.5 / 4.6 / 71.1 / 12.5 / 7.1 | 110.6 / 1.8 / 21.7 / 2.8 / 2.8 |
-| Scale, OLD | 75.54 g → 39.3 | 34.52 g → 162.4 | 47.94 g → 209.2 | **410.9 / 5.6 / 70.7 / 14.2 / 6.3** | 593.7 / 8.4 / 104.8 / 19.4 / 10.3 | 182.8 / 2.8 / 34.1 / 5.2 / 4.0 |
-| Scale, NEW | 77.48 g → 40.3 | 29.72 g → 139.9 | 50.80 g → 221.7 | **401.9 / 5.7 / 69.5 / 13.6 / 6.5** | 573.9 / 8.4 / 101.8 / 18.5 / 10.3 | 172.0 / 2.7 / 32.3 / 4.9 / 3.8 |
+| Scale, OLD | 75.54 g → 39.3 | 34.52 g → 162.4 | 47.94 g → 209.2 | **410.9 / 5.6 / 70.7 / 14.2 / 6.3** | 593.7 / 8.3 / 104.8 / 19.4 / 10.3 | 182.8 / 2.7 / 34.1 / 5.2 / 4.0 |
+| Scale, NEW | 74.90 g → 38.9 | 34.00 g → 160.0 | 49.10 g → 214.3 | **413.2 / 5.7 / 71.0 / 14.2 / 6.4** | 573.9 / 8.4 / 101.8 / 18.5 / 10.3 | 160.7 / 2.7 / 30.8 / 4.3 / 3.9 |
 
-(Apple served kcal: 169.00 × 0.90 × 0.52 = 79.1 on the scale runs; 163.59 × 0.90 × 0.52 = 76.6 no-scale.)
+(Apple served kcal: 169.00 × 0.90 × 0.52 = 79.1 on the scale runs; 163.59 × 0.90 × 0.52 = 76.6 no-scale. Scale, OLD served protein is 0.4 + 1.2 + 6.7 = 8.3 g and its leftover protein 8.3 − 5.6 = 2.7 g; earlier revisions of this table printed 8.4 and 2.8. Scale, NEW served is unchanged from the previous build — only the consumed split moved.)
 
-#### Step 12 — Slider, servings and the NEW pieces stepper
+#### Step 12 — Slider, servings, the NEW pieces stepper and the NEW weighted re-split
 
-**Slider** (`PortionSlider`, Views/Consumed/PortionSliderView.swift). The 1× stop is the pipeline's consumed estimate (`base`, 50 g when the estimate is 0, :68-70); stops are multipliers `[0, ¼, ½, ¾, 1, 1¼, 1½, 1¾, 2, 3, 4, 5, 6, 8, 10]` (`PortionScale.stops`, :8), default window 0–2× (:12), never narrower than 1¼× (:14). A move writes `grams = base × stop` (exactly the estimate at 1×, :143-150) into `ConsumedViewModel.setConsumedMass` (:1362-1369), which recomputes that row's macros on the same profile and edible fraction and makes the headline grams the sum of the rows. Served never moves; leftover clamps at zero.
+**Slider** (`PortionSlider`, Views/Consumed/PortionSliderView.swift). The 1× stop is the pipeline's consumed estimate (`base`, 50 g when the estimate is 0, :72-74); stops are multipliers `[0, ¼, ½, ¾, 1, 1¼, 1½, 1¾, 2, 3, 4, 5, 6, 8, 10]` (`PortionScale.stops`, :8), default window 0–2× (:12), never narrower than 1¼× (:14). A move writes `grams = base × stop` (exactly the estimate at 1×, :159-166) into `ConsumedViewModel.setConsumedMass` (:2055-2086):
+
+- **No scale:** that row's macros are recomputed on the same profile and edible fraction, and the headline grams become the sum of the rows. Served never moves; leftover clamps at zero.
+- **NEW — weighted:** the value **pins** the row's grams (`UserPin.grams`), clamped to [0, C − the grams the other held rows (label or slider) already take], and the plate is re-split on the frozen inputs (`resplitWeightedPlate`, :1849-1873) with T = C − ΣU: label rows keep their pieces, the other free rows absorb the change in their own ratio, and the headline stays C. A value within 0.5 g of the row's estimate (*Reset*, or the 1× stop) releases the pin — checked on both the asked-for and the clamped value, so a clamp can never leave a pin sitting invisibly on the estimate. A row the user has not set is **locked** when no other free row could absorb a change — a single-food plate ("Set by the scale total"), or the last free food beside label or slider rows ("Set by the scale total — change another food or the pieces stepper") — with every control disabled (`portionLockReason`; `PortionSlider.lockedReason`); a row the user did set, with the slider or the stepper, stays movable so it can always be reset. Every re-split rebuilds the rows under their ids (`ConsumedComponent.resplit`) and sets each row's 1× estimate to what the split gives it **without the user's own pin** — its consumed grams when unpinned, and for a pinned row the share it would get if released under every other row's current pins — so the "App estimate" caption, the 1× stop and *Reset* always name the grams a release produces, and only rows the user set read as *Portion adjusted*. Comparisons against the total tolerate floating-point rounding (1e-9 × C), so a slider clamped to exactly what the label rows leave never reads as over the total. Served follows the split's own rule (consumed on a finished plate, else labelServed ?? V × ρ); leftover clamps at zero.
 
 **Serving text** (`ServingSize`, Models/ServingSize.swift:30-63, :200-220): `servings = grams / serving_g`; pieces round to the nearest half ("2½ cookies", "<½"), measures snap to ¼/⅓/½/⅔/¾ within 0.04 else one decimal. The slider reads the *permissive* `resolution.serving`, so even a losing scan's serving line is shown.
 
-**NEW — pieces stepper** (`ConsumedFoodRow.piecesStepper`, Views/Consumed/ConsumedResultsView.swift:379-406), shown whenever the row's `servingAnchor` is `.pieces`:
+**NEW — pieces stepper** (`ConsumedFoodRow.piecesStepper`, Views/Consumed/ConsumedResultsView.swift:390-424), shown whenever the row's `servingAnchor` is `.pieces` — on a weighted row also for a countable serving the photo count missed, which `compute()` offers as a post-compute anchor (ViewModels/ConsumedViewModel.swift:1099-1103):
 
 ```
-current = round((grams / perPiece) * 2) / 2
+current = round((g / perPiece) * 2) / 2      g = the row's grams ; on a weighted row the grams of its label pin (its count, even when the split scaled the row)
 upper   = ceil_half( max( served * 2,  current + 2,  10 * max(estimate, 50) / perPiece ) )
-step ±0.5 piece → setPiecesEaten: grams = max(0, round(pieces*2)/2) * perPiece   (same write path as the slider)
+step ±0.5 piece → setPiecesEaten, n = max(0, round(pieces*2)/2):
+    no scale : grams = n * perPiece                     (same write path as the slider)
+    weighted : pin the row at n pieces (UserPin.pieces) and re-split ; stepping back to the count the stepper
+               showed — the photo count to the half piece, or the split share when the count failed — unpins it
 ```
 
 $$
@@ -591,15 +669,31 @@ n_{\max} = \left\lceil 2\max\!\big(2 n_{\text{served}},\ n_{\text{cur}} + 2,\ \t
 g' = \tfrac{1}{2}\operatorname{round}(2n)\,p
 $$
 
-(`snappedPieces` :421-424, `stepperUpperBound` :430-435, `setPiecesEaten` ViewModels/ConsumedViewModel.swift:1350-1357). The caption says what the photo counted: "Counted 3 cookies on the plate from the photo, none left" / "2 left" / "leftovers not counted" (`piecesCaption`, :440-458). Badges: `.pieces` applied at compute → "Grams from the label serving: 3 cookies = 34 g"; `.density` applied → "Density 0.46 g/cm³ from the label serving (½ cup = 55 g)"; `.density` *not* applied → amber "Label serving implies 0.46 g/cm³ — rescan the plate to apply" (`anchorBadge`, :462-481).
+(`snappedPieces` :447-450, `stepperUpperBound` :456-461, `setPiecesEaten` ViewModels/ConsumedViewModel.swift:1998-2026). The no-scale caption says what the photo counted: "Counted 3 cookies on the plate from the photo, none left" / "2 left" / "leftovers not counted" (`piecesCaption`, :466-484). A weighted row's caption (`weightedPiecesCaption`, :488-508) is that photo-count line — or "…; leftovers estimated from the scan volume" for a volume-fraction count — or "Counting pieces in your photos…" beside a spinner while a results-screen count runs, "Pieces set by you — the other foods share the rest of the scale total", "Grams set by you — the other foods share the rest of the scale total" after a slider move ("Pieces set by you — scaled to match the scale total" when the split had to scale it), "Counted 3 cookies on the plate from the photo; what was left couldn't be measured — set how many you ate" for a counted row whose pieces eaten are unknown, or "Pieces not counted — set how many you ate"; any other `labelScaled` row appends " — scaled to match the scale total".
 
-**NEW — a scan after compute** (`applyNutritionOverride` → `anchorAfterRescan`, ViewModels/ConsumedViewModel.swift:1321-1329): the masses never change here, so an anchor `compute()` applied survives a grams-only rescan (nothing anchorable) and a rescan that restates the same serving (`describesSameServing`, ServingSize.swift:419-428); a genuinely different serving installs a **non-applied** anchor (`postComputeAnchor`, :1335-1346) that only shows the stepper or the "rescan to apply" badge — `appliedAtCompute == false`, masses unchanged, and the persisted row records no anchor (step 13).
+Badges (`anchorBadge`, :535-543, over `servingAnchorBadge`, :555-573): `.pieces` applied → green "Grams from the label serving: 3 cookies = 34 g" — on a weighted row "applied" means the split held it at exactly its pieces (`labelFixed`), re-evaluated after every re-split (`applyingWeightedSplit`, ViewModels/ConsumedViewModel.swift:1878-1895); `.density` applied → "Density 0.46 g/cm³ from the label serving (½ cup = 55 g)"; `.density` *not* applied → amber "Label serving implies 0.46 g/cm³ — rescan the plate to apply". NEW, shown in their place on a weighted row (`weightedBadgeText`, :521-530): a label row the split rescaled → amber "Label count scaled to the scale total: 3 cookies = 34 g → 30.0 g"; a free row the label rows left with nothing → "The counted label foods used the whole scale total". The count's "Piece count looks off — check the pieces stepper" flag and the split's over-total or nothing-eaten warning ride on the weighted row (`weightedWarnings`, :513-516); the first is dropped once the user sets the row.
+
+**NEW — a scan after compute** (`applyNutritionOverride`, ViewModels/ConsumedViewModel.swift:1764-1818).
+
+*No scale* (`anchorAfterRescan`, :1966-1974): the masses never change here, so an anchor `compute()` applied survives a grams-only rescan (nothing anchorable) and a rescan that restates the same serving (`describesSameServing`, ServingSize.swift:419-428); a genuinely different serving installs a **non-applied** anchor (`postComputeAnchor`, :1980-1990) that only shows the stepper or the "rescan to apply" badge — `appliedAtCompute == false`, masses unchanged, and the persisted row records no anchor (step 13).
+
+*Weighted* (`weightedRescan`, :1835-1843): the scale total is known, so a label *can* set the grams.
+
+| The scan on a weighted row | Effect |
+|---|---|
+| The row has a count — holding it, or kept under a slider value — and the scan restates its serving or has nothing anchorable (a grams-only panel) | keep the count and the grams; no new count; only the macros change |
+| A new countable serving, key not duplicated on the plate | the old count goes first (`dropLabelPin`, :1822-1827, and the stored counts — a count of cookies is never multiplied by slice grams); the row is free while Gemini counts that food's pieces on the stored before/after photos (`launchLabelCount`, :1900-1923), and **Save is disabled** meanwhile. When the count lands (`finishLabelCount`, :1930-1956) the row gets the pin `compute()` would have given the same count — same `labelPin`, served grams and plausibility flag — and the plate re-splits. A count superseded by a newer scan or a stepper move is ignored by token; a failed count leaves the row free with its stepper |
+| Anything else — a volume-type serving, or a duplicated key | the row joins (or stays in) the free pool, showing the scan's anchor (on an unheld row, `anchorAfterRescan`'s). A volume-type serving does not re-weight: ρ was frozen at compute, so its amber "rescan the plate to apply" badge stays |
+
+A slider value survives any rescan — it is grams, not pieces. **Parity:** the confirm-card path and the results-screen scan call `weightedSplit` on the same frozen `WeightedPlateContext` (:517-526; stored at the end of a weighted `compute()`, :1168-1172, cleared by a new compute and by `reset()`), so the same count gives bit-identical grams (`testResplitParityAndMismatch`, `testResultsScanOfACountableServingCountsThenResplits`).
 
 *Worked plate, NEW no-scale Oreo:* current = 34.0/11.333 = 3.0 pieces; upper = max(6, 5, 10 × max(34, 50)/11.333 = 44.12) → 44.5; each tap moves the grams by 5.67. Slider text "≈ 1.0 serving · 3 cookies (34 g)" over "1 serving = 3 cookies (34 g)". Granola: "≈ 0.3 servings · 0.2 cup (18 g)" (0.161 cup is not within 0.04 of a glyph fraction) and the density badge.
 
+*Worked plate, NEW weighted:* the Oreo row's stepper reads 3, its pin. One tap up holds it at 4 × 11.333 = 45.33 g and re-splits apple and granola to **68.05 / 44.62** — the headline stays 158 g; stepping back to 3 restores 74.90 / 34.00 / 49.10 bit for bit. The apple's slider moves freely (the granola absorbs the change); on a plate of the Oreo and the apple alone the apple's slider would be locked.
+
 #### Step 13 — What is saved, the diagnostics, and the audit
 
-**Persisted rows** (`ConsumedResultsView.makeFoodComponent`, Views/Consumed/ConsumedResultsView.swift:240-279 → `FoodComponent`, Models/FoodComponent.swift). Per food: name, `resolvedMassGrams` = consumed, `volumeCM3` = the before volume the branch read (pvol on no-scale, V_raw on weighted), the consumed macros, `nutritionSource` / `matchedDescription` / `sourceDetail` for the Source caption, `portionAdjusted`, and NEW `servingAnchor` ("pieces" / "density" / "") with `pieceUnit`, `perPieceGrams` and `piecesEaten = consumed ÷ perPiece` — recorded **only for an anchor applied at compute**. The density column:
+**Persisted rows** (`ConsumedResultsView.makeFoodComponent`, Views/Consumed/ConsumedResultsView.swift:247-286 → `FoodComponent`, Models/FoodComponent.swift). Per food: name, `resolvedMassGrams` = consumed, `volumeCM3` = the before volume the branch read (pvol on no-scale, V_raw on weighted), the consumed macros, `nutritionSource` / `matchedDescription` / `sourceDetail` for the Source caption, `portionAdjusted`, and NEW `servingAnchor` ("pieces" / "density" / "") with `pieceUnit`, `perPieceGrams` and `piecesEaten = consumed ÷ perPiece` — recorded **only for an applied anchor**: on a no-scale plate one `compute()` used; on a weighted plate a `.pieces` anchor only when the row's grams ARE its pieces × grams per piece (`labelFixed`, from the photo count, a results-screen count or the stepper). A label row the split rescaled to the scale total, or a row the slider set, stores "" and makes no pieces claim. Save waits while a results-screen piece count is running (ConsumedResultsView.swift:198-199). The density column:
 
 ```
 densityGPerCM3 = diagnostics.densityPrior             if servingAnchor == "pieces"   (served ÷ volume is not a density there)
@@ -610,21 +704,21 @@ $$
 \rho_{\text{saved}} = \begin{cases}\rho_{\text{prior}} & \text{pieces anchor}\\ s_i / V_i & \text{otherwise}\end{cases}
 $$
 
-`MealEntry` (Models/MealEntry.swift) stores the totals, the two photos, both gross weights and the consumed grams. History (`MealDetailView.massLine`, Views/History/MealDetailView.swift:256-269, inside `DetailIngredientRow` :198) prints "34g · 3 cookies eaten · 11.3 g each (label serving)" for a pieces anchor; every other row is "<consumed>g · <V> cm³ · <density | ratio> <served ÷ V> g/cm³", and the word switches on `servedFromVolume` (:267 — see the D2 bullet below): "density" only when served was volume × prior bit for bit, "ratio" when the scale, the fusion or a serving produced served. The worked apple is therefore "84g · 206 cm³ · **ratio** 0.79 g/cm³" on the no-scale plate (served 163.59 came from the fusion) and "76g · 206 cm³ · **density** 0.82 g/cm³" on the weighted plate (served 169.00 = 206.1 × 0.82). OLD printed "density" unconditionally (git `38294d3`, MealDetailView.swift:196).
+`MealEntry` (Models/MealEntry.swift) stores the totals, the two photos, both gross weights and the consumed grams. History (`MealDetailView.massLine`, Views/History/MealDetailView.swift:256-269, inside `DetailIngredientRow` :198) prints "34g · 3 cookies eaten · 11.3 g each (label serving)" for a pieces anchor; every other row is "<consumed>g · <V> cm³ · <density | ratio> <served ÷ V> g/cm³", and the word switches on `servedFromVolume` (:267 — see the D2 bullet below): "density" only when served was volume × prior bit for bit, "ratio" when the scale, the fusion or a serving produced served. The worked apple is therefore "84g · 206 cm³ · **ratio** 0.79 g/cm³" on the no-scale plate (served 163.59 came from the fusion) and "75g · 206 cm³ · **density** 0.82 g/cm³" on the weighted plate (consumed 74.90; served 169.00 = 206.1 × 0.82; OLD's 75.54 printed "76g"). The weighted NEW Oreo is held at exactly its count, so it prints "34g · 3 cookies eaten · 11.3 g each (label serving)" on both plates. OLD printed "density" unconditionally (git `38294d3`, MealDetailView.swift:196).
 
 *Worked plate, saved density column:* no-scale OLD apple 163.59/206.1 = 0.794, Oreo 36/45 = 0.800, granola 35.22/138 = 0.255; weighted OLD 0.820 / 0.900 / 0.450; NEW Oreo = prior 0.900 (pieces), granola 0.257 (no-scale) or 0.465 (weighted).
 
-**`MassDiagnostics`** (ViewModels/ConsumedViewModel.swift:9-45), assembled per row by `massDiagnostics` (:1173-1208, called from the per-item loop at :845-849): `volumeDebug` (the estimator's line, with the `pbase/slab/pvol`, `ρ (serving)` and fusion suffixes), `volumeCM3PhotoOnly`, `volumeMeasured`, `densityPrior` (after any swap), `servingSource` ("brandRow: 3 COOKIES (34g)"), `llmGrams`, `lowConfidence` (the anchor warning), `anchor` ("serving" for an anchored item on either plate, else "scale" / "llm" / "none"), `anchored`. Device logs on anchored plates only: `[Anchor] <name>: ρ … replaces …` and `[Anchor] <name>: before n × p g <unit>, after m → consumed g (fused was g)`; `[PieceCount]` failures inside the service.
+**`MassDiagnostics`** (ViewModels/ConsumedViewModel.swift:9-45), assembled per row by `massDiagnostics` (:1649-1684, called from the per-item loop at :1110-1115): `volumeDebug` (the estimator's line, with the `pbase/slab/pvol`, `ρ (serving)` and fusion suffixes), `volumeCM3PhotoOnly`, `volumeMeasured`, `densityPrior` (after any swap), `servingSource` ("brandRow: 3 COOKIES (34g)"), `llmGrams`, `lowConfidence` (the count's plausibility warning or, on a weighted row, the split's over-total / nothing-eaten warning), `anchor` ("serving" for an applied pieces anchor — on a weighted plate a `labelFixed` row only — else "scale" / "llm" / "none"), `anchored`, and on a weighted plate the row's own `splitBranch`. Device logs on anchored plates only: `[Anchor] <name>: ρ … replaces …`, `[Anchor] <name>: before n × p g <unit>, after m → consumed g (fused was g)` — `(split was g)` on a weighted plate, against the standard split with no label row — and the weighted `[Split]` line (8b); `[PieceCount]` failures inside the service. A results-screen re-split prints a fresh `[Split]` line (not for a slider move) and refreshes each row's `splitBranch`, but reprints no `[Mass]` / `[Plate]` line.
 
 **Instrumentation (Track D2, landed in this tree).** The instrumentation pass adds, without touching any number:
 
-- `FoodComponentResult.volumeMethod` / `.densitySource` (ViewModels/ResultsViewModel.swift:385, :389, right after `volumeCM3PhotoOnly`), filled by `MealAnalyzer.computeVolumes` from the estimator that ran ("topside", "mesh", "hull", "heightmap") and the density-chain branch that answered ("curated:<name>", "fao:<name>", "aquacalc", "usda", "fallback"). The serving swap leaves the frame's tag alone; it is `massDiagnostics` (ViewModels/ConsumedViewModel.swift:1190-1194) that reports `densitySource = "serving"`, and only when a `.density` anchor was applied at compute — otherwise the chain's tag is carried as recorded.
-- `MassDiagnostics` (:9-45) gains `method`, `densitySource`, `fusedGrams`, `usedLLM` and `splitBranch: SplitBranch?` — typed, not a string, so `MassLog.impliedText` switches over it exhaustively; nil on a no-scale plate, where no split ran — all filled by `massDiagnostics` (:1173-1208, called from the per-item loop at :845-849). `enum SplitBranch: String { case fusedProportional, volumeProportional, leftoversHybrid, equalSplit }` (:52-61). `ConsumedViewModel.attributeDetailed` (:933-1004) returns the branch that *actually* ran — a leftovers request whose weights all came out zero reports the proportional branch it fell back to, and a zero-sum weight vector reports `equalSplit` — with `attribute` (:911-925) kept as a thin wrapper returning the two-field tuple the older callers and tests read.
-- `enum MassLog` (:67-188): one `[Mass]` line per component (`massLine`, :72-104, printed at :850-853) and one `[Plate]` line per plate (`plateLine`, :141-173, printed at :871-891), on **every** plate. Field order, with missing values as `-`:
+- `FoodComponentResult.volumeMethod` / `.densitySource` (ViewModels/ResultsViewModel.swift:385, :389, right after `volumeCM3PhotoOnly`), filled by `MealAnalyzer.computeVolumes` from the estimator that ran ("topside", "mesh", "hull", "heightmap") and the density-chain branch that answered ("curated:<name>", "fao:<name>", "aquacalc", "usda", "fallback"). The serving swap leaves the frame's tag alone; it is `massDiagnostics` (ViewModels/ConsumedViewModel.swift:1666-1670) that reports `densitySource = "serving"`, and only when a `.density` anchor was applied at compute — otherwise the chain's tag is carried as recorded.
+- `MassDiagnostics` (:9-45) gains `method`, `densitySource`, `fusedGrams`, `usedLLM` and `splitBranch: SplitBranch?` — typed, not a string, so `MassLog.impliedText` switches over it exhaustively; nil on a no-scale plate, where no split ran — all filled by `massDiagnostics` (:1649-1684, called from the per-item loop at :1110-1115). `enum SplitBranch: String` (:52-72) has eight cases: the standard split's `fusedProportional`, `volumeProportional`, `leftoversHybrid`, `equalSplit` (now "the total being split divided evenly" — on a plate with label rows, the remainder), and NEW `labelFixed` (a label row held at exactly its pieces), `labelScaled` (a label row rescaled to the total: every row a label row, or the label grams over the total), `noRemainder` (a free row the label rows left with nothing) and `userSet` (slider grams, never rescaled). On a weighted plate the branch is **per row** (`WeightedSplitResult.rowBranch`); the `[Plate]` line carries `plateBranch`, the free rows' arm, or the label arm when no free row got any of the total. `ConsumedViewModel.attributeDetailed` (:1208-1260) returns the branch that *actually* ran — a leftovers request whose weights all came out zero reports the proportional branch it fell back to, and a zero-sum weight vector reports `equalSplit` — with `attribute` (:1189-1200) kept as a thin wrapper returning the two-field tuple the older callers and tests read.
+- `enum MassLog` (:215-357): one `[Mass]` line per component (`massLine`, :220-252, printed at :1116-1119) and one `[Plate]` line per plate (`plateLine`, :292-324, printed at :1144-1164), on **every** plate; NEW, one `[Split]` line per weighted plate with an anchor and per results-screen re-split (`splitLine`, :329-342: `[Split] C <g> · user <g> ×<n> · label <g> ×<n> · remainder <g> over <n> · hybrid Y|N · split <plateBranch>`, a negative remainder being an over-total plate). Field order, with missing values as `-`:
   `[Mass] <name> · <method|-> · V <cm³> · pvol <cm³|-> · Vafter <cm³> · ρ <prior> <source|-> · llm <g|-> · fused <g|-> · served <g> · final <g> · flags <LLM,LOW,NOVOL,FIN,ANCH|-> · anchor <scale|llm|none|serving> · split <branch|-> · implied <…>` and
   `[Plate] mode <name> · scale <b>→<a> g | scale - · ate <g> · items <n> · ΣV · Σpvol · ΣΔV · Σserved · hybrid Y|N · split <branch|-> · fusion <state> · implied <ate/ΣΔV | - (ΣΔV 0)>`.
-  The implied-density rule (`MassLog.impliedText`, :120-137; F49) states its denominator: an anchored item, an `llm`/`serving` anchor, or a `fusedProportional` / `equalSplit` split → `final/V` is a real ratio (`- (V 0)` without a volume); `volumeProportional` → `=prior×k (over V)`; `leftoversHybrid` → `=prior×k (over ΔV)` (mass_i/ΔV_i = ρ_i·C/Σw); **split nil** (a no-scale item the LLM never touched — no split ran at all) → `=prior×(1−Vafter/V)`, because its grams are V × prior minus the after frame's V × prior, so final ÷ V is prior × (1 − V_after/V): a factor that differs per item and must not be read as the plate-wide k. The `[Plate]` `fusion` field is `MassLog.fusionName` (:177-184, a switch — `PhotoOnlyFusionState` has no raw value): a no-scale plate passes `photoOnlyFusionState`; a weighted plate, where that property stays `.none`, derives it from the before-frame fusion outputs through `ConsumedViewModel.fusionState(of:)` (:1156-1160), or `.geometryOnly` when the portion call failed and no fusion ran (:889-891).
-- Persisted: `FoodComponent.volumeMethod`, `.volumeCM3PhotoOnly`, `.densityPriorGPerCM3`, `.densitySource`, `.servedFromVolume` (Models/FoodComponent.swift:59-63; `servedFromVolume` is false when served came from the scale, the fusion or a counted serving — then `densityGPerCM3` is a ratio, not a density; `ConsumedResultsView.servedFromVolume`, :289-291, compares served with V × prior exactly); `MealEntry.volumeEatenCM3` (Models/MealEntry.swift:30) = Σ over canonical keys of max(0, ΣV_before − V_after), netted **once per key** (`ConsumedViewModel.volumeEatenCM3(of:)`, :1139-1149: before volumes are summed per key, the after volume — equal across a key by construction — is taken once, so a duplicated key is never subtracted twice, and a key that grew between scans contributes 0); `makeFoodComponent` (Views/Consumed/ConsumedResultsView.swift:240-279) also stores `volumeDebug`, and `save()` passes `volumeEatenCM3` into `MealEntry` (:218). `MealDetailView` prints `priorLine` (Views/History/MealDetailView.swift:274-278) — "prior 0.45 g/cm³ · curated:granola · photo-vol 138 cm³ · topside" — under every row whose `densityPriorGPerCM3 > 0` (:212-216), and the header row "Implied ρ (eaten ÷ ΔV)" = consumed ÷ `volumeEatenCM3` **only when `grossWeightBefore > 0` and `volumeEatenCM3 > 0`** (:91-95): on a no-scale meal the grams came from these same volumes × the priors, so the ratio would be the prior echoed back and read as a measurement.
+  The implied-density rule (`MassLog.impliedText`, :271-288; F49) states its denominator: an anchored item, an `llm`/`serving` anchor, or a `fusedProportional` / `equalSplit` / `labelFixed` / `labelScaled` / `noRemainder` / `userSet` split → `final/V` is a real ratio (`- (V 0)` without a volume); `volumeProportional` → `=prior×k (over V)`; `leftoversHybrid` → `=prior×k (over ΔV)` (mass_i/ΔV_i = ρ_i·k, **k = R/Σ_𝓝 w** — one k shared by the free rows, where R is what the label and slider rows left of the scale total, so k = C/Σw on a plate without them; the worked apple's k is 124/146.760 = 0.845, implied 0.82 × 0.845 = 0.693 over ΔV); **split nil** (a no-scale item the LLM never touched — no split ran at all) → `=prior×(1−Vafter/V)`, because its grams are V × prior minus the after frame's V × prior, so final ÷ V is prior × (1 − V_after/V): a factor that differs per item and must not be read as the plate-wide k. The `[Plate]` `fusion` field is `MassLog.fusionName` (:346-353, a switch — `PhotoOnlyFusionState` has no raw value): a no-scale plate passes `photoOnlyFusionState`; a weighted plate, where that property stays `.none`, derives it from the before-frame fusion outputs through `ConsumedViewModel.fusionState(of:)` (:1632-1636), or `.geometryOnly` when the portion call failed and no fusion ran (:1162-1164).
+- Persisted: `FoodComponent.volumeMethod`, `.volumeCM3PhotoOnly`, `.densityPriorGPerCM3`, `.densitySource`, `.servedFromVolume` (Models/FoodComponent.swift:60-64; `servedFromVolume` is false when served came from the scale, the fusion or a counted serving — then `densityGPerCM3` is a ratio, not a density; `ConsumedResultsView.servedFromVolume`, :296-298, compares served with V × prior exactly); `MealEntry.volumeEatenCM3` (Models/MealEntry.swift:30) = Σ over canonical keys of max(0, ΣV_before − V_after), netted **once per key** (`ConsumedViewModel.volumeEatenCM3(of:)`, :1615-1625: before volumes are summed per key, the after volume — equal across a key by construction — is taken once, so a duplicated key is never subtracted twice, and a key that grew between scans contributes 0); `makeFoodComponent` (Views/Consumed/ConsumedResultsView.swift:247-286) also stores `volumeDebug`, and `save()` passes `volumeEatenCM3` into `MealEntry` (:223). `MealDetailView` prints `priorLine` (Views/History/MealDetailView.swift:274-278) — "prior 0.45 g/cm³ · curated:granola · photo-vol 138 cm³ · topside" — under every row whose `densityPriorGPerCM3 > 0` (:212-216), and the header row "Implied ρ (eaten ÷ ΔV)" = consumed ÷ `volumeEatenCM3` **only when `grossWeightBefore > 0` and `volumeEatenCM3 > 0`** (:91-95): on a no-scale meal the grams came from these same volumes × the priors, so the ratio would be the prior echoed back and read as a measurement.
   *Worked weighted plate:* ΣΔV = 108.1 + 45 + 125 = 278.1 cm³ → implied 158/278.1 = **0.568 g/cm³**, against priors of 0.82/0.90/0.45 — the kind of number the audit below is about. The no-scale run stores its own ΣΔV (pvol-based: 108.1 + 45 + 98 = 251.1 cm³), but History hides the header row for it.
 
 **The volume-bias audit, as measured** (`scripts/audit_volume_bias.py` is tracked; its workbook inputs and the three archives under `validation_data/` stay untracked, like every other workbook). The script replays the app's density matcher over the validation workbooks, computes `ratio = Actual ÷ (V × ρ_prior)` per row, and scores it. Its pass rule (docstring :126-138) is scored on the **per-row** geometric mean; the per-item value (each item's log-ratios averaged first, so one much-photographed food cannot drive the headline) is printed beside every scored number only as a companion, and the report says when the two would call differently. *Fine* only if the per-row geometric-mean ratio is within [0.85, 1.15] overall **and** for every date × arm, median |ratio − 1| < 25%, physically impossible implied densities (> 1.4 or < 0.1 g/cm³) < 5%, and every size bucket with n ≥ 3 also within the band; *biased* otherwise. Only rows whose prior is credible (a head-noun-hit curated/FAO match naming the same food, literature, or a same-date app-implied value) enter the verdict table.
@@ -641,18 +735,20 @@ Table 1 of the default archive is a different finding: **27 of the 52 distinct r
 
 | Change | Where | Gate | Step | What stays byte-identical |
 |---|---|---|---|---|
-| Serving-anchored mass (pieces × grams per piece) | `ServingAnchoredMass.pieceAnchor` / `piecesEaten`, `ConsumedViewModel.compute` anchor vectors, `attribute` overlays, `anchoredConsumedMasses` | winner's `anchorServing` is countable **and** the before count > 0; duplicate keys never anchor | 6, 8 | every plate with no branded/label winner (all-nil vectors assign nothing); on a mixed weighted plate unanchored items move only through Σw; on a mixed no-scale plate they do not move |
+| Serving-anchored mass (pieces × grams per piece) | `ServingAnchoredMass.pieceAnchor` / `piecesEaten`, `ConsumedViewModel.compute` anchor vectors, `anchoredConsumedMasses` (no scale), `labelPin` (weighted) | winner's `anchorServing` is countable **and** the before count > 0; duplicate keys never anchor | 6, 8 | every plate with no branded/label winner (all-nil vectors assign nothing); on a mixed no-scale plate unanchored items do not move |
+| Weighted label split | `ConsumedViewModel.weightedSplit` / `labelPin` / `wantsHybrid`, `WeightedSplitInputs`, `SplitBranch` `.labelFixed` / `.labelScaled` / `.noRemainder` / `.userSet`, `MassLog.splitLine` | a weighted plate with at least one label row (countable serving, counted, pieces eaten known); volume-type and grams-only servings never hold a row | 8b | a weighted plate with no label row: the previous build's `attributeDetailed` call with its arguments, byte-identical, no extra call (`AnchorGateNeutralityTests`); on a mixed plate the free rows keep their mutual ratios and share C − ΣU − Σ_F |
+| Results-screen re-split | `WeightedPlateContext`, `resplitWeightedPlate`, `weightedRescan`, `launchLabelCount` / `finishLabelCount`, `setPiecesEaten`, `setConsumedMass`, `portionLockReason`, `ConsumedComponent.resplit`, `PortionSlider.lockedReason` | a weighted plate after `compute()`; a scan of a countable serving, a stepper or a slider move | 12 | no-scale results rows (every hook keeps its old behaviour without a weighted plate); the headline stays C after every event |
 | Serving-derived density | `ServingSize.derivedDensity`, `ServingAnchoredMass.applyDensityOverrides` | winner's serving is a volume measure, not ml-declared, 0.1–1.4 | 5, 7 | the density chain's selection in `MealAnalyzer`; every other item's fused mass (`fuseIsolatingDensitySwaps`) |
 | Two-fuse isolation | `ConsumedViewModel.fuseIsolatingDensitySwaps` | a swap actually changed a prior; else one `fuse` call | 7 | `PhotoOnlyFusion.swift` itself (golden vectors untouched) |
-| Piece count | `PieceCountService`, `ConsumedViewModel.pieceCounts` / `pieceCountsByKey` | anchored plate with a countable winner | 6 | zero extra network calls on unanchored plates; the portion prompt and identify prompt |
+| Piece count | `PieceCountService`, `ConsumedViewModel.pieceCounts` / `pieceCountsByKey` | anchored plate with a countable winner; NEW, a countable serving scanned on a weighted results row (that food only) | 6, 12 | zero extra network calls on unanchored plates; the portion prompt and identify prompt |
 | Plausibility flag | `ServingAnchoredMass.anchorPlausible` | two references present, both > 2.5× off | 8 | grams — it only adds a warning |
-| Pieces stepper, provenance badges, post-compute anchors | `ConsumedFoodRow.piecesStepper` / `anchorBadge`, `setPiecesEaten`, `anchorAfterRescan`, `postComputeAnchor` | row has a `ServingAnchor` | 12 | the slider and its write path |
+| Pieces stepper, provenance badges, post-compute anchors | `ConsumedFoodRow.piecesStepper` / `anchorBadge` / `weightedPiecesCaption` / `weightedBadgeText`, `setPiecesEaten`, `anchorAfterRescan`, `postComputeAnchor` | row has a `ServingAnchor` | 12 | the no-scale slider and its write path |
 | Barcode mode | `LabelScanView(mode: .barcode)`, `LabelScanCoordinator.handleBarcode`, `NutritionLabelService.barcodeOutcome` | user taps *Scan barcode* | 2 | label mode's passive barcode behaviour |
 | Label clarity | `legibility` field, `readingClarity`, `merge(clarity:)`, review banner | `.unclear` only | 2 | the normalise/merge numbers; `.partial` UI |
 | Last-write-wins overrides | `ItemState.lastOverride`, `effectiveOverride`, `resolve`, `FoodResolution.overrideSource`, `mergeResolution` | any of brand pick / suggestion / scan | 2 | a card with a single payload resolves as before |
 | `serving` vs `anchorServing` | `FoodResolution` | — | 2, 8, 12 | slider text (permissive accessor unchanged) |
-| Persisted anchor fields | `FoodComponent.servingAnchor` / `pieceUnit` / `perPieceGrams` / `piecesEaten`, `makeFoodComponent` | applied-at-compute anchors only | 13 | rows without an anchor (defaults ""/0; lightweight migration) |
-| Diagnostics + logs | `MassDiagnostics`, `[Anchor]` lines; `MassLog`'s `[Mass]`/`[Plate]`, `volumeMethod`, `densitySource`, `splitBranch`, `volumeEatenCM3` | `[Anchor]` inside the gate; `[Mass]`/`[Plate]` and the persisted fields on every plate | 13 | every number |
+| Persisted anchor fields | `FoodComponent.servingAnchor` / `pieceUnit` / `perPieceGrams` / `piecesEaten`, `makeFoodComponent` | applied anchors only (weighted: `labelFixed` rows) | 13 | rows without an anchor (defaults ""/0; lightweight migration) |
+| Diagnostics + logs | `MassDiagnostics`, `[Anchor]` lines; `MassLog`'s `[Mass]`/`[Plate]`/`[Split]`, `volumeMethod`, `densitySource`, `splitBranch` (per row on a weighted plate), `volumeEatenCM3` | `[Anchor]` and `[Split]` inside the gate; `[Mass]`/`[Plate]` and the persisted fields on every plate | 13 | every number |
 | Volume-bias audit | `scripts/audit_volume_bias.py` + three archives | offline | 13, §2.6 | the app (no estimator change was made from it) |
 
 ---
@@ -673,9 +769,14 @@ Table 1 of the default archive is a different finding: **27 of the 52 distinct r
 | V′, g, r | bias-corrected volume, geometric mass V′ρ, ratio g/ℓ | cm³, g, — |
 | m, m^before, m^after | fused mass of one item on one frame | g |
 | C, W_before, W_after | scale consumed total and the two gross weights | g |
-| w_i | split weight in `attribute` | g |
+| w_i | split weight of a row in the standard split (`attribute`); on a weighted plate with held rows, of a free row only | g |
 | s_i, c_i | served and consumed grams of item i | g |
 | p, n_before, n_after, e | grams per piece, before/after piece counts, grams eaten by count | g, pieces, g |
+| 𝓑, 𝓝 | label rows (a countable label serving with a known pieces-eaten count, held fixed) and free rows (every other row) of a weighted plate | — |
+| F_i, Σ_F | fixed grams of label row i, pieces eaten × p (`LabelPin.grams`), and their sum over 𝓑 | g |
+| U | grams the user set with the portion slider on a weighted row; never rescaled | g |
+| T | C − ΣU, the total the label and free rows share (C until the user sets a slider) | g |
+| R | T − Σ_F, the remainder the free rows share (`WeightedSplitResult.remainder`; negative on an over-total plate) | g |
 | η | edible fraction (1 − refuse) | — |
 | n̂ | per-100 g nutrition vector (kcal, P, C, F, fiber) | per 100 g |
 | k(i) | canonical key of item i (`canonicalKey`: density-DB name, else the lowercased food name) | — |
@@ -820,7 +921,7 @@ slab = A_fp * raised_m * 100 * 1.2 ; pvol = min(max(V_photo, max(V_raw - slab, 0
 
 $$ \text{pvol} = \min\!\big(\max(V_{\text{photo}},\ \max(V_{\text{raw}} - 1.2\,A_{\text{fp}} h\cdot 100,\ 0.1)),\ V_{\text{raw}}\big) $$
 
-**F17 — volume selector.** `ConsumedViewModel.volumeSelector`, ViewModels/ConsumedViewModel.swift:502-506.
+**F17 — volume selector.** `ConsumedViewModel.volumeSelector`, ViewModels/ConsumedViewModel.swift:738-742.
 
 ```
 V_used = volumeCM3 if usesScale else (volumeCM3PhotoOnly > 0 ? volumeCM3PhotoOnly : volumeCM3)
@@ -878,7 +979,7 @@ m_i' = m_i * W / sum_j m_j   (nil without a weight, without any LLM signal, or w
 
 $$ m'_i = m_i \frac{W}{\sum_j m_j} $$
 
-**F24 — NEW two-fuse isolation.** `ConsumedViewModel.fuseIsolatingDensitySwaps`, ViewModels/ConsumedViewModel.swift:1088-1099.
+**F24 — NEW two-fuse isolation.** `ConsumedViewModel.fuseIsolatingDensitySwaps`, ViewModels/ConsumedViewModel.swift:1564-1576.
 
 ```
 out_i = fuse(swapped)_i if (rho_i or rho_max_i changed) else fuse(legacy)_i ; legacy nil or no change → fuse(items) once
@@ -886,18 +987,38 @@ out_i = fuse(swapped)_i if (rho_i or rho_max_i changed) else fuse(legacy)_i ; le
 
 $$ m_i = \begin{cases} \text{fuse}(\text{swapped})_i & \rho_i \ne \rho^{\text{legacy}}_i\\ \text{fuse}(\text{legacy})_i & \text{otherwise}\end{cases} $$
 
-**F25 — weighted split.** `ConsumedViewModel.attributeDetailed`, :933-1002 (`attribute`, :911-926, is a thin wrapper that drops the branch); `wantHybrid` at :705-708.
+**F25 — weighted split.** `ConsumedViewModel.weightedSplit`, :1340-1477 (three cases, over the label rows' F_i from F28); the standard split is `attributeDetailed`, :1208-1260 (`attribute`, :1189-1200, is a thin wrapper that drops the branch); `wantsHybrid`, :1266-1270; the cases are walked through in §1.4 step 8b.
 
 ```
-hybrid iff matched/beforeKeys >= 0.5 and afterVolByKey non-empty
-w_hyb_i = anchoredEaten_i ?? max(0, V_i - min(Vafter_i, 1.2 V_i)) * rho_i ; all zero → proportional
-w_prop_i = fusedWeights_i (if count matches and sum > 0) else V_i rho_i ; then w_prop_i = anchoredServed_i where set
-c_i = C w_i / sum w ; sum w == 0 → C / n
+C   = W_before − W_after                 scale total (> 0)
+F_i = piecesEaten_i × gramsPerPiece_i    countable label serving ("3 cookies (34g)") with a photo/stepper count
+B   = rows with F_i ;  N = every other row (generic foods, volume-type or grams-only servings, uncounted, after scan failed, duplicate key) ;  SF = Σ_{i∈B} F_i
+standard(S, T): the pre-existing split, run on rows S only
+    hybrid = (≥ 50% of S's keys appear in the after scan) and the after scan is non-empty
+    w_i = hybrid ? max(0, V_i − min(Vafter_i, 1.2·V_i))·ρ_i   (all zero → proportional)
+                 : fused_i (Σ_S fused > 0) else V_i·ρ_i
+    c_i = T·w_i / Σ_S w        (Σ_S w = 0 → T/|S| each)
+NO BRANDED    B = ∅          : c = standard(all, C)                          byte-identical to the previous build
+SOME BRANDED  B ≠ ∅, N ≠ ∅
+              SF ≤ C         : c_i = F_i (i∈B) ;  c_N = standard(N, C − SF)
+              SF > C         : c_i = C·F_i/SF (i∈B) ; c_i = 0 (i∈N) ; warn → "check the pieces stepper"
+ALL BRANDED   N = ∅
+              SF > 0         : c_i = C·F_i/SF        (SF = C → F_i exactly ; SF > C → warn)
+              SF = 0         : c_i = C·s_i/Σs,  s_i = n_before·gramsPerPiece  (Σs = 0 → C/|B|) ; warn
+Results screen: slider grams U are taken off the top — T = C − ΣU replaces C above; U rows never rescale.
 ```
 
-$$ c_i = C\,\frac{w_i}{\sum_j w_j},\quad w^{\text{hyb}}_i = e_i \,\text{or}\, \max(0, V_i - \min(V^{a}_i, 1.2V_i))\rho_i,\quad w^{\text{prop}}_i = s_i \,\text{or}\, m_i \,\text{or}\, V_i\rho_i $$
+$$
+c_i=\begin{cases}
+C\,\dfrac{w_i}{\sum_{j} w_j} & \mathcal B=\varnothing\\[4pt]
+F_i & i\in\mathcal B,\ \mathcal N\neq\varnothing,\ \Sigma_F\le C\\[4pt]
+(C-\Sigma_F)\,\dfrac{w_i}{\sum_{j\in\mathcal N} w_j} & i\in\mathcal N,\ \Sigma_F\le C\\[4pt]
+C\,\dfrac{F_i}{\Sigma_F} & i\in\mathcal B,\ (\mathcal N=\varnothing\ \lor\ \Sigma_F>C),\ \Sigma_F>0\\[4pt]
+0 & i\in\mathcal N,\ \Sigma_F>C
+\end{cases}\qquad \Sigma_F=\sum_{i\in\mathcal B}F_i,\quad w \text{ from } \mathrm{standard}(\mathcal N)
+$$
 
-**F26 — no-scale consumed.** `fusedConsumedMasses`, :1027-1036.
+**F26 — no-scale consumed.** `fusedConsumedMasses`, :1500-1509.
 
 ```
 c_i = max(0, m_before_i - afterMassByKey[k(i)])   (missing key → 0)
@@ -905,7 +1026,7 @@ c_i = max(0, m_before_i - afterMassByKey[k(i)])   (missing key → 0)
 
 $$ c_i = \max\!\big(0, m^{b}_i - \textstyle\sum_{k(j) = k(i)} m^{a}_j\big) $$
 
-**F27 — NEW no-scale anchor overlay.** `anchoredConsumedMasses`, :1044-1063.
+**F27 — NEW no-scale anchor overlay.** `anchoredConsumedMasses`, :1517-1537.
 
 ```
 served_i = anchoredServed_i ?? fusedServed_i
@@ -914,13 +1035,17 @@ consumed_i = anchoredEaten_i ?? anchoredServed_i * clamp(fusedConsumed_i / fused
 
 $$ c_i = e_i \ \text{or}\ s_i\operatorname{clamp}\!\big(c^{f}_i / m^{b}_i, 0, 1\big)\ \text{or}\ c^{f}_i $$
 
-**F28 — NEW pieces.** `ServingSize.perPieceGrams` :122-125, `ServingAnchoredMass.pieceAnchor` :368-374, `piecesEaten` :380-384; served/eaten vectors at ViewModels/ConsumedViewModel.swift:653-657.
+**F28 — NEW pieces.** `ServingSize.perPieceGrams` :122-125, `ServingAnchoredMass.pieceAnchor` :368-374, `piecesEaten` :380-384; served/eaten vectors at ViewModels/ConsumedViewModel.swift:890-894; NEW weighted pieces eaten `ConsumedViewModel.labelPin`, :1281-1308 (called at :961-967, and by `finishLabelCount` :1930-1956 for a results-screen count).
 
 ```
-p = grams / count (countable only) ; served = n_before p ; eaten = (presentAfter ? (n_after counted ? max(0, n_before - n_after) : nil) : n_before) * p
+p = grams / count (countable only) ; served = n_before p ; eaten = (presentAfter ? (n_after counted ? max(0, n_before - n_after) : nil) : n_before) * p      (no scale; nil → F27's fused fraction)
+weighted : F = pieces * p, pieces = n_before                               declared finished, or scanned and the key absent
+                                  = nil (row not fixed, stays free)        after scan taken but its volumes not computed
+                                  = max(0, n_before - n_after)             scanned, present, every segment counted
+                                  = n_before * clamp((V - Vafter)/V, 0, 1) scanned, present, uncounted ; V <= 0 or non-finite → nil
 ```
 
-$$ p = g/n,\quad s = n_b p,\quad e = \big(\text{present} ? (\text{counted} ? \max(0, n_b - n_a) : \varnothing) : n_b\big)\,p $$
+$$ p = g/n,\quad s = n_b p,\quad e = \big(\text{present} ? (\text{counted} ? \max(0, n_b - n_a) : \varnothing) : n_b\big)\,p,\qquad F = p\begin{cases} n_b & \text{finished} \lor \neg\text{present}\\ \max(0, n_b - n_a) & \text{counted}\\ n_b\operatorname{clamp}\!\big((V - V^{a})/V, 0, 1\big) & \text{uncounted}\\ \varnothing & \text{after scan failed}\end{cases} $$
 
 **F29 — NEW anchor plausibility.** `ServingAnchoredMass.anchorPlausible`, :393-402.
 
@@ -930,16 +1055,16 @@ plausible = !( (a/geom > 2.5 || a/geom < 0.4) && (a/llm > 2.5 || a/llm < 0.4) ) 
 
 $$ \text{plausible} \iff \neg\big(\text{off}(a/(V\rho)) \wedge \text{off}(a/\ell)\big),\quad \text{off}(x) \iff x > 2.5 \vee x < 0.4 $$
 
-**F30 — served masses.** ViewModels/ConsumedViewModel.swift:725-730 (scale), :781 (no scale).
+**F30 — served masses.** `weightedSplit`, ViewModels/ConsumedViewModel.swift:1467-1472, with `WeightedSplitInputs.plateFinished` :144-146 (scale); :1035 (no scale).
 
 ```
-scale : served_i = consumed_i if plateFinished else (anchoredServed_i ?? V_raw_i rho_i) ; plateFinished = declared || (afterResult != nil && afterVolByKey empty)
+scale : served_i = consumed_i if plateFinished else (labelServed_i ?? V_raw_i rho_i) ; plateFinished = declared || (after scan ran && afterVolByKey empty) ; labelServed = n_before p
 no scale : served_i = anchoredServed_i ?? m_before_i
 ```
 
 $$ s_i = \begin{cases} c_i & \text{plate finished}\\ s^{\text{anchor}}_i \ \text{or}\ V_i\rho_i & \text{scale}\\ s^{\text{anchor}}_i \ \text{or}\ m^{b}_i & \text{no scale}\end{cases} $$
 
-**F31 — finished / present.** :828-829, `afterScanShows` :1125-1127.
+**F31 — finished / present.** :1082-1083, `afterScanShows` :1601-1603.
 
 ```
 presentAfter(k) = !((afterVolByKey[k] ?? 0) <= 0) ; itemFinished = declaredFinished || (afterResult != nil && !presentAfter(k))
@@ -955,7 +1080,7 @@ eta = 1 if edible-basis (brandDB, nutritionLabel) or "weighed with" ; else 1 - s
 
 $$ \eta = 1 - r $$
 
-**F33 — macros with the refuse rule.** `ConsumedComponent.macros`, ViewModels/ConsumedViewModel.swift:265-271; `NutritionPer100g.scaled`, Models/NutritionData.swift:99-108.
+**F33 — macros with the refuse rule.** `ConsumedComponent.macros`, ViewModels/ConsumedViewModel.swift:439-444; `NutritionPer100g.scaled`, Models/NutritionData.swift:99-108.
 
 ```
 consumed = per100 * consumed_g * (finished ? eta : 1) / 100 ; served = per100 * served_g * eta / 100
@@ -963,7 +1088,7 @@ consumed = per100 * consumed_g * (finished ? eta : 1) / 100 ; served = per100 * 
 
 $$ M^{c} = \tfrac{c\,(\text{fin}?\eta:1)}{100}\,\hat{\mathbf n},\qquad M^{s} = \tfrac{s\,\eta}{100}\,\hat{\mathbf n} $$
 
-**F34 — tenths grid, sums, leftovers.** `Double.roundedToTenth` :168, `MealMacros.init` :144-150, `+` :155-163; `recomputeTotals` ViewModels/ConsumedViewModel.swift:1374-1390.
+**F34 — tenths grid, sums, leftovers.** `Double.roundedToTenth` :168, `MealMacros.init` :144-150, `+` :155-163; `recomputeTotals` ViewModels/ConsumedViewModel.swift:2091-2107.
 
 ```
 x -> round(10 x)/10 at construction and after every + ; leftover = max(served_total - consumed_total, 0) per macro
@@ -1022,7 +1147,7 @@ cup 236.588 | tbsp, tablespoon 14.787 | tsp, teaspoon 4.929 | ml 1 | l, liter, l
 
 $$ \mathrm{ml}(u) \in \{236.588, 14.787, 4.929, 1, 1000, 473.176, 946.353, 29.5735\} $$
 
-**F41 — NEW last-write-wins.** `FoodConfirmView.effectiveOverride`, Views/Results/FoodConfirmView.swift:594-608; `resolve` :622-693; `ConsumedViewModel.mergeResolution` ViewModels/ConsumedViewModel.swift:425 (static; instance caller :413); `applyNutritionOverride` :1288-1311.
+**F41 — NEW last-write-wins.** `FoodConfirmView.effectiveOverride`, Views/Results/FoodConfirmView.swift:594-608; `resolve` :622-693; `ConsumedViewModel.mergeResolution` ViewModels/ConsumedViewModel.swift:660 (static; instance caller :648); `applyNutritionOverride` :1764-1818.
 
 ```
 winner = lastOverride if present(lastOverride) else first present of [scan, suggestion, brandRow] ; override := winner's profile ; labelScan always carried
@@ -1056,7 +1181,7 @@ score = 10 * overlap - 15 * prepMismatch - 5 * weighedWith ; head noun required
 
 $$ \text{score} = 10\,o - 15\,\pi - 5\,\omega_w $$
 
-**F45 — slider stops.** `PortionScale`, Views/Consumed/PortionSliderView.swift:8-25; write :143-150.
+**F45 — slider stops.** `PortionScale`, Views/Consumed/PortionSliderView.swift:8-25; write :159-166 (on a weighted plate the write pins the row, step 12).
 
 ```
 stops = [0, .25, .5, .75, 1, 1.25, 1.5, 1.75, 2, 3, 4, 5, 6, 8, 10] ; base = estimate > 0 ? estimate : 50 ; grams = (stop == 1) ? estimate : round(base * stop)
@@ -1064,7 +1189,7 @@ stops = [0, .25, .5, .75, 1, 1.25, 1.5, 1.75, 2, 3, 4, 5, 6, 8, 10] ; base = est
 
 $$ g = \begin{cases}\hat g & \text{stop} = 1\\ \operatorname{round}(\text{base}\cdot\text{stop}) & \text{otherwise}\end{cases} $$
 
-**F46 — NEW pieces stepper.** `ConsumedFoodRow.snappedPieces` Views/Consumed/ConsumedResultsView.swift:421-424, `stepperUpperBound` :430-435, `ConsumedViewModel.setPiecesEaten` ViewModels/ConsumedViewModel.swift:1350-1357.
+**F46 — NEW pieces stepper.** `ConsumedFoodRow.snappedPieces` Views/Consumed/ConsumedResultsView.swift:447-450, `stepperUpperBound` :456-461, `ConsumedViewModel.setPiecesEaten` ViewModels/ConsumedViewModel.swift:1998-2026 (on a weighted plate a step pins the row at n pieces and re-splits instead of writing grams; `current` counts the row's label pin, `pinnedGrams` :429-431).
 
 ```
 current = round(2 grams/p)/2 ; upper = ceil(2 max(2 served, current + 2, 10 max(estimate, 50)/p))/2 ; write grams = max(0, round(2n)/2) p
@@ -1072,7 +1197,7 @@ current = round(2 grams/p)/2 ; upper = ceil(2 max(2 served, current + 2, 10 max(
 
 $$ n_{\max} = \tfrac12\left\lceil 2\max\!\big(2n_s,\ n_{\text{cur}}+2,\ 10\max(\hat g,50)/p\big)\right\rceil $$
 
-**F47 — persisted density.** `ConsumedResultsView.makeFoodComponent`, Views/Consumed/ConsumedResultsView.swift:256-258, :272.
+**F47 — persisted density.** `ConsumedResultsView.makeFoodComponent`, Views/Consumed/ConsumedResultsView.swift:263-265, :279.
 
 ```
 densityGPerCM3 = pieces anchor ? diagnostics.densityPrior : (V > 0 ? served / V : 1.0) ; piecesEaten = p > 0 ? consumed / p : 0
@@ -1080,25 +1205,31 @@ densityGPerCM3 = pieces anchor ? diagnostics.densityPrior : (V > 0 ? served / V 
 
 $$ \rho_{\text{saved}} = \text{pieces} ? \rho_{\text{prior}} : s/V $$
 
-**F48 — NEW post-compute anchor rules.** `anchorAfterRescan` ViewModels/ConsumedViewModel.swift:1321-1329, `postComputeAnchor` :1335-1346, `describesSameServing` Models/ServingSize.swift:419-428.
+**F48 — NEW post-compute anchor rules.** `anchorAfterRescan` ViewModels/ConsumedViewModel.swift:1966-1974, `postComputeAnchor` :1980-1990, `describesSameServing` Models/ServingSize.swift:419-428; NEW weighted rescan `weightedRescan` :1835-1843, applied in `applyNutritionOverride` :1764-1818, count landed by `finishLabelCount` :1930-1956.
 
 ```
 candidate nil → keep existing only if appliedAtCompute ; existing applied && same serving (|p - p'| < 1e-6 && same unit, or |rho - rho'| < 1e-6) → keep existing ; else candidate (never applied)
 candidate: countable → .pieces(p, unit, served = round(2 consumed/p)/2, left nil, applied false) ; volume-type → .density(rho_serving, text, applied false)
+weighted row (held = the row has a label pin, from compute, a results-screen count or the stepper):
+    held && (candidate nil || existing ≡ candidate)  → keep            (count and grams unchanged; macros re-derived)
+    candidate countable && key not duplicated        → count           (drop the old count; count that food on the stored photos; hold at labelPin(count); re-split)
+    otherwise                                        → free(held ? candidate : anchorAfterRescan(existing, candidate))   (re-split with the row in 𝓝)
 ```
 
-$$ A' = \begin{cases} A & \text{cand} = \varnothing \wedge A.\text{applied}\\ A & A.\text{applied} \wedge A \equiv \text{cand}\\ \text{cand} & \text{otherwise}\end{cases} $$
+$$ A' = \begin{cases} A & \text{cand} = \varnothing \wedge A.\text{applied}\\ A & A.\text{applied} \wedge A \equiv \text{cand}\\ \text{cand} & \text{otherwise}\end{cases},\qquad
+\text{weighted: } \begin{cases} \text{keep} & \text{held} \wedge (\text{cand} = \varnothing \lor A \equiv \text{cand})\\ \text{count} & \text{cand countable} \wedge \neg\text{dup}\\ \text{free} & \text{otherwise}\end{cases} $$
 
-**F49 — `[Mass]` / `[Plate]` implied-density rule.** `MassLog.impliedText`, ViewModels/ConsumedViewModel.swift:120-137 (an exhaustive switch over `MassDiagnostics.splitBranch: SplitBranch?`); `plateLine`, :141-173; ΣΔV from `ConsumedViewModel.volumeEatenCM3(of:)`, :1139-1149.
+**F49 — `[Mass]` / `[Plate]` implied-density rule.** `MassLog.impliedText`, ViewModels/ConsumedViewModel.swift:271-288 (an exhaustive switch over `MassDiagnostics.splitBranch: SplitBranch?`); `plateLine`, :292-324; ΣΔV from `ConsumedViewModel.volumeEatenCM3(of:)`, :1615-1625.
 
 ```
-anchored, or anchor in {llm, serving}, or split in {fusedProportional, equalSplit} → implied = final / V (a real ratio ; "- (V 0)" when V == 0)
-split == volumeProportional → "=prior×k (over V)" ; split == leftoversHybrid → "=prior×k (over ΔV)" since mass_i/ΔV_i = rho_i C / sum w
+anchored, or anchor in {llm, serving}, or split in {fusedProportional, equalSplit, labelFixed, labelScaled, noRemainder, userSet} → implied = final / V (a real ratio ; "- (V 0)" when V == 0)
+split == volumeProportional → "=prior×k (over V)" ; split == leftoversHybrid → "=prior×k (over ΔV)" since mass_i/ΔV_i = rho_i k
+k = R / sum_{j in N} w_j , R = C − ΣU − Σ_F  (one k shared by the free rows ; k = C / sum w on a plate with no held row)
 split == nil (no-scale item the LLM never touched; no split ran) → "=prior×(1−Vafter/V)"  since final = V rho − Vafter rho, a per-item factor, not the plate-wide k
 plate: implied = ate / ΣΔV , ΣΔV = sum over keys of max(0, ΣV_before − V_after), netted once per key ; "- (ΣΔV 0)" when ΣΔV == 0
 ```
 
-$$ \text{implied}_i = \begin{cases} c_i / V_i & \text{real}\\ \rho_i\,C/\textstyle\sum w & \text{proportional (over } V \text{ or } \Delta V)\\ \rho_i\,(1 - V^{\text{after}}_i / V_i) & \text{no split (no scale, no LLM)}\end{cases},\qquad \text{implied}_{\text{plate}} = C / \textstyle\sum_{k} \max\!\big(0,\ \textstyle\sum_{i:k(i)=k} V_i - V^{\text{after}}_k\big)$$
+$$ \text{implied}_i = \begin{cases} c_i / V_i & \text{real}\\ \rho_i\,R/\textstyle\sum_{j\in\mathcal N} w_j & \text{proportional (over } V \text{ or } \Delta V)\\ \rho_i\,(1 - V^{\text{after}}_i / V_i) & \text{no split (no scale, no LLM)}\end{cases},\qquad \text{implied}_{\text{plate}} = C / \textstyle\sum_{k} \max\!\big(0,\ \textstyle\sum_{i:k(i)=k} V_i - V^{\text{after}}_k\big)$$
 
 ### 2.3 Constants
 
@@ -1139,7 +1270,9 @@ $$ \text{implied}_i = \begin{cases} c_i / V_i & \text{real}\\ \rho_i\,C/\textsty
 | Fusion σ_LLM / σ_good / σ_bad | 0.33 / 0.10 / 0.60 | `sigmaLLM`, `sigmaGeomGood`, `sigmaGeomBad` | Algorithms/PhotoOnlyFusion.swift:41-43 |
 | Fusion gate / floor | [0.6, 1.6]; 0.2 V | `gateLow`, `gateHigh`, `biasVolumeFloor` | :44-46 |
 | Bias needs | ≥ 2 dual-signal items | `deltas.count >= 2` | :91 |
-| Hybrid gates | ≥ 50% keys matched; V_after ≤ 1.2 V | `wantHybrid`, `attributeDetailed` | ViewModels/ConsumedViewModel.swift:708, :978-979 |
+| Hybrid gates | ≥ 50% of the keys being split matched (every key with no label row; the free rows' keys otherwise); V_after ≤ 1.2 V | `wantsHybrid`, `attributeDetailed` | ViewModels/ConsumedViewModel.swift:1266-1270, :1235 |
+| Weighted label split tolerance | none: label grams over what the scale leaves (Σ_F > T) by any amount rescale the label rows and zero the free rows | `weightedSplit` | ViewModels/ConsumedViewModel.swift:1413 |
+| Weighted slider release / clamp | within 0.5 g of the row's estimate releases the pin; clamp [0, C − Σ other held rows] | `setConsumedMass` | ViewModels/ConsumedViewModel.swift:2060, :2075-2075 |
 | Anchor plausibility | 2.5× either way, two references | `anchorPlausible` | Models/ServingSize.swift:398-399 |
 | Piece count accept / round | 0…500; nearest 0.5 | `parseResponse` | Services/PieceCountService.swift:78-79 |
 | Piece count call | temp 0, 1024 tokens, 15 s, 1 attempt | `count` | :110-114 |
@@ -1152,11 +1285,11 @@ $$ \text{implied}_i = \begin{cases} c_i / V_i & \text{real}\\ \rho_i\,C/\textsty
 | GTIN min digits / variants | ≥ 8; as scanned, 12, 14 | `lookup(gtin:)`, `gtinQueryVariants` | Services/BrandedFoodService.swift:87, :132-141 |
 | Passive barcode wait | 15 × 200 ms | `read` | LabelScanView.swift:516-520 |
 | Slider stops / default / min window | see F45; 2×; 1¼× | `PortionScale` | Views/Consumed/PortionSliderView.swift:8-14 |
-| Slider zero-estimate base | 50 g | `base(for:)` | :68-70 |
-| Stepper step / bound | 0.5 piece; F46 | `piecesStepper`, `stepperUpperBound` | Views/Consumed/ConsumedResultsView.swift:395, :430-435 |
+| Slider zero-estimate base | 50 g | `base(for:)` | :72-74 |
+| Stepper step / bound | 0.5 piece; F46 | `piecesStepper`, `stepperUpperBound` | Views/Consumed/ConsumedResultsView.swift:406, :456-461 |
 | Tenths grid | 0.1 | `roundedToTenth` | Models/NutritionData.swift:168 |
 | Resolver keyword estimates | chicken/turkey 165; salmon/fish 208; beef/steak 250; rice 130; pasta/noodle 158; salad/lettuce/green 20; potato 93; bread 265; egg 155; else 150 kcal / 8 P / 18 C / 5 F / 2 fiber | `NutritionService.fallbackNutrition` | Services/NutritionService.swift:699-730 |
-| Throw-path estimate profile | 150 kcal / 8 P / 18 C / 5 F / 2 fiber (only if `fetchNutrition` throws) | `ConsumedViewModel.nutrition(for:)` | ViewModels/ConsumedViewModel.swift:1280 |
+| Throw-path estimate profile | 150 kcal / 8 P / 18 C / 5 F / 2 fiber (only if `fetchNutrition` throws) | `ConsumedViewModel.nutrition(for:)` | ViewModels/ConsumedViewModel.swift:1756 |
 | Viewpoint bands (shipping modes) | top ≤ −0.90; oblique (−0.82, −0.60]; pose gate top ≤ −0.75, oblique (−0.88, −0.45] | `keyframeBands`, `stepwisePoseBands` | Models/ScanQuality.swift:93, :224 |
 
 ### 2.4 Data sources
@@ -1194,7 +1327,7 @@ lambda = (sum_i V_i mu_i - W) / sum_i sigma_i^2 V_i^2 ;  rho_i = mu_i - lambda s
 $$ \lambda = \frac{\sum_i V_i\mu_i - W}{\sum_i \sigma_i^2 V_i^2},\qquad \rho_i = \mu_i - \lambda\,\sigma_i^2 V_i,\qquad m_i = \rho_i V_i $$
 
   A single item takes the weight directly with its implied density clamped to the band (:35-52).
-- **`ConsumedViewModel.volumeConsumedMasses`** (:1010-1020), the pre-fusion no-scale rule `max(0, V − V_after) × ρ`; called only from tests.
+- **`ConsumedViewModel.volumeConsumedMasses`** (ViewModels/ConsumedViewModel.swift:1483-1493), the pre-fusion no-scale rule `max(0, V − V_after) × ρ`; called only from tests.
 - **`.quick` and `.topSide`** `ScanQuality` cases, `ResultsView`, `WeightInputView` — retained for the validation corpus, not offered.
 - **`scripts/simulate_photoonly_fusion.py`** — the offline reference implementation of the fusion whose output is the golden vectors in `PhotoOnlyFusionTests`. The script itself is untracked; the golden vectors are in the tracked test. Its per-session density constants (`SESSION_0731` and friends) equal *Predicted ÷ Volume* of the workbook rows and are not independent priors — the audit uses them only as a diagnostic column.
 - **Validation workbooks** (`validation_data/*.xlsx`, `*.md` archives) are untracked. Under `validation_data/` git tracks only `071726_viznutrition_data.csv`; under `scripts/` it tracks the three `convert_*.py` converters and `audit_volume_bias.py`.
@@ -1208,11 +1341,13 @@ $$ \lambda = \frac{\sum_i V_i\mu_i - W}{\sum_i \sigma_i^2 V_i^2},\qquad \rho_i =
 5. **CHBS is a no-op under the local-support correction.** `ConvexHullBySlices` slices from the cloud's own minimum Y, so re-running it from a raised base returns the identical value (MealAnalyzer.swift:497-500). Granular foods routed to the hull get no photo-only correction — though in both shipping modes the top + side estimator pre-empts the hull whenever it returns > 0.5 cm³.
 6. **The height-map estimator replaces, it does not blend.** When the ellipsoid gate fires, the ellipsoid volume replaces the height map outright (HeightMapVolume.swift:75-76); likewise TopSide's overhang branch replaces the slice integral (F10). A wrong gate decision moves the volume by a factor, not a fraction.
 7. **Before and after frames are fused independently.** The two fusions share nothing — not the bias, not the gate outcome — so the differencing in F26 can subtract a gated-good after mass from a gated-bad before mass. Mass-space differencing was chosen because base errors do not cancel between captures either; it does not make the difference well-conditioned.
-8. **Serving anchoring is unvalidated.** The plan's acceptance target (no-scale bakery mean APE ≤ 20%, weighted ≤ 15% on the 25-plate Google-sheet dataset) has not been replayed on device. The piece count is an LLM estimate and only flagged, never rejected, when it disagrees with both other estimates by > 2.5×; with the portion call failed it is never flagged at all.
-9. **Anchoring coverage gaps.** Duplicate keys on a plate never anchor (one resolution cannot be split between copies); a key whose after-plate segments were only partly counted is treated as uncounted; ounce-only servings ("2 oz") derive no density; ml-declared servings derive no density by design; a serving learned on the results screen never re-anchors the grams (it only offers the stepper).
+8. **Serving anchoring is unvalidated.** The plan's acceptance target (no-scale bakery mean APE ≤ 20%, weighted ≤ 15% on the 25-plate Google-sheet dataset) has not been replayed on device. The piece count is an LLM estimate and only flagged, never rejected, when it disagrees with both other estimates by > 2.5×; with the portion call failed it is never flagged at all. Weighted plates with a counted label item no longer compute what either the 09/18 build or the previous build computed, so the 09/18 validation numbers do not measure them. A weighted plate with no counted label item computes exactly what the previous build did, and one with no branded/label item at all exactly what the 09/18 build did, so for those the baseline still holds.
+9. **Anchoring coverage gaps.** Duplicate keys on a plate never anchor (one resolution cannot be split between copies); a key whose after-plate segments were only partly counted is treated as uncounted; ounce-only servings ("2 oz") derive no density; ml-declared servings derive no density by design; on a no-scale plate a serving learned on the results screen never re-anchors the grams (it only offers the stepper); on a weighted plate a countable one is counted and re-splits the plate, but a volume-type one never re-weights — ρ was frozen at compute, so the "rescan the plate to apply" badge stays. A weighted label item whose after scan failed is not held at all.
 10. **Refuse under the uniform keyword policy** inherits fractions into prepared dishes ("banana bread" 0.64, "peanut butter" 0.68); six validation names disagree with the ground-truth column and are pinned by test rather than fixed.
 11. **The two-fuse isolation costs one extra `fuse` per frame on anchored plates** and still lets the swapped item's own bias be computed on the swapped plate — which is what one wants, but it means a swapped item's `bias` can differ from its neighbours'.
 12. **Mesh, height-map and CHBS estimators have no unit tests.**
+13. **On a weighted plate a count error now moves the free foods gram for gram.** A held label row takes exactly its count, so every gram a miscount adds or drops comes out of, or goes to, the free rows (on the worked plate a 4-cookie count moves the apple 74.90 → 68.05 g and the granola 49.10 → 44.62 g). There is no tolerance at Σ_F vs the scale total: label grams 1 g over send every free row to 0 g, with the warning only on the label rows. Anything weighed that is not food — packaging on the plate at the first weigh-in and gone at the second — likewise lands entirely on the free rows. The mitigations are the over-total warning, the plausibility flag and the stepper. Two accepted edge cases: an all-label plate scaled *up* to the total can show consumed above its label served grams (leftover clamps at 0), and a plate whose only food is a label item ignores the count (C wins).
+14. **A results-screen re-split refreshes only the rows.** It prints a new `[Split]` line (not for a slider move) and updates each row's `splitBranch`, but reprints no `[Mass]` or `[Plate]` line, and a row's `lowConfidence` and `anchor` keep their compute values; these are log-only. A results-screen count adds one Gemini call per frame on the stored photos and holds Save until it returns; its hang protection is `PieceCountService`'s own 15 s timeout.
 
 ### 2.7 Known-object calibration protocol
 
@@ -1244,7 +1379,7 @@ A ratio that is stable across the three repeats but wrong is a systematic error 
 
 ### 2.8 Glossary
 
-- **Anchor (serving anchor)** — a label serving used to set grams: `.pieces` (count × grams per piece) or `.density` (serving-derived ρ replaced the prior). `appliedAtCompute` says whether `compute()` actually used it.
+- **Anchor (serving anchor)** — a label serving used to set grams: `.pieces` (count × grams per piece) or `.density` (serving-derived ρ replaced the prior). `appliedAtCompute` says whether the row's grams actually used it — on a weighted plate, for `.pieces`, whether the split held the row at exactly its pieces (`labelFixed`), re-evaluated after every re-split.
 - **anchorServing / serving** — the strict (winner-only, for mass) and permissive (any payload, for display) serving accessors on `FoodResolution`.
 - **Bias (fusion)** — the plate-wide minimum of V − ℓ/ρ, a conservative estimate of phantom volume shared by every item on the support.
 - **Branded row** — a USDA FoodData Central *Branded Foods* product with manufacturer label data, serving grams and household text ("Brand Database" in the UI).
@@ -1255,17 +1390,21 @@ A ratio that is stable across the three repeats but wrong is a systematic error 
 - **Countable serving** — a household serving in whole discrete pieces with no non-metric count inside its parenthetical.
 - **Edible fraction (η)** — 1 − refuse; 1.0 for edible-basis (Brand Database, Nutrition Label) profiles.
 - **Finished (item / plate)** — the item is absent from the after scan or the plate was declared eaten; decides whether the refuse discount hits consumed grams, and pins served to consumed.
+- **Free row** — on a weighted plate, any row not held by a label count or the slider: it shares the remainder R by the standard split, run on the free rows alone.
 - **Fusion** — `PhotoOnlyFusion.fuse`: inverse-variance blend in log space of V′ρ and the LLM grams, with a trust gate and a plausibility check.
 - **Gate (fusion)** — 0.6 ≤ V′ρ/ℓ ≤ 1.6; outside it the geometry's σ is widened to 0.60.
-- **H2 hybrid split** — the weighted-mode split that lets fused masses (geometry × LLM) set the ratios while the scale sets the total; in `ConsumedViewModel` the fused masses feed the *proportional* path and the *leftovers hybrid* path splits by ΔV·ρ.
+- **H2 hybrid split** — the weighted-mode split that lets fused masses (geometry × LLM) set the ratios while the scale sets the total; in `ConsumedViewModel` the fused masses feed the *proportional* path and the *leftovers hybrid* path splits by ΔV·ρ. On a plate with label rows it runs over the free rows only, on what the label rows leave.
 - **Head noun** — the last non-state, non-modifier token of a food name ("grape TOMATO"); required by the FAO, Aqua-Calc, USDA and nutrition matchers, not by the curated density tier.
 - **Isolation (two-fuse)** — fusing a frame twice so a density swap on one item cannot move the others.
+- **Label row (held row)** — on a weighted plate, a row whose countable label serving has a known pieces-eaten count (`labelPin`): its grams are fixed at pieces × grams per piece, and are rescaled only when every row is a label row or the label grams exceed the scale total.
 - **Last-write-wins** — the most recent of brand pick / suggestion / scan sets the nutrition; losers stay carried.
 - **Local support** — the plate/table height measured beside an item from a ring of scene points; raise-only.
 - **LOW / VOL!** — fusion debug flags: gate failed / volume physically too small for the portion at any plausible density.
-- **Mixed-plate criterion** — on a weighted plate an anchored item may move unanchored items only through the shared split denominator; on a no-scale plate not at all.
+- **Mixed-plate criterion** — on a weighted plate the free rows keep their mutual ratios and share C − ΣU − Σ_F, so a label row moves them only through that remainder; on a no-scale plate an anchored item moves the others not at all.
 - **pvol** — the photo-only counterfactual volume (local support + slab clamp), read by no-scale paths and by every fusion.
+- **Re-split** — re-running `weightedSplit` on a weighted plate's frozen inputs (`WeightedPlateContext`) after a results-screen scan, stepper or slider move; the headline stays C.
 - **Refuse** — the inedible fraction of the whole object as purchased (USDA SR-28), keyed on the nutrition row actually used.
+- **Remainder (R)** — C − ΣU − Σ_F, what the slider and label rows leave of the scale total for the free rows; negative on an over-total plate.
 - **Sentinel key** — the placeholder Gemini key that makes every Gemini service return its deterministic mock (120 g portions, the serving count for pieces).
 - **Shed** — cutting a flat table/plate strip off the bottom of a segment, accepted only if the footprint shrinks ≥ 15%.
 - **Slab clamp** — the physical bound on how much volume a base raise can remove: footprint × raise × 1.2.

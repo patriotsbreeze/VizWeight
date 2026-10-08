@@ -54,10 +54,158 @@ enum SplitBranch: String, Equatable {
     case fusedProportional
     /// Proportional to before-volume × density prior (no usable fusion).
     case volumeProportional
-    /// Per-food leftovers: (before − after volume) × prior, or counted pieces.
+    /// Per-food leftovers: (before − after volume) × prior.
     case leftoversHybrid
-    /// Every weight was zero: the scale total divided evenly.
+    /// Every weight was zero: the total being split divided evenly.
     case equalSplit
+    /// A countable label item held fixed: grams = pieces eaten × grams per
+    /// piece, exactly.
+    case labelFixed
+    /// A countable label item rescaled to the scale total: every item on the
+    /// plate is a label item, or the label grams add up to more than the
+    /// scale measured.
+    case labelScaled
+    /// A non-label item on a plate whose label items used the whole total.
+    case noRemainder
+    /// Grams the user set with the portion slider; never rescaled.
+    case userSet
+}
+
+// MARK: - Weighted split with label items held fixed
+
+/// Where a weighted row's pieces-eaten count came from.
+enum PieceSource: String, Equatable {
+    /// Before − after photo counts.
+    case counted
+    /// The after scan no longer shows the food: every piece was eaten.
+    case absentAfter
+    /// The user skipped the after scan ("I ate everything").
+    case declaredFinished
+    /// Still on the plate but its leftovers went uncounted: the before count
+    /// × the share of its volume that is gone.
+    case volumeFraction
+    /// Set with the pieces stepper on the results screen.
+    case stepper
+}
+
+/// A countable label serving's pieces eaten — the grams a weighted row is
+/// held at: pieces × grams per piece.
+struct LabelPin: Equatable {
+    let perPieceGrams: Double
+    let unit: String
+    let piecesEaten: Double
+    let source: PieceSource
+    var grams: Double { piecesEaten * perPieceGrams }
+}
+
+/// What holds one weighted row's grams before the scale total is split.
+enum RowPin: Equatable {
+    /// Shares what is left of the scale total by the standard split.
+    case free
+    /// Held at pieces × grams per piece; rescaled only when every item is a
+    /// label item or the label grams exceed what the scale left for them.
+    case label(LabelPin)
+    /// Set with the portion slider; never rescaled.
+    case user(grams: Double)
+}
+
+/// One row as `ConsumedViewModel.weightedSplit` reads it.
+struct WeightedRowInput: Equatable {
+    var pin: RowPin = .free
+    /// Before count × grams per piece when the before plate was counted —
+    /// the row's served grams in place of volume × prior.
+    var labelServedGrams: Double? = nil
+}
+
+/// What the after side of a weighted plate shows.
+enum WeightedAfterState: Equatable {
+    /// "I ate everything": no after scan was taken.
+    case declaredFinished
+    /// The after scan ran and produced a result (possibly empty).
+    case scanned
+    /// The after scan was taken but its volumes could not be computed.
+    case scanFailed
+}
+
+/// Everything the weighted split reads besides the per-row pins, frozen by
+/// `compute()` so a results-screen re-split runs on exactly the same inputs.
+struct WeightedSplitInputs {
+    /// The scale total C = before − after weigh-in.
+    let total: Double
+    /// Before-plate components, after any serving-derived density swap.
+    let before: [FoodComponentResult]
+    let afterVolByKey: [String: Double]
+    /// Whole-plate fused masses (nil when no usable fusion ran).
+    let fusedWeights: [Double]?
+    let afterState: WeightedAfterState
+
+    /// Served pins to consumed: declared finished, or the after scan ran and
+    /// found nothing.
+    var plateFinished: Bool {
+        afterState == .declaredFinished || (afterState == .scanned && afterVolByKey.isEmpty)
+    }
+}
+
+/// `ConsumedViewModel.weightedSplit`'s answer: per-row grams, the arm that
+/// produced each row, and the warnings the rows must show.
+struct WeightedSplitResult: Equatable {
+    let consumed: [Double]
+    let served: [Double]
+    let rowBranch: [SplitBranch]
+    /// The `[Plate]` line's branch: the free rows' arm, or the label arm when
+    /// no free row got any of the total.
+    let plateBranch: SplitBranch
+    let hybrid: Bool
+    let warnings: [String?]
+    let userGrams: Double
+    let labelGrams: Double
+    /// C − user − label grams; negative on an over-total plate.
+    let remainder: Double
+}
+
+/// What the user set on one weighted results row. Reset clears it.
+enum UserPin: Equatable {
+    /// The pieces stepper.
+    case pieces(LabelPin)
+    /// The portion slider.
+    case grams(Double)
+}
+
+/// Per-row state of a weighted plate, carried on `ConsumedComponent` so a
+/// results-screen re-split can rebuild every row's input. Nil on no-scale rows.
+struct WeightedRow: Equatable {
+    /// The pipeline's count: the photo count at compute, or the count run
+    /// after a results-screen scan.
+    var computePin: LabelPin?
+    /// What the user set with the stepper or slider.
+    var userPin: UserPin? = nil
+    /// Before count × grams per piece, when the before plate was counted.
+    var labelServedGrams: Double?
+    /// The split arm that produced this row's grams.
+    var outcome: SplitBranch
+    /// The count disagreed with the geometry and the LLM (`anchorPlausible`).
+    var labelWarning: String? = nil
+    /// Over-total / nothing-eaten warning from the split.
+    var splitWarning: String? = nil
+    /// Token of an in-flight results-screen piece count.
+    var pendingCount: UUID? = nil
+
+    /// The label count holding this row, if any: the stepper's, else the
+    /// pipeline's. A slider value replaces both.
+    var labelPin: LabelPin? {
+        switch userPin {
+        case .pieces(let pin)?: return pin
+        case .grams?: return nil
+        case nil: return computePin
+        }
+    }
+
+    var input: WeightedRowInput {
+        if case .grams(let grams)? = userPin {
+            return WeightedRowInput(pin: .user(grams: grams), labelServedGrams: labelServedGrams)
+        }
+        return WeightedRowInput(pin: labelPin.map(RowPin.label) ?? .free, labelServedGrams: labelServedGrams)
+    }
 }
 
 /// The on-device mass provenance lines — one `[Mass]` per component and one
@@ -108,10 +256,13 @@ enum MassLog {
     /// informative only when the grams came from somewhere other than
     /// V × prior: a scale-, LLM- or serving-anchored item, a proportional
     /// split by the fused masses, or an equal split (C ÷ n is independent of
-    /// V). Every other case prints the rule, not a number, and each rule
+    /// V), and a label row held at or rescaled from its counted pieces.
+    /// Every other case prints the rule, not a number, and each rule
     /// names its own factor: a volume-proportional split returns
-    /// prior × (C ÷ Σw) for every item — ONE k shared by the whole plate —
-    /// and the leftovers split does the same over ΔV (mass ÷ ΔV = ρ · C ÷ Σw);
+    /// prior × (R ÷ Σw) for every free item — ONE k shared by the free items,
+    /// where R is what the label and slider rows left of the scale total
+    /// (R = C on a plate without them) — and the leftovers split does the
+    /// same over ΔV (mass ÷ ΔV = ρ · R ÷ Σw);
     /// a no-scale item the LLM never touched has no split at all — its grams
     /// are V × prior minus the after frame's V × prior, so final ÷ V is
     /// prior × (1 − Vafter ÷ V), a factor that differs per item and must
@@ -125,7 +276,7 @@ enum MassLog {
         }
         if d.anchored || d.anchor == "llm" || d.anchor == "serving" { return ratio() }
         switch d.splitBranch {
-        case .fusedProportional?, .equalSplit?:
+        case .fusedProportional?, .equalSplit?, .labelFixed?, .labelScaled?, .noRemainder?, .userSet?:
             return ratio()
         case .volumeProportional?:
             return "=prior×k (over V)"
@@ -168,6 +319,24 @@ enum MassLog {
             "split \(splitBranch?.rawValue ?? "-")",
             "fusion \(fusionName(fusion))",
             "implied \(implied)"
+        ]
+        return fields.joined(separator: " · ")
+    }
+
+    /// `[Split] C · user g ×n · label g ×n · remainder g over n · hybrid Y|N ·
+    /// split` — how a weighted plate's total was shared once label or slider
+    /// rows held part of it. A negative remainder is an over-total plate.
+    static func splitLine(_ r: WeightedSplitResult, total: Double) -> String {
+        let users = r.rowBranch.filter { $0 == .userSet }.count
+        let labels = r.rowBranch.filter { $0 == .labelFixed || $0 == .labelScaled }.count
+        let free = r.rowBranch.count - users - labels
+        let fields = [
+            "[Split] C \(one(total))",
+            "user \(one(r.userGrams)) ×\(users)",
+            "label \(one(r.labelGrams)) ×\(labels)",
+            "remainder \(one(r.remainder)) over \(free)",
+            "hybrid \(r.hybrid ? "Y" : "N")",
+            "split \(r.plateBranch.rawValue)"
         ]
         return fields.joined(separator: " · ")
     }
@@ -221,6 +390,9 @@ struct ConsumedComponent: Identifiable {
     /// drives the pieces stepper and the provenance badges on the row.
     var servingAnchor: ServingAnchor? = nil
     var diagnostics = MassDiagnostics()
+    /// The row's pins and split outcome on a weighted plate — what a
+    /// results-screen re-split rebuilds its input from. Nil on no-scale rows.
+    var weighted: WeightedRow? = nil
 
     init(id: UUID = UUID(),
          name: String,
@@ -236,7 +408,8 @@ struct ConsumedComponent: Identifiable {
          edibleFraction: Double,
          warnings: [String] = [],
          servingAnchor: ServingAnchor? = nil,
-         diagnostics: MassDiagnostics = MassDiagnostics()) {
+         diagnostics: MassDiagnostics = MassDiagnostics(),
+         weighted: WeightedRow? = nil) {
         self.id = id
         self.name = name
         self.foodName = foodName
@@ -252,6 +425,7 @@ struct ConsumedComponent: Identifiable {
         self.warnings = warnings
         self.servingAnchor = servingAnchor
         self.diagnostics = diagnostics
+        self.weighted = weighted
         let m = Self.macros(nutrition: nutrition, edibleFraction: edibleFraction,
                             consumedMassGrams: consumedMassGrams, servedMassGrams: servedMassGrams,
                             itemFinished: itemFinished)
@@ -310,6 +484,57 @@ struct ConsumedComponent: Identifiable {
         c.servingAnchor = anchor
         return c
     }
+
+    /// Same masses, new weighted-row state (pins, pending count).
+    func withWeighted(_ row: WeightedRow?) -> ConsumedComponent {
+        var c = self
+        c.weighted = row
+        return c
+    }
+
+    /// A weighted re-split's answer for this row: new consumed and served
+    /// grams, estimate, anchor and row state. Rebuilt through `init` with the
+    /// same `id`, so the results row stays put and the macros follow. The
+    /// estimate (the slider's 1× and Reset target) is what the split gives
+    /// the row WITHOUT the user's own pin — its consumed grams for an
+    /// unpinned row — so a re-split is never read as the user's edit.
+    func resplit(consumed: Double, served: Double, estimate: Double,
+                 servingAnchor: ServingAnchor?, weighted: WeightedRow?) -> ConsumedComponent {
+        ConsumedComponent(id: id, name: name, foodName: foodName, canonicalKey: canonicalKey,
+                          consumedMassGrams: consumed,
+                          estimatedConsumedMassGrams: estimate,
+                          servedMassGrams: served, volumeBeforeCM3: volumeBeforeCM3, volumeAfterCM3: volumeAfterCM3,
+                          itemFinished: itemFinished, nutrition: nutrition, edibleFraction: edibleFraction,
+                          warnings: warnings, servingAnchor: servingAnchor, diagnostics: diagnostics,
+                          weighted: weighted)
+    }
+}
+
+/// What a results-screen re-split of a weighted plate needs besides the
+/// rows: the split inputs `compute()` used, frozen, and what a piece count
+/// on the stored photos needs. Set at the end of a weighted `compute()`,
+/// cleared when a new compute starts and on `reset()`.
+struct WeightedPlateContext {
+    let inputs: WeightedSplitInputs
+    /// Row ids in `inputs.before` order; a re-split refuses rows that differ.
+    let rowIDs: [UUID]
+    let skipKeys: Set<String>
+    /// The after plate's foods, for counting a scanned item's leftovers.
+    let afterItems: [FoodIdentification]
+    /// The before-frame LLM portion grams, for the count plausibility flag.
+    let llmGrams: [Double?]
+}
+
+/// What a label scanned on a weighted results row does to that row.
+enum WeightedRescan: Equatable {
+    /// Same serving as the one holding the row (or nothing countable in the
+    /// scan): keep the count and the grams.
+    case keep
+    /// A new countable serving: count its pieces on the stored photos, then
+    /// hold the row at them.
+    case count(ServingAnchor)
+    /// Nothing countable: the row joins the shared pool, showing this anchor.
+    case free(ServingAnchor?)
 }
 
 @MainActor
@@ -368,6 +593,16 @@ final class ConsumedViewModel: ObservableObject {
     /// User declared the plate finished (skipped the after scan): everything
     /// served was eaten, so served pins to consumed and leftovers read 0.
     private(set) var declaredFinished = false
+    /// The weighted plate's frozen split inputs — what the results screen
+    /// re-splits on when a label is scanned or the stepper/slider moves.
+    /// Nil on a no-scale plate and before a weighted compute finishes, which
+    /// keeps every results-screen hook on its no-scale behaviour.
+    var weightedPlate: WeightedPlateContext? = nil
+
+    /// A results-screen piece count is still running; Save waits for it.
+    var labelCountPending: Bool {
+        components.contains { $0.weighted?.pendingCount != nil }
+    }
 
     private let analyzer = MealAnalyzer()
     private let nutritionService = NutritionService()
@@ -491,6 +726,7 @@ final class ConsumedViewModel: ObservableObject {
         usedHybrid = false
         photoOnlyFusionState = .none
         declaredFinished = false
+        weightedPlate = nil
     }
 
     // MARK: - Core computation
@@ -522,6 +758,7 @@ final class ConsumedViewModel: ObservableObject {
             return
         }
         step = .computing
+        weightedPlate = nil
 
         let beforeFoods = self.beforeFoods
         let afterFoods = self.afterFoods
@@ -546,10 +783,10 @@ final class ConsumedViewModel: ObservableObject {
 
                 // Serving anchoring (branded/label items only). Everything the
                 // anchor path adds to this function sits behind `anchoring` or
-                // is a nil-passthrough overlay, so a plate without a
-                // branded/label item computes byte-identical numbers and makes
-                // no extra network call. One slot per before-item; nil = not
-                // anchored, and every downstream overlay leaves nil alone.
+                // is a nil-passthrough slot (a weighted row with no label pin
+                // is a free row), so a plate without a branded/label item
+                // computes byte-identical numbers and makes no extra network
+                // call. One slot per before-item; nil = not anchored.
                 var anchoredServed = [Double?](repeating: nil, count: before.count)
                 var anchoredEaten = [Double?](repeating: nil, count: before.count)
                 var anchors: [(perPiece: Double, unit: String, before: Double, after: Double?)?] =
@@ -609,7 +846,7 @@ final class ConsumedViewModel: ObservableObject {
                 }
                 if anchoring, let after = afterResult, let afterFrame = self.afterFrame {
                     // After-plate piece counts, summed per key like the volumes.
-                    // Needed by BOTH branches: the weighted hybrid split and the
+                    // Needed by BOTH branches: the weighted fixed grams and the
                     // no-scale difference each subtract what is left.
                     let afterCounts = await self.pieceCounts(frame: afterFrame, items: after.map(\.food), skipKeys: skipKeys)
                     let afterCountByKey = Self.pieceCountsByKey(
@@ -668,7 +905,8 @@ final class ConsumedViewModel: ObservableObject {
 
                 // Attribute per-food consumed masses. `servedMasses` is what was
                 // on the plate initially: the weighted branch keeps the legacy
-                // volume × density; the no-scale branch uses the fused mass.
+                // volume × density (a counted label item's count × grams per
+                // piece); the no-scale branch uses the fused mass.
                 let consumedMasses: [Double]
                 let servedMasses: [Double]
                 let hybrid: Bool
@@ -679,6 +917,13 @@ final class ConsumedViewModel: ObservableObject {
                 // number reads them.
                 var beforeFusion: [PhotoOnlyFusion.ItemOutput]? = nil
                 var splitBranch: SplitBranch? = nil
+                // Weighted only: each row's label pin, the arm that produced
+                // it, and the split's warnings — what the rows display and a
+                // results-screen re-split starts from.
+                var pins = [LabelPin?](repeating: nil, count: before.count)
+                var rowBranches: [SplitBranch]? = nil
+                var splitWarnings = [String?](repeating: nil, count: before.count)
+                var weightedInputs: WeightedSplitInputs? = nil
                 if usesScale {
                     // H2 hybrid split: fuse each before-item's photo-support
                     // volume × density with an LLM portion estimate, and let
@@ -701,44 +946,53 @@ final class ConsumedViewModel: ObservableObject {
                         }
                     }
 
-                    // Decide hybrid vs proportional, then split the scale total.
-                    let beforeKeys = Set(before.map { self.canonicalKey($0.food.name) })
-                    let matchedKeys = beforeKeys.intersection(afterVolByKey.keys)
-                    let matchFraction = beforeKeys.isEmpty ? 0 : Double(matchedKeys.count) / Double(beforeKeys.count)
-                    let wantHybrid = matchFraction >= 0.5 && !afterVolByKey.isEmpty
-                    // The anchor vectors are all-nil on an unanchored plate and
-                    // the overlays assign rather than multiply, so that plate
-                    // takes exactly the legacy path.
-                    let result = self.attributeDetailed(before: before, afterVolByKey: afterVolByKey,
-                                                        consumedMass: scaleConsumed, hybrid: wantHybrid,
-                                                        fusedWeights: fusedWeights,
-                                                        anchoredServed: anchoredServed, anchoredEaten: anchoredEaten)
-                    consumedMasses = result.consumedMasses
-                    splitBranch = result.branch
-                    // Served is normally the scan's geometric estimate — but when
-                    // the after scan ran and found NOTHING, the plate was
-                    // finished: served must equal the scale-anchored consumed,
-                    // else an over-read before-volume fabricates leftovers the
-                    // empty plate disproves (a real session showed 27 phantom
-                    // leftover kcal exactly this way). An anchored item's
-                    // served grams are the label's count × grams per piece.
-                    let plateFinished = self.declaredFinished || (afterResult != nil && afterVolByKey.isEmpty)
-                    servedMasses = plateFinished
-                        ? consumedMasses
-                        : before.enumerated().map { i, c in
-                            anchoredServed[i] ?? volumeOf(c) * (c.densityEntry?.density_mean ?? 0.9)
-                        }
-                    hybrid = result.hybrid
-                    if anchoring {
-                        let legacy = self.attribute(before: before, afterVolByKey: afterVolByKey,
-                                                    consumedMass: scaleConsumed, hybrid: wantHybrid,
-                                                    fusedWeights: fusedWeights).consumedMasses
+                    // Countable label items whose eaten pieces are known are
+                    // held FIXED at pieces × grams per piece, and every other
+                    // item shares what is left of the scale total by the
+                    // standard split (`weightedSplit`). A plate with no such
+                    // item takes the standard split exactly as before — the
+                    // same call, the same numbers.
+                    let afterState: WeightedAfterState = self.declaredFinished
+                        ? .declaredFinished
+                        : (afterResult != nil ? .scanned : .scanFailed)
+                    let inputs = WeightedSplitInputs(total: scaleConsumed, before: before,
+                                                     afterVolByKey: afterVolByKey,
+                                                     fusedWeights: fusedWeights, afterState: afterState)
+                    for (i, c) in before.enumerated() {
+                        guard let anchor = anchors[i] else { continue }
+                        let key = self.canonicalKey(c.food.name)
+                        pins[i] = Self.labelPin(anchor: anchor, presentAfter: presentAfter(key),
+                                                afterState: afterState, volume: volumeOf(c),
+                                                volumeAfter: afterVolByKey[key] ?? 0)
+                    }
+                    let split = self.weightedSplit(inputs, rows: before.indices.map {
+                        WeightedRowInput(pin: pins[$0].map(RowPin.label) ?? .free,
+                                         labelServedGrams: anchoredServed[$0])
+                    })
+                    consumedMasses = split.consumed
+                    // Served is normally the scan's geometric estimate (a
+                    // counted label item's is its count × grams per piece) —
+                    // but when the after scan ran and found NOTHING, the plate
+                    // was finished: served must equal the scale-anchored
+                    // consumed, else an over-read before-volume fabricates
+                    // leftovers the empty plate disproves (a real session
+                    // showed 27 phantom leftover kcal exactly this way).
+                    servedMasses = split.served
+                    hybrid = split.hybrid
+                    splitBranch = split.plateBranch
+                    rowBranches = split.rowBranch
+                    splitWarnings = split.warnings
+                    weightedInputs = inputs
+                    if anchors.contains(where: { $0 != nil }) {
+                        let baseline = self.weightedSplit(inputs, rows: []).consumed
                         for (i, c) in before.enumerated() {
                             if let anchor = anchors[i] {
                                 print(Self.anchorLogLine(name: c.food.name, anchor: anchor,
-                                                         consumed: consumedMasses[i], unanchored: legacy[i]))
+                                                         consumed: consumedMasses[i], unanchored: baseline[i],
+                                                         baselineLabel: "split"))
                             }
                         }
+                        print(MassLog.splitLine(split, total: scaleConsumed))
                     }
                 } else {
                     // No scale: fuse each scan's geometry (support-base volume ×
@@ -830,12 +1084,23 @@ final class ConsumedViewModel: ObservableObject {
 
                     // Provenance for the row: which serving anchor applied (the
                     // grams above already used it) and the mass diagnostics.
-                    // Data only — nothing here changes a number.
+                    // Data only — nothing here changes a number. On a weighted
+                    // plate a counted serving is "applied" only when the row's
+                    // grams ARE its pieces × grams per piece: a row the split
+                    // rescaled, or left free (after scan failed), must not
+                    // claim label grams.
                     let anchorServing = ServingAnchoredMass.serving(for: resolution)
+                    let rowBranch = rowBranches.map { $0[i] }
                     var servingAnchor: ServingAnchor? = nil
                     if let anchor = anchors[i] {
                         servingAnchor = .pieces(perPieceGrams: anchor.perPiece, unit: anchor.unit,
-                                                served: anchor.before, left: anchor.after, appliedAtCompute: true)
+                                                served: anchor.before, left: anchor.after,
+                                                appliedAtCompute: !usesScale || rowBranch == .labelFixed)
+                    } else if usesScale, !skipKeys.contains(key),
+                              case .pieces? = Self.postComputeAnchor(serving: anchorServing, consumedGrams: consumedMass) {
+                        // A countable serving the photo count missed: offer the
+                        // pieces stepper, whose count then holds the row.
+                        servingAnchor = Self.postComputeAnchor(serving: anchorServing, consumedGrams: consumedMass)
                     } else if !skipKeys.contains(key),
                               let entry = ServingAnchoredMass.densityEntry(for: anchorServing, foodName: c.food.name) {
                         servingAnchor = .density(gPerCM3: entry.density_mean,
@@ -846,7 +1111,8 @@ final class ConsumedViewModel: ObservableObject {
                         for: c, servingAnchor: servingAnchor, anchorServing: anchorServing,
                         overrideSource: resolution?.overrideSource, llmGrams: beforeLLM[i]?.grams,
                         fusion: beforeFusion.flatMap { i < $0.count ? $0[i] : nil },
-                        anchorWarning: anchorWarnings[i], splitBranch: splitBranch, usesScale: usesScale)
+                        anchorWarning: anchorWarnings[i] ?? splitWarnings[i],
+                        splitBranch: rowBranch ?? splitBranch, usesScale: usesScale)
                     print(MassLog.massLine(name: c.food.name, volumeCM3: volumeOf(c),
                                            volumeAfterCM3: afterVolByKey[key] ?? 0,
                                            servedGrams: servedMass, finalGrams: consumedMass,
@@ -863,9 +1129,16 @@ final class ConsumedViewModel: ObservableObject {
                         itemFinished: itemFinished,
                         nutrition: nutrition,
                         edibleFraction: edible,
-                        warnings: (resolution?.overrideWarnings ?? []) + (anchorWarnings[i].map { [$0] } ?? []),
+                        // A weighted row keeps its count and split warnings
+                        // on `weighted`, where a re-split can clear them.
+                        warnings: (resolution?.overrideWarnings ?? [])
+                            + (usesScale ? [] : (anchorWarnings[i].map { [$0] } ?? [])),
                         servingAnchor: servingAnchor,
-                        diagnostics: diagnostics
+                        diagnostics: diagnostics,
+                        weighted: rowBranch.map {
+                            WeightedRow(computePin: pins[i], labelServedGrams: anchoredServed[i], outcome: $0,
+                                        labelWarning: anchorWarnings[i], splitWarning: splitWarnings[i])
+                        }
                     ))
                 }
                 print(MassLog.plateLine(
@@ -892,6 +1165,11 @@ final class ConsumedViewModel: ObservableObject {
 
                 self.usedHybrid = hybrid
                 self.components = comps
+                self.weightedPlate = weightedInputs.map {
+                    WeightedPlateContext(inputs: $0, rowIDs: comps.map(\.id), skipKeys: skipKeys,
+                                         afterItems: afterResult?.map(\.food) ?? [],
+                                         llmGrams: beforeLLM.map { $0?.grams })
+                }
                 self.recomputeTotals()
                 self.step = .results
             } catch {
@@ -901,11 +1179,11 @@ final class ConsumedViewModel: ObservableObject {
     }
 
     /// Splits `consumedMass` across the before-foods. Pure function (testable).
-    /// Hybrid weights by volume eaten × density; proportional weights by full volume × density.
-    /// Falls back to proportional if hybrid weights are all ~zero.
-    /// `anchoredServed` / `anchoredEaten` (label-serving grams, one slot per
-    /// item, nil = unanchored) overlay the corresponding weight by ASSIGNMENT:
-    /// nil slots — and nil vectors — leave the legacy weights untouched.
+    /// Hybrid weights by volume eaten × density; proportional weights by the
+    /// H2 fused masses when usable, else full volume × density. Falls back to
+    /// proportional if hybrid weights are all ~zero. Label items never enter
+    /// here as weights: `weightedSplit` holds them fixed and passes this
+    /// function only the free rows and what is left of the scale total.
     /// Thin wrapper over `attributeDetailed`, keeping the two-field result
     /// the existing callers and tests read.
     nonisolated func attribute(
@@ -913,14 +1191,11 @@ final class ConsumedViewModel: ObservableObject {
         afterVolByKey: [String: Double],
         consumedMass: Double,
         hybrid: Bool,
-        fusedWeights: [Double]? = nil,
-        anchoredServed: [Double?]? = nil,
-        anchoredEaten: [Double?]? = nil
+        fusedWeights: [Double]? = nil
     ) -> (consumedMasses: [Double], hybrid: Bool) {
         let detailed = attributeDetailed(before: before, afterVolByKey: afterVolByKey,
                                          consumedMass: consumedMass, hybrid: hybrid,
-                                         fusedWeights: fusedWeights,
-                                         anchoredServed: anchoredServed, anchoredEaten: anchoredEaten)
+                                         fusedWeights: fusedWeights)
         return (detailed.consumedMasses, detailed.hybrid)
     }
 
@@ -935,15 +1210,8 @@ final class ConsumedViewModel: ObservableObject {
         afterVolByKey: [String: Double],
         consumedMass: Double,
         hybrid: Bool,
-        fusedWeights: [Double]? = nil,
-        anchoredServed: [Double?]? = nil,
-        anchoredEaten: [Double?]? = nil
+        fusedWeights: [Double]? = nil
     ) -> (consumedMasses: [Double], hybrid: Bool, branch: SplitBranch) {
-        func anchorSlot(_ vector: [Double?]?, _ i: Int) -> Double? {
-            guard let vector, i < vector.count else { return nil }
-            return vector[i]
-        }
-
         // H2 hybrid split: when the fusion produced per-item masses (geometry ×
         // LLM portion estimate), those ratios replace the raw volume×density
         // split — the scale total is still honored exactly. Only the
@@ -951,30 +1219,18 @@ final class ConsumedViewModel: ObservableObject {
         // before−after volume difference, which the LLM (who saw only the
         // before plate) has no standing to adjust.
         func proportionalWeights() -> (weights: [Double], branch: SplitBranch) {
-            var weights: [Double]
-            let branch: SplitBranch
             if let fused = fusedWeights, fused.count == before.count,
                fused.reduce(0, +) > 0 {
-                weights = fused
-                branch = .fusedProportional
-            } else {
-                weights = before.map { $0.volumeCM3 * ($0.densityEntry?.density_mean ?? 0.9) }
-                branch = .volumeProportional
+                return (fused, .fusedProportional)
             }
-            // A serving-anchored item's served grams replace its estimate.
-            for i in weights.indices {
-                if let served = anchorSlot(anchoredServed, i) { weights[i] = served }
-            }
-            return (weights, branch)
+            return (before.map { $0.volumeCM3 * ($0.densityEntry?.density_mean ?? 0.9) }, .volumeProportional)
         }
 
         var useHybrid = hybrid
         var weights: [Double]
         var branch: SplitBranch
         if useHybrid {
-            weights = before.enumerated().map { i, c in
-                // Counted pieces eaten replace the volume difference.
-                if let eaten = anchorSlot(anchoredEaten, i) { return eaten }
+            weights = before.map { c in
                 let rho = c.densityEntry?.density_mean ?? 0.9
                 let vAfter = min(afterVolByKey[canonicalKey(c.food.name)] ?? 0, c.volumeCM3 * 1.2)
                 return max(0, c.volumeCM3 - vAfter) * rho
@@ -1001,6 +1257,223 @@ final class ConsumedViewModel: ObservableObject {
             branch = .equalSplit
         }
         return (masses, useHybrid, branch)
+    }
+
+    /// The leftovers (hybrid) split is used when at least half of the given
+    /// food keys reappear in the after scan and the after scan is non-empty;
+    /// otherwise the proportional split. A key whose after volume is 0 still
+    /// counts as matched. Pure function (testable).
+    nonisolated static func wantsHybrid(beforeKeys: Set<String>, afterVolByKey: [String: Double]) -> Bool {
+        let matchedKeys = beforeKeys.intersection(afterVolByKey.keys)
+        let matchFraction = beforeKeys.isEmpty ? 0 : Double(matchedKeys.count) / Double(beforeKeys.count)
+        return matchFraction >= 0.5 && !afterVolByKey.isEmpty
+    }
+
+    /// The pieces a counted label item was eaten, i.e. the grams a weighted
+    /// plate holds it at. nil = the row is not held and shares the remainder
+    /// like any other food. Declared finished or absent from the after scan
+    /// → every piece; counted on both plates → the difference, never
+    /// negative; still on the plate but uncounted → the before count × the
+    /// share of its volume that is gone (the no-scale path's rule, in volume
+    /// space). The after scan failing to compute is NOT "absent": with no
+    /// after volumes at all, nothing says what was left, so the row is not
+    /// held. Pure function (testable).
+    nonisolated static func labelPin(
+        anchor: (perPiece: Double, unit: String, before: Double, after: Double?),
+        presentAfter: Bool,
+        afterState: WeightedAfterState,
+        volume: Double,
+        volumeAfter: Double
+    ) -> LabelPin? {
+        guard anchor.perPiece.isFinite, anchor.perPiece > 0,
+              anchor.before.isFinite, anchor.before > 0 else { return nil }
+        func pin(_ pieces: Double, _ source: PieceSource) -> LabelPin {
+            LabelPin(perPieceGrams: anchor.perPiece, unit: anchor.unit, piecesEaten: pieces, source: source)
+        }
+        switch afterState {
+        case .declaredFinished:
+            return pin(anchor.before, .declaredFinished)
+        case .scanFailed:
+            return nil
+        case .scanned:
+            guard presentAfter else { return pin(anchor.before, .absentAfter) }
+            let after = anchor.after.flatMap { $0.isFinite ? $0 : nil }
+            if let eaten = ServingAnchoredMass.piecesEaten(before: anchor.before, after: after, presentAfter: true) {
+                return pin(eaten, .counted)
+            }
+            guard volume.isFinite, volume > 0, volumeAfter.isFinite else { return nil }
+            let fraction = min(max((volume - volumeAfter) / volume, 0), 1)
+            return pin(anchor.before * fraction, .volumeFraction)
+        }
+    }
+
+    nonisolated static var overTotalWarningFormat: String {
+        "Counted pieces add up to %.1f g, more than the %.1f g the scale leaves for them — check the pieces stepper"
+    }
+    nonisolated static var nothingEatenWarningFormat: String {
+        "The piece counts say nothing was eaten, but the scale measured %.0f g — check the pieces stepper"
+    }
+    nonisolated static var userOverTotalWarning: String {
+        "The grams set by hand add up to more than the scale measured — they were scaled to fit"
+    }
+
+    /// The weighted plate's split of the scale total C, with label items held
+    /// fixed. Pure function (testable); `compute()` and every results-screen
+    /// re-split call it on the same frozen inputs, so a label entered on the
+    /// confirm card and the same label scanned on the results screen give
+    /// the same grams for the same count.
+    ///
+    /// - No pinned row: `attributeDetailed` over every row with the whole
+    ///   total — the standard split, unchanged.
+    /// - Slider rows (`.user`) come off the top: T = C − Σuser, never rescaled.
+    /// - Some label rows, the rest free, Σlabel ≤ T: every label row gets
+    ///   exactly its pieces × grams per piece, and the free rows share
+    ///   T − Σlabel by the standard split run on the free rows alone (hybrid
+    ///   decided over their own keys, fused weights sliced to them).
+    /// - Every row a label row, or Σlabel > T: the label rows are scaled to
+    ///   T in proportion to their grams, free rows get 0, and an over-total
+    ///   plate warns on every label row. If the counts say nothing was eaten
+    ///   the label rows share T by their served grams, with a warning.
+    ///
+    /// Rows always sum to C. Served is consumed on a finished plate, else
+    /// the label served grams, else volume × prior.
+    nonisolated func weightedSplit(_ x: WeightedSplitInputs, rows raw: [WeightedRowInput]) -> WeightedSplitResult {
+        let n = x.before.count
+        let total = x.total
+        // Pad / truncate to the plate and drop anything unusable: a pin that
+        // is not finite (or has no grams per piece) frees its row.
+        let rows: [WeightedRowInput] = (0..<n).map { i in
+            var row = i < raw.count ? raw[i] : WeightedRowInput()
+            switch row.pin {
+            case .label(let p):
+                if !(p.perPieceGrams.isFinite && p.perPieceGrams > 0 && p.piecesEaten.isFinite
+                     && p.piecesEaten >= 0 && p.grams.isFinite) {
+                    row.pin = .free
+                }
+            case .user(let grams):
+                if !grams.isFinite { row.pin = .free } else if grams < 0 { row.pin = .user(grams: 0) }
+            case .free:
+                break
+            }
+            if let s = row.labelServedGrams, !(s.isFinite && s >= 0) { row.labelServedGrams = nil }
+            return row
+        }
+        var labels: [Int] = [], users: [Int] = [], free: [Int] = []
+        var pinned = [Double](repeating: 0, count: n)
+        for (i, row) in rows.enumerated() {
+            switch row.pin {
+            case .label(let p): labels.append(i); pinned[i] = p.grams
+            case .user(let grams): users.append(i); pinned[i] = grams
+            case .free: free.append(i)
+            }
+        }
+        let keyOf = { (i: Int) in self.canonicalKey(x.before[i].food.name) }
+
+        var consumed = [Double](repeating: 0, count: n)
+        var rowBranch = [SplitBranch](repeating: .equalSplit, count: n)
+        var warnings = [String?](repeating: nil, count: n)
+        let plateBranch: SplitBranch
+        let hybrid: Bool
+        let userGrams = users.reduce(0) { $0 + pinned[$1] }
+        let labelGrams = labels.reduce(0) { $0 + pinned[$1] }
+        // Comparisons against the total tolerate rounding: a slider clamped
+        // to "what the label leaves" computes C − (C − L), which is not
+        // always L in floating point, and must not read as over the total.
+        let eps = 1e-9 * max(1, abs(total))
+
+        if labels.isEmpty && users.isEmpty {
+            // Standard split — main's call, verbatim.
+            let r = attributeDetailed(before: x.before, afterVolByKey: x.afterVolByKey, consumedMass: total,
+                                      hybrid: Self.wantsHybrid(beforeKeys: Set(x.before.indices.map(keyOf)),
+                                                               afterVolByKey: x.afterVolByKey),
+                                      fusedWeights: x.fusedWeights)
+            consumed = r.consumedMasses
+            rowBranch = Array(repeating: r.branch, count: n)
+            plateBranch = r.branch
+            hybrid = r.hybrid
+        } else if userGrams > total + eps || (labels.isEmpty && free.isEmpty) {
+            // Hand-set grams alone must carry the whole total (or exceed
+            // it): they are scaled to C and nothing else gets any. The view
+            // model's clamp and lock keep this out of reach.
+            for i in users {
+                consumed[i] = userGrams > 0 ? total * pinned[i] / userGrams : total / Double(users.count)
+                rowBranch[i] = .userSet
+                if abs(userGrams - total) > eps { warnings[i] = Self.userOverTotalWarning }
+            }
+            for i in labels { rowBranch[i] = .labelScaled }
+            for i in free { rowBranch[i] = .noRemainder }
+            plateBranch = .userSet
+            hybrid = false
+        } else {
+            let t = max(0, total - userGrams)
+            for i in users {
+                consumed[i] = pinned[i]
+                rowBranch[i] = .userSet
+            }
+            let overTotal = labelGrams > t + eps
+            if !labels.isEmpty && (free.isEmpty || overTotal) {
+                // All label rows, or more label grams than the scale left:
+                // scale the label rows to T; free rows get nothing.
+                let labelBranch: SplitBranch
+                if abs(labelGrams - t) <= eps {
+                    for i in labels { consumed[i] = pinned[i] }
+                    labelBranch = .labelFixed
+                } else if labelGrams > 0 {
+                    for i in labels {
+                        consumed[i] = t * pinned[i] / labelGrams
+                        if overTotal {
+                            warnings[i] = String(format: Self.overTotalWarningFormat, labelGrams, t)
+                        }
+                    }
+                    labelBranch = .labelScaled
+                } else {
+                    let served = labels.map { rows[$0].labelServedGrams ?? 0 }
+                    let servedSum = served.reduce(0, +)
+                    for (k, i) in labels.enumerated() {
+                        consumed[i] = servedSum > 0 ? t * served[k] / servedSum : t / Double(labels.count)
+                        warnings[i] = String(format: Self.nothingEatenWarningFormat, t)
+                    }
+                    labelBranch = .labelScaled
+                }
+                for i in labels { rowBranch[i] = labelBranch }
+                for i in free { rowBranch[i] = .noRemainder }
+                plateBranch = labelBranch
+                hybrid = false
+            } else {
+                // Label rows fixed; the free rows share what is left by the
+                // standard split run on them alone.
+                for i in labels {
+                    consumed[i] = pinned[i]
+                    rowBranch[i] = .labelFixed
+                }
+                let remainder = max(0, t - labelGrams)
+                let sub = free.map { x.before[$0] }
+                let subFused = x.fusedWeights.flatMap { fused in
+                    fused.count == n ? free.map { fused[$0] } : nil
+                }
+                let r = attributeDetailed(before: sub, afterVolByKey: x.afterVolByKey, consumedMass: remainder,
+                                          hybrid: Self.wantsHybrid(beforeKeys: Set(free.map(keyOf)),
+                                                                   afterVolByKey: x.afterVolByKey),
+                                          fusedWeights: subFused)
+                for (k, i) in free.enumerated() {
+                    consumed[i] = r.consumedMasses[k]
+                    rowBranch[i] = r.branch
+                }
+                plateBranch = r.branch
+                hybrid = r.hybrid
+            }
+        }
+
+        let served: [Double] = x.plateFinished
+            ? consumed
+            : x.before.indices.map { i in
+                rows[i].labelServedGrams
+                    ?? x.before[i].volumeCM3 * (x.before[i].densityEntry?.density_mean ?? 0.9)
+            }
+        return WeightedSplitResult(consumed: consumed, served: served, rowBranch: rowBranch,
+                                   plateBranch: plateBranch, hybrid: hybrid, warnings: warnings,
+                                   userGrams: userGrams, labelGrams: labelGrams,
+                                   remainder: total - userGrams - labelGrams)
     }
 
     /// Per-food consumed masses when no scale anchors the total (photo-only):
@@ -1064,15 +1537,18 @@ final class ConsumedViewModel: ObservableObject {
     }
 
     /// `[Anchor] <name>: before n × p g <unit>, after m → consumed g (fused was g)`.
+    /// A weighted plate compares against the standard split instead
+    /// (`baselineLabel: "split"`).
     nonisolated static func anchorLogLine(
         name: String,
         anchor: (perPiece: Double, unit: String, before: Double, after: Double?),
         consumed: Double,
-        unanchored: Double
+        unanchored: Double,
+        baselineLabel: String = "fused"
     ) -> String {
         let after = anchor.after.map { String(format: "%.1f", $0) } ?? "-"
-        return String(format: "[Anchor] %@: before %.1f × %.2f g %@, after %@ → consumed %.1f g (fused was %.1f g)",
-                      name, anchor.before, anchor.perPiece, anchor.unit, after, consumed, unanchored)
+        return String(format: "[Anchor] %@: before %.1f × %.2f g %@, after %@ → consumed %.1f g (%@ was %.1f g)",
+                      name, anchor.before, anchor.perPiece, anchor.unit, after, consumed, baselineLabel, unanchored)
     }
 
     /// Fusion outputs for one frame whose density priors may carry
@@ -1298,16 +1774,185 @@ final class ConsumedViewModel: ObservableObject {
         resolution.labelScan = outcome
         resolution.overrideSource = .scan
         resolutions[key] = resolution
-        // The scan's serving arrived after the geometry ran, so it cannot
-        // re-anchor the grams — but the row can still offer the pieces
-        // stepper, or say what a rescan would use. Masses unchanged, and an
-        // anchor the pipeline DID apply is never overwritten by a scan that
-        // merely restates it or has nothing anchorable.
         let candidate = Self.postComputeAnchor(serving: resolution.anchorServing,
                                                consumedGrams: components[i].consumedMassGrams)
-        components[i] = components[i].withServingAnchor(
-            Self.anchorAfterRescan(existing: components[i].servingAnchor, candidate: candidate))
+        guard let plate = weightedPlate, var row = components[i].weighted else {
+            // No scale: the scan's serving arrived after the geometry ran, so
+            // it cannot re-anchor the grams — but the row can still offer the
+            // pieces stepper, or say what a rescan would use. Masses
+            // unchanged, and an anchor the pipeline DID apply is never
+            // overwritten by a scan that merely restates it or has nothing
+            // anchorable.
+            components[i] = components[i].withServingAnchor(
+                Self.anchorAfterRescan(existing: components[i].servingAnchor, candidate: candidate))
+            recomputeTotals()
+            return
+        }
+        // Weighted: the scale total is known, so the label CAN set this
+        // food's grams — count its pieces on the stored photos, hold the row
+        // there and let the other foods share the rest.
+        switch Self.weightedRescan(existing: components[i].servingAnchor, candidate: candidate,
+                                   hasLabelPin: row.labelPin != nil || row.computePin != nil,
+                                   isSkipKey: plate.skipKeys.contains(key)) {
+        case .keep:
+            recomputeTotals()
+        case .count(let anchor):
+            Self.dropLabelPin(&row)
+            let token = UUID()
+            row.pendingCount = token
+            // A count of the old serving's unit must never be multiplied by
+            // the new serving's grams per piece.
+            resolutions[key]?.pieceCount = nil
+            resolutions[key]?.pieceCountAfter = nil
+            components[i] = components[i].withServingAnchor(anchor).withWeighted(row)
+            resplitWeightedPlate()
+            launchLabelCount(rowID: componentID, token: token)
+        case .free(let anchor):
+            Self.dropLabelPin(&row)
+            row.pendingCount = nil
+            resolutions[key]?.pieceCount = nil
+            resolutions[key]?.pieceCountAfter = nil
+            components[i] = components[i].withServingAnchor(anchor).withWeighted(row)
+            resplitWeightedPlate()
+        }
+    }
+
+    /// A rescan replaced the serving: the old count and anything derived
+    /// from it go. A slider value stays — it is grams, not pieces.
+    private static func dropLabelPin(_ row: inout WeightedRow) {
+        row.computePin = nil
+        row.labelServedGrams = nil
+        row.labelWarning = nil
+        if case .pieces? = row.userPin { row.userPin = nil }
+    }
+
+    /// What a label scanned on a weighted results row does. A row already
+    /// held by a count keeps it when the scan restates its serving or has
+    /// nothing countable (a grams-only panel says nothing about pieces). A
+    /// new countable serving is counted — unless its key is duplicated on the
+    /// plate, where one count cannot be attributed to either copy. Anything
+    /// else frees the row; an unheld row keeps the no-scale anchor rule.
+    nonisolated static func weightedRescan(existing: ServingAnchor?, candidate: ServingAnchor?,
+                                           hasLabelPin: Bool, isSkipKey: Bool) -> WeightedRescan {
+        if hasLabelPin {
+            guard let candidate else { return .keep }
+            if let existing, existing.describesSameServing(as: candidate) { return .keep }
+        }
+        if case .pieces? = candidate, !isSkipKey, let candidate { return .count(candidate) }
+        return .free(hasLabelPin ? candidate : anchorAfterRescan(existing: existing, candidate: candidate))
+    }
+
+    /// Re-runs the weighted split on the frozen inputs with every row's
+    /// current pins — the same `weightedSplit` `compute()` ran, so the same
+    /// pins give the same grams. The headline stays the scale total. No-op
+    /// without a weighted plate or when the rows no longer match it.
+    func resplitWeightedPlate(log: Bool = true) {
+        guard let plate = weightedPlate else { return }
+        guard components.map(\.id) == plate.rowIDs, components.allSatisfy({ $0.weighted != nil }) else {
+            print("[Split] rows mismatch — re-split skipped")
+            return
+        }
+        let inputs = components.map { $0.weighted!.input }
+        let r = weightedSplit(plate.inputs, rows: inputs)
+        // A row the user pinned shows, as its estimate and Reset target,
+        // what it would get with its own pin released under every OTHER
+        // row's current pins — so Reset lands exactly on the number shown.
+        var released: [Int: Double] = [:]
+        for (i, c) in components.enumerated() where c.weighted?.userPin != nil {
+            var row = c.weighted!
+            row.userPin = nil
+            var alternative = inputs
+            alternative[i] = row.input
+            released[i] = weightedSplit(plate.inputs, rows: alternative).consumed[i]
+        }
+        components = Self.applyingWeightedSplit(r, to: components, releasedEstimates: released)
+        consumedMassGrams = plate.inputs.total
+        usedHybrid = r.hybrid
         recomputeTotals()
+        if log { print(MassLog.splitLine(r, total: plate.inputs.total)) }
+    }
+
+    /// Writes a split's answer into the rows: grams, served, outcome, split
+    /// warning, and a `.pieces` anchor's `appliedAtCompute` — true exactly
+    /// when the row's grams ARE its label pieces. Pure (testable).
+    nonisolated static func applyingWeightedSplit(_ r: WeightedSplitResult, to components: [ConsumedComponent],
+                                                  releasedEstimates: [Int: Double] = [:]) -> [ConsumedComponent] {
+        components.enumerated().map { i, c in
+            guard var row = c.weighted, i < r.consumed.count else { return c }
+            row.outcome = r.rowBranch[i]
+            row.splitWarning = r.warnings[i]
+            var anchor = c.servingAnchor
+            if case .pieces(let perPiece, let unit, let served, let left, _)? = anchor {
+                anchor = .pieces(perPieceGrams: perPiece, unit: unit, served: served, left: left,
+                                 appliedAtCompute: r.rowBranch[i] == .labelFixed)
+            }
+            var updated = c.resplit(consumed: r.consumed[i], served: r.served[i],
+                                    estimate: releasedEstimates[i] ?? r.consumed[i],
+                                    servingAnchor: anchor, weighted: row)
+            updated.diagnostics.splitBranch = r.rowBranch[i]
+            return updated
+        }
+    }
+
+    /// Counts the scanned food's pieces on the stored before (and, when the
+    /// after scan ran, after) photos — the scanned item only — then finishes
+    /// the row. The prompt is `compute()`'s piece-count prompt for this food.
+    private func launchLabelCount(rowID: UUID, token: UUID) {
+        guard let plate = weightedPlate, let k = plate.rowIDs.firstIndex(of: rowID) else {
+            finishLabelCount(rowID: rowID, token: token, beforeCount: nil, afterCount: nil)
+            return
+        }
+        // A weighted plate always has its before frame (`compute()` needed
+        // it); only a test builds one without, and drives
+        // `finishLabelCount` itself with the row's token.
+        guard let beforeFrame else { return }
+        let food = plate.inputs.before[k].food
+        let key = canonicalKey(food.name)
+        let afterItems = plate.afterItems.filter { self.canonicalKey($0.name) == key }
+        let afterFrame = plate.inputs.afterState == .scanned ? self.afterFrame : nil
+        Task {
+            async let beforeCounts = self.pieceCounts(frame: beforeFrame, items: [food], skipKeys: plate.skipKeys)
+            var afterCount: Double? = nil
+            if let afterFrame, !afterItems.isEmpty {
+                let counts = await self.pieceCounts(frame: afterFrame, items: afterItems, skipKeys: plate.skipKeys)
+                afterCount = Self.pieceCountsByKey(keys: afterItems.map { _ in key }, counts: counts)[key]
+            }
+            let before = await beforeCounts
+            self.finishLabelCount(rowID: rowID, token: token, beforeCount: before.first ?? nil, afterCount: afterCount)
+        }
+    }
+
+    /// A results-screen count landed. Ignored when a newer scan or a stepper
+    /// move superseded it (`token`). Otherwise the row gets the pin
+    /// `compute()` would have given the same count — same `labelPin`, same
+    /// served grams, same plausibility flag — and the plate re-splits. A
+    /// failed count leaves the row free with its stepper.
+    func finishLabelCount(rowID: UUID, token: UUID, beforeCount: Double?, afterCount: Double?) {
+        guard let plate = weightedPlate,
+              let i = components.firstIndex(where: { $0.id == rowID }),
+              var row = components[i].weighted, row.pendingCount == token,
+              let k = plate.rowIDs.firstIndex(of: rowID) else { return }
+        row.pendingCount = nil
+        let key = components[i].canonicalKey
+        resolutions[key]?.pieceCount = beforeCount
+        resolutions[key]?.pieceCountAfter = afterCount
+        var anchor = components[i].servingAnchor
+        if let a = ServingAnchoredMass.pieceAnchor(for: resolutions[key]) {
+            let c = plate.inputs.before[k]
+            row.computePin = Self.labelPin(anchor: a, presentAfter: Self.afterScanShows(key, in: plate.inputs.afterVolByKey),
+                                           afterState: plate.inputs.afterState, volume: c.volumeCM3,
+                                           volumeAfter: plate.inputs.afterVolByKey[key] ?? 0)
+            row.labelServedGrams = a.before * a.perPiece
+            let geometry = c.volumeCM3 * (c.densityEntry?.density_mean ?? 0.9)
+            row.labelWarning = ServingAnchoredMass.anchorPlausible(
+                anchoredGrams: a.before * a.perPiece, geometryGrams: geometry,
+                llmGrams: k < plate.llmGrams.count ? plate.llmGrams[k] : nil)
+                ? nil : "Piece count looks off — check the pieces stepper"
+            anchor = .pieces(perPieceGrams: a.perPiece, unit: a.unit, served: a.before, left: a.after,
+                             appliedAtCompute: false)
+        }
+        components[i] = components[i].withServingAnchor(anchor).withWeighted(row)
+        resplitWeightedPlate()
     }
 
     /// Which anchor a row keeps after a results-screen scan. The masses do
@@ -1345,22 +1990,94 @@ final class ConsumedViewModel: ObservableObject {
     }
 
     /// Pieces stepper: the user says how many pieces of the label serving
-    /// they ate. Snaps to halves and routes through `setConsumedMass`, so the
-    /// grams, macros and plate totals follow exactly as a slider move would.
+    /// they ate. Snaps to halves. On a weighted plate the count holds the
+    /// row and the other foods share the rest of the scale total (stepping
+    /// back to the photo count hands the row back to it); without a scale it
+    /// routes through `setConsumedMass`, so the grams, macros and plate
+    /// totals follow exactly as a slider move would.
     func setPiecesEaten(_ pieces: Double, for componentID: UUID) {
         guard let i = components.firstIndex(where: { $0.id == componentID }),
-              case .pieces(let perPiece, _, _, _, _)? = components[i].servingAnchor,
+              case .pieces(let perPiece, let unit, _, _, _)? = components[i].servingAnchor,
               perPiece > 0, pieces.isFinite else { return }
         let snapped = max(0, (pieces * 2).rounded() / 2)
-        setConsumedMass(snapped * perPiece, for: componentID)
+        guard weightedPlate != nil, var row = components[i].weighted else {
+            setConsumedMass(snapped * perPiece, for: componentID)
+            return
+        }
+        // Stepping back to the count the stepper showed before the user
+        // touched it hands the row back: the photo count (as the stepper
+        // displays it, to the half piece), or — when the count failed — the
+        // split share the row started from.
+        let baseline: Double? = {
+            if let pin = row.computePin {
+                return abs(pin.perPieceGrams - perPiece) < 1e-9 ? max(0, (pin.piecesEaten * 2).rounded() / 2) : nil
+            }
+            let start = components[i].estimatedConsumedMassGrams
+            return start.isFinite ? max(0, (start / perPiece * 2).rounded() / 2) : nil
+        }()
+        if snapped == baseline {
+            row.userPin = nil
+        } else {
+            row.userPin = .pieces(LabelPin(perPieceGrams: perPiece, unit: unit, piecesEaten: snapped, source: .stepper))
+        }
+        row.pendingCount = nil
+        components[i] = components[i].withWeighted(row)
+        resplitWeightedPlate()
+    }
+
+    /// Why the portion slider cannot move this row, or nil. On a weighted
+    /// plate the scale fixes the total, so a row the user has not set can
+    /// move only when another food is free to absorb the change; a single
+    /// food, or the last free one, is "set by the scale total". A row the
+    /// user already set — with the slider or the stepper — stays movable so
+    /// it can always be reset.
+    func portionLockReason(for componentID: UUID) -> String? {
+        guard weightedPlate != nil,
+              let row = components.first(where: { $0.id == componentID })?.weighted else { return nil }
+        if row.userPin != nil { return nil }
+        let anotherFree = components.contains { c in
+            c.id != componentID && c.weighted?.input.pin == .free
+        }
+        guard !anotherFree else { return nil }
+        let anotherRow = components.contains { $0.id != componentID && $0.weighted != nil }
+        return anotherRow ? "Set by the scale total — change another food or the pieces stepper"
+                          : "Set by the scale total"
     }
 
     /// Portion slider: the user says how much of one food they actually ate.
-    /// The headline consumed grams becomes the sum of the rows — every
-    /// attribution path already makes the rows sum to it, so this moves the
-    /// total by exactly the user's delta.
+    /// On a weighted plate the value holds the row and the other free foods
+    /// share the rest of the scale total, so the total never drifts; it is
+    /// clamped to what the other held rows leave, and Reset (back to the
+    /// estimate) releases the row. Without a scale the headline consumed
+    /// grams becomes the sum of the rows — every attribution path already
+    /// makes the rows sum to it, so this moves the total by exactly the
+    /// user's delta.
     func setConsumedMass(_ grams: Double, for componentID: UUID) {
         guard let i = components.firstIndex(where: { $0.id == componentID }) else { return }
+        if let plate = weightedPlate, var row = components[i].weighted {
+            guard portionLockReason(for: componentID) == nil else { return }
+            let g = grams.isFinite ? max(grams, 0) : 0
+            let othersHeld = components.indices.filter { $0 != i }.reduce(0.0) { sum, j in
+                switch components[j].weighted?.input.pin {
+                case .user(let u)?: return sum + u
+                case .label(let pin)?: return sum + pin.grams
+                default: return sum
+                }
+            }
+            let clamped = min(g, max(0, plate.inputs.total - othersHeld))
+            let estimate = components[i].estimatedConsumedMassGrams
+            // Release when either the asked-for or the clamped value is the
+            // estimate: Reset works even under a tight clamp, and a clamp can
+            // never leave a pin that sits invisibly on the estimate.
+            if abs(g - estimate) < 0.5 || abs(clamped - estimate) < 0.5 {
+                row.userPin = nil
+            } else {
+                row.userPin = .grams(clamped)
+            }
+            components[i] = components[i].withWeighted(row)
+            resplitWeightedPlate(log: false)
+            return
+        }
         let updated = components[i].withConsumedMass(grams)
         guard updated.consumedMassGrams != components[i].consumedMassGrams else { return }
         components[i] = updated

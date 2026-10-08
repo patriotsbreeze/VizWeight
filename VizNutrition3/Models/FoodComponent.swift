@@ -31,12 +31,13 @@ final class FoodComponent {
     /// True when the user moved the results-screen portion slider off the
     /// app's estimate, so `resolvedMassGrams` is their number, not the scan's.
     var portionAdjusted: Bool = false
-    /// How a label serving anchored the grams AT COMPUTE: "pieces" (count ×
-    /// grams per piece), "density" (serving-derived density replaced the
-    /// prior), or "" (no anchor — volume × density, fusion, or the scale
-    /// split; also a serving scanned only after the plate was measured, which
-    /// never set these grams). Defaulted so stored meals migrate lightweight,
-    /// like `volumeDebug`.
+    /// How a label serving anchored the grams: "pieces" (the grams ARE count ×
+    /// grams per piece — on a weighted plate, a label row the split held
+    /// fixed), "density" (serving-derived density replaced the prior), or ""
+    /// (no anchor — volume × density, fusion, or the scale split; also a
+    /// weighted label row the split rescaled to the scale total, and a serving
+    /// scanned only after the plate was measured that never set these grams).
+    /// Defaulted so stored meals migrate lightweight, like `volumeDebug`.
     var servingAnchor: String = ""
     /// The countable serving's unit ("cookies") when `servingAnchor == "pieces"`.
     var pieceUnit: String = ""

@@ -319,7 +319,9 @@ extension LabelReading {
 /// `appliedAtCompute` distinguishes an anchor the pipeline actually used from
 /// one that only became known after `compute()` (a scan on the results
 /// screen) — the row must never claim provenance for grams that did not use
-/// it.
+/// it. On a weighted plate a `.pieces` anchor is applied exactly when the
+/// row's grams are its pieces × grams per piece (`SplitBranch.labelFixed`):
+/// a row the split rescaled to the scale total is not.
 enum ServingAnchor: Equatable {
     /// Countable serving: grams = pieces × `perPieceGrams`. `served` is the
     /// count on the before plate, `left` the after-plate count (nil when the
@@ -415,7 +417,8 @@ enum ServingAnchoredMass {
 }
 
 extension ServingAnchor {
-    /// True when `compute()` used this anchor for the grams.
+    /// True when the row's grams used this anchor (see the type's doc for
+    /// the weighted-plate meaning).
     var appliedAtCompute: Bool {
         switch self {
         case .pieces(_, _, _, _, let applied), .density(_, _, let applied):
