@@ -122,7 +122,8 @@ struct ConsumedResultsView: View {
                     scanKind: vm.resolutions[comp.canonicalKey]?.labelScan?.sourceKind,
                     onScanBarcode: { scanRequest = ScanRequest(component: comp, mode: .barcode) },
                     onScanLabel: { scanRequest = ScanRequest(component: comp, mode: .label) },
-                    onPiecesEaten: { vm.setPiecesEaten($0, for: comp.id) })
+                    onPiecesEaten: { vm.setPiecesEaten($0, for: comp.id) },
+                    portionLockReason: vm.portionLockReason(for: comp.id))
             }
         }
         .padding(20)
@@ -192,6 +193,10 @@ struct ConsumedResultsView: View {
             .foregroundColor(.white)
             .cornerRadius(16)
         }
+        // A results-screen piece count is still running: the grams it sets
+        // are not in yet.
+        .disabled(vm.labelCountPending)
+        .opacity(vm.labelCountPending ? 0.5 : 1)
         .padding(.bottom, 20)
     }
 
@@ -310,6 +315,8 @@ struct ConsumedFoodRow: View {
     let onScanLabel: () -> Void
     /// Pieces stepper writes; nil falls back to writing `grams` directly.
     var onPiecesEaten: ((Double) -> Void)? = nil
+    /// Why the portion slider is locked (weighted plate), or nil.
+    var portionLockReason: String? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -333,7 +340,8 @@ struct ConsumedFoodRow: View {
 
             PortionSlider(estimateGrams: component.estimatedConsumedMassGrams,
                           grams: $grams,
-                          serving: serving)
+                          serving: serving,
+                          lockedReason: portionLockReason)
                 .padding(.top, 2)
 
             if case .pieces(let perPiece, let unit, let served, let left, let applied)? = component.servingAnchor,
@@ -399,13 +407,18 @@ struct ConsumedFoodRow: View {
                     .labelsHidden()
                     .tint(.vizGreen)
             }
-            Text(component.weighted.map {
-                    Self.weightedPiecesCaption(row: $0, unit: unit, served: served, left: left,
-                                               itemFinished: component.itemFinished, perPiece: perPiece)
-                } ?? Self.piecesCaption(unit: unit, served: served, left: left, applied: applied,
-                                        itemFinished: component.itemFinished, perPiece: perPiece))
-                .font(.caption2)
-                .foregroundColor(.secondary)
+            HStack(spacing: 6) {
+                if component.weighted?.pendingCount != nil {
+                    ProgressView().controlSize(.mini)
+                }
+                Text(component.weighted.map {
+                        Self.weightedPiecesCaption(row: $0, unit: unit, served: served, left: left,
+                                                   itemFinished: component.itemFinished, perPiece: perPiece)
+                    } ?? Self.piecesCaption(unit: unit, served: served, left: left, applied: applied,
+                                            itemFinished: component.itemFinished, perPiece: perPiece))
+                    .font(.caption2)
+                    .foregroundColor(.secondary)
+            }
         }
         .padding(.top, 2)
     }

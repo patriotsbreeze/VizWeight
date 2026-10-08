@@ -48,15 +48,19 @@ struct PortionSlider: View {
     let estimateGrams: Double
     @Binding var grams: Double
     var serving: ServingSize? = nil
+    /// Why this row cannot be moved (a weighted plate whose scale total
+    /// already fixes it); disables every control and replaces the caption.
+    var lockedReason: String? = nil
 
     @State private var maxIndex: Int
     @State private var gramsText = ""
     @FocusState private var focused: Bool
 
-    init(estimateGrams: Double, grams: Binding<Double>, serving: ServingSize? = nil) {
+    init(estimateGrams: Double, grams: Binding<Double>, serving: ServingSize? = nil, lockedReason: String? = nil) {
         self.estimateGrams = estimateGrams
         self._grams = grams
         self.serving = serving
+        self.lockedReason = lockedReason
         // @State initial values only apply the first time this row exists;
         // later re-renders keep whatever window the user extended to.
         let start = PortionScale.indexCovering(multiplier: grams.wrappedValue / Self.base(for: estimateGrams))
@@ -75,17 +79,29 @@ struct PortionSlider: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            header
-            Slider(value: sliderIndex, in: 0...Double(maxIndex), step: 1)
-                .tint(.vizGreen)
-            tickLabels
+            Group {
+                header
+                Slider(value: sliderIndex, in: 0...Double(maxIndex), step: 1)
+                    .tint(.vizGreen)
+                tickLabels
+            }
+            .disabled(lockedReason != nil)
             HStack(alignment: .center) {
                 rangeControl
+                    .disabled(lockedReason != nil)
                 Spacer(minLength: 8)
-                estimateCaption
+                if let lockedReason {
+                    Label(lockedReason, systemImage: "lock.fill")
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                        .lineLimit(2)
+                } else {
+                    estimateCaption
+                }
             }
             if let serving {
                 servingBlock(serving)
+                    .disabled(lockedReason != nil)
             }
         }
         .onAppear { gramsText = Self.text(grams) }

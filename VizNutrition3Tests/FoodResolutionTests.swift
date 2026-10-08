@@ -1052,6 +1052,324 @@ final class ConsumedOverrideSourceTests: XCTestCase {
     }
 }
 
+/// The live re-split of a weighted plate on the results screen: a label
+/// scanned on a row, the pieces stepper and the portion slider all re-run
+/// `weightedSplit` on the inputs `compute()` froze, so the headline stays the
+/// scale total and a count entered after compute gives exactly the grams the
+/// confirm card would have. The fixture is ALGORITHM.md's worked plate with
+/// the granola on its label density: C = 158 g.
+@MainActor
+final class WeightedResplitTests: XCTestCase {
+
+    private let rho = 55.0 / (0.5 * 236.588)
+    private let perCookie = 34.0 / 3
+    private let profile = NutritionPer100g(foodName: "x", calories: 480, protein: 5, carbohydrates: 70, fat: 20,
+                                           fiber: 2, matchedDescription: "Chocolate Sandwich Cookies",
+                                           source: .nutritionLabel, sourceDetail: "Oreo")
+
+    private func comp(_ name: String, _ volume: Double, _ density: Double) -> FoodComponentResult {
+        FoodComponentResult(
+            food: FoodIdentification(name: name, normalizedBoundingBox: CGRect(x: 0, y: 0, width: 1, height: 1),
+                                     isGranular: false),
+            volumeCM3: volume,
+            densityEntry: DensityEntry(name: name, density_mean: density, density_min: density * 0.8,
+                                       density_max: density * 1.2, variance: 0.01, algorithm: "voxel", aliases: nil))
+    }
+
+    /// Apple, Oreo (3 photo-counted, absent after — when `pinned`) and
+    /// granola; rows rebuilt through the re-split exactly as compute's are.
+    private func plate(pinned: Bool = true, state: WeightedAfterState = .scanned) -> ConsumedViewModel {
+        let vm = ConsumedViewModel()
+        let before = [comp("apple", 206.1, 0.82), comp("oreo cookies", 45, 0.90), comp("granola", 165, rho)]
+        let after = state == .scanned ? [vm.canonicalKey("apple"): 98.0, vm.canonicalKey("granola"): 40.0] : [:]
+        let inputs = WeightedSplitInputs(total: 158, before: before, afterVolByKey: after, fusedWeights: nil,
+                                         afterState: state)
+        let pin = LabelPin(perPieceGrams: perCookie, unit: "cookies", piecesEaten: 3, source: .absentAfter)
+        let rows = before.indices.map { i -> ConsumedComponent in
+            let key = vm.canonicalKey(before[i].food.name)
+            let isOreo = i == 1
+            return ConsumedComponent(
+                name: before[i].food.name, foodName: before[i].food.name, canonicalKey: key,
+                consumedMassGrams: 0, servedMassGrams: 0, volumeBeforeCM3: before[i].volumeCM3,
+                volumeAfterCM3: after[key] ?? 0, itemFinished: isOreo, nutrition: profile, edibleFraction: 1,
+                servingAnchor: isOreo ? .pieces(perPieceGrams: perCookie, unit: "cookies", served: 3, left: nil,
+                                                appliedAtCompute: pinned) : nil,
+                weighted: WeightedRow(computePin: isOreo && pinned ? pin : nil,
+                                      labelServedGrams: isOreo && pinned ? 34 : nil, outcome: .leftoversHybrid))
+        }
+        vm.components = rows
+        vm.weightedPlate = WeightedPlateContext(inputs: inputs, rowIDs: rows.map(\.id), skipKeys: [],
+                                                afterItems: [], llmGrams: [nil, nil, nil])
+        vm.resplitWeightedPlate(log: false)
+        return vm
+    }
+
+    private func grams(_ vm: ConsumedViewModel) -> [Double] { vm.components.map(\.consumedMassGrams) }
+
+    private func assertGrams(_ vm: ConsumedViewModel, _ expected: [Double], accuracy: Double = 1e-4,
+                             file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertEqual(vm.components.count, expected.count, file: file, line: line)
+        for (g, e) in zip(grams(vm), expected) { XCTAssertEqual(g, e, accuracy: accuracy, file: file, line: line) }
+        XCTAssertEqual(vm.consumedMassGrams, 158, accuracy: 1e-9, "the headline is the scale total", file: file, line: line)
+        XCTAssertEqual(grams(vm).reduce(0, +), 158, accuracy: 1e-9, file: file, line: line)
+    }
+
+    private func scan(_ household: String?, grams: Double) -> LabelScanOutcome {
+        LabelScanOutcome(nutrition: profile, warnings: [], productName: "Chocolate Sandwich Cookies", barcodeProduct: nil,
+                         servingSize: ServingSize(grams: grams, householdText: household))
+    }
+
+    private func ids(_ vm: ConsumedViewModel) -> (apple: UUID, oreo: UUID, granola: UUID) {
+        (vm.components[0].id, vm.components[1].id, vm.components[2].id)
+    }
+
+    private let pinnedStart = [74.8952, 34, 49.1048]
+    private let unpinnedStart = [74.7914, 34.1718, 49.0368]
+
+    func testFixtureStartsAtTheComputeSplit() {
+        assertGrams(plate(), pinnedStart)
+        assertGrams(plate(pinned: false), unpinnedStart)
+        XCTAssertEqual(plate().components[1].weighted?.outcome, .labelFixed)
+        XCTAssertEqual(plate().components[1].servingAnchor?.appliedAtCompute, true)
+    }
+
+    func testHooksAreInertWithoutAWeightedPlate() {
+        let vm = plate()
+        vm.weightedPlate = nil
+        let id = ids(vm)
+        XCTAssertNil(vm.portionLockReason(for: id.apple))
+        vm.setConsumedMass(100, for: id.apple)
+        XCTAssertEqual(vm.components[0].consumedMassGrams, 100)
+        XCTAssertEqual(vm.components[2].consumedMassGrams, 49.1048, accuracy: 1e-4, "no re-split without a plate")
+        XCTAssertEqual(vm.consumedMassGrams, 100 + 34 + vm.components[2].consumedMassGrams, accuracy: 1e-9,
+                       "the legacy path: the total is the sum of the rows")
+    }
+
+    func testStepperPinsTheLabelRowAndResplitsTheRest() {
+        let vm = plate()
+        let id = ids(vm)
+        vm.setPiecesEaten(4, for: id.oreo)
+        assertGrams(vm, [68.0499, 45.3333, 44.6168])
+        XCTAssertEqual(vm.components.map(\.id), [id.apple, id.oreo, id.granola], "rows stay put")
+        XCTAssertTrue(vm.components[1].portionAdjusted)
+        XCTAssertFalse(vm.components[0].portionAdjusted, "a re-split is the app's estimate, not the user's edit")
+        XCTAssertFalse(vm.components[2].portionAdjusted)
+        XCTAssertEqual(vm.components[1].weighted?.outcome, .labelFixed)
+
+        vm.setPiecesEaten(3, for: id.oreo)
+        XCTAssertEqual(grams(vm), grams(plate()), "back to the photo count: exactly the compute split")
+        XCTAssertNil(vm.components[1].weighted?.userPin)
+        XCTAssertFalse(vm.components[1].portionAdjusted)
+    }
+
+    func testStepperPastTheScaleTotalShrinksAndWarns() {
+        let vm = plate()
+        let id = ids(vm)
+        vm.setPiecesEaten(15, for: id.oreo)            // 170 g > 158 g
+        assertGrams(vm, [0, 158, 0], accuracy: 1e-9)
+        XCTAssertEqual(vm.components[1].weighted?.outcome, .labelScaled)
+        XCTAssertNotNil(vm.components[1].weighted?.splitWarning)
+        XCTAssertEqual(vm.components[1].servingAnchor?.appliedAtCompute, false, "158 g are not 15 pieces")
+        XCTAssertEqual(vm.components[0].weighted?.outcome, .noRemainder)
+        vm.setPiecesEaten(3, for: id.oreo)
+        XCTAssertNil(vm.components[1].weighted?.splitWarning)
+        assertGrams(vm, pinnedStart)
+    }
+
+    func testResultsScanOfACountableServingCountsThenResplits() throws {
+        let vm = plate(pinned: false)
+        let id = ids(vm)
+        assertGrams(vm, unpinnedStart)
+        vm.applyNutritionOverride(scan("3 COOKIES (34g)", grams: 34), to: id.oreo)
+        let token = try XCTUnwrap(vm.components[1].weighted?.pendingCount)
+        XCTAssertTrue(vm.labelCountPending, "Save waits for the count")
+        XCTAssertNil(vm.resolutions[vm.components[1].canonicalKey]?.pieceCount)
+        assertGrams(vm, unpinnedStart)
+
+        vm.finishLabelCount(rowID: id.oreo, token: token, beforeCount: 3, afterCount: nil)
+        XCTAssertFalse(vm.labelCountPending)
+        XCTAssertEqual(grams(vm), grams(plate()), "the same count gives the confirm-card path's grams, bit for bit")
+        XCTAssertEqual(vm.components[1].weighted?.computePin?.source, .absentAfter)
+        let saved = ConsumedResultsView.makeFoodComponent(vm.components[1])
+        XCTAssertEqual(saved.servingAnchor, "pieces")
+        XCTAssertEqual(saved.piecesEaten, 3, accuracy: 1e-9)
+    }
+
+    func testAFailedCountLeavesTheRowFreeWithItsStepper() throws {
+        let vm = plate(pinned: false)
+        let id = ids(vm)
+        vm.applyNutritionOverride(scan("3 COOKIES (34g)", grams: 34), to: id.oreo)
+        let token = try XCTUnwrap(vm.components[1].weighted?.pendingCount)
+        vm.finishLabelCount(rowID: id.oreo, token: token, beforeCount: nil, afterCount: nil)
+        XCTAssertFalse(vm.labelCountPending)
+        assertGrams(vm, unpinnedStart)
+        guard case .pieces? = vm.components[1].servingAnchor else { return XCTFail("the stepper stays offered") }
+    }
+
+    func testLateCountIsIgnoredAfterTheStepperMoves() throws {
+        let vm = plate(pinned: false)
+        let id = ids(vm)
+        vm.applyNutritionOverride(scan("3 COOKIES (34g)", grams: 34), to: id.oreo)
+        let token = try XCTUnwrap(vm.components[1].weighted?.pendingCount)
+        vm.setPiecesEaten(2, for: id.oreo)
+        XCTAssertFalse(vm.labelCountPending)
+        vm.finishLabelCount(rowID: id.oreo, token: token, beforeCount: 3, afterCount: nil)
+        assertGrams(vm, [81.7404, 22.6667, 53.5929])
+    }
+
+    func testRescanWithADifferentServingDropsTheStaleCountAndUnit() {
+        let vm = plate()
+        let id = ids(vm)
+        vm.setPiecesEaten(4, for: id.oreo)
+        vm.applyNutritionOverride(scan("2 slices (60g)", grams: 60), to: id.oreo)
+        XCTAssertNil(vm.components[1].weighted?.computePin)
+        XCTAssertNil(vm.components[1].weighted?.userPin, "4 cookies are not 4 slices")
+        XCTAssertNotNil(vm.components[1].weighted?.pendingCount)
+        assertGrams(vm, unpinnedStart)
+    }
+
+    func testRestatingOrGramsOnlyRescanKeepsThePin() {
+        let vm = plate()
+        let id = ids(vm)
+        vm.setPiecesEaten(4, for: id.oreo)
+        vm.applyNutritionOverride(scan("3 COOKIES (34g)", grams: 34), to: id.oreo)
+        XCTAssertNil(vm.components[1].weighted?.pendingCount)
+        assertGrams(vm, [68.0499, 45.3333, 44.6168])
+        vm.applyNutritionOverride(scan(nil, grams: 40), to: id.oreo)
+        assertGrams(vm, [68.0499, 45.3333, 44.6168])
+        XCTAssertEqual(vm.components[1].nutrition.source, .nutritionLabel, "the profile still moved to the scan")
+    }
+
+    func testNonCountableScanReturnsTheRowToTheFreePool() {
+        let vm = plate()
+        let id = ids(vm)
+        vm.applyNutritionOverride(scan("1 cup (245g)", grams: 245), to: id.oreo)
+        XCTAssertNil(vm.components[1].weighted?.labelPin)
+        guard case .density(_, _, false)? = vm.components[1].servingAnchor else {
+            return XCTFail("a volume serving offers its density, not applied")
+        }
+        assertGrams(vm, unpinnedStart)
+    }
+
+    func testDeclaredFinishedPlateServesWhatWasEaten() {
+        let vm = plate(state: .declaredFinished)
+        vm.setPiecesEaten(2, for: ids(vm).oreo)
+        XCTAssertEqual(vm.components.map(\.servedMassGrams), grams(vm), "no phantom leftovers on a finished plate")
+        XCTAssertEqual(vm.leftoverMacros.calories, 0, accuracy: 1e-9)
+    }
+
+    func testResplitParityAndMismatch() {
+        let vm = plate()
+        let before = grams(vm)
+        vm.resplitWeightedPlate()
+        XCTAssertEqual(grams(vm), before, "re-splitting unchanged rows changes nothing")
+        let plateContext = vm.weightedPlate!
+        vm.weightedPlate = WeightedPlateContext(inputs: plateContext.inputs, rowIDs: [UUID(), UUID(), UUID()],
+                                                skipKeys: [], afterItems: [], llmGrams: [])
+        vm.setPiecesEaten(5, for: ids(vm).oreo)
+        XCTAssertEqual(grams(vm), before, "rows that no longer match the plate are left alone")
+    }
+
+    func testSliderPinsTheRowAndKeepsTheScaleTotal() {
+        let vm = plate()
+        let id = ids(vm)
+        vm.setConsumedMass(100, for: id.apple)
+        assertGrams(vm, [100, 34, 24], accuracy: 1e-9)
+        XCTAssertTrue(vm.components[0].portionAdjusted)
+        vm.setConsumedMass(500, for: id.apple)
+        assertGrams(vm, [124, 34, 0], accuracy: 1e-9)
+        XCTAssertNil(vm.components[1].weighted?.splitWarning, "clamped, so the label still fits")
+    }
+
+    func testSliderResetUnpinsAndResplits() {
+        let vm = plate()
+        let id = ids(vm)
+        vm.setConsumedMass(100, for: id.apple)
+        vm.setConsumedMass(vm.components[0].estimatedConsumedMassGrams, for: id.apple)
+        XCTAssertEqual(grams(vm), grams(plate()))
+        XCTAssertNil(vm.components[0].weighted?.userPin)
+    }
+
+    func testSliderOnTheLabelRowHoldsItsGrams() {
+        let vm = plate()
+        let id = ids(vm)
+        vm.setConsumedMass(40, for: id.oreo)
+        assertGrams(vm, [71.2712, 40, 46.7288])
+        XCTAssertEqual(vm.components[1].weighted?.outcome, .userSet)
+        XCTAssertEqual(vm.components[1].servingAnchor?.appliedAtCompute, false)
+        vm.setConsumedMass(vm.components[1].estimatedConsumedMassGrams, for: id.oreo)
+        assertGrams(vm, pinnedStart)
+    }
+
+    func testSliderLocksWhenNoOtherFoodCanAbsorbTheChange() {
+        let vm = plate()
+        let id = ids(vm)
+        XCTAssertNil(vm.portionLockReason(for: id.apple))
+        vm.setConsumedMass(100, for: id.apple)
+        XCTAssertNotNil(vm.portionLockReason(for: id.granola), "the last free food is set by the scale")
+        XCTAssertNil(vm.portionLockReason(for: id.oreo), "granola can absorb an Oreo change")
+        XCTAssertNil(vm.portionLockReason(for: id.apple), "a row the user set can always be reset")
+        let locked = grams(vm)
+        vm.setConsumedMass(10, for: id.granola)
+        XCTAssertEqual(grams(vm), locked, "a locked row does not move")
+
+        let single = ConsumedViewModel()
+        let only = ConsumedComponent(name: "apple", foodName: "apple", canonicalKey: "apple", consumedMassGrams: 158,
+                                     servedMassGrams: 169, volumeBeforeCM3: 206.1, volumeAfterCM3: 0, itemFinished: true,
+                                     nutrition: profile, edibleFraction: 1,
+                                     weighted: WeightedRow(computePin: nil, labelServedGrams: nil, outcome: .volumeProportional))
+        single.components = [only]
+        single.weightedPlate = WeightedPlateContext(
+            inputs: WeightedSplitInputs(total: 158, before: [comp("apple", 206.1, 0.82)], afterVolByKey: [:],
+                                        fusedWeights: nil, afterState: .declaredFinished),
+            rowIDs: [only.id], skipKeys: [], afterItems: [], llmGrams: [nil])
+        XCTAssertNotNil(single.portionLockReason(for: only.id))
+    }
+
+    func testACountLandingUnderASliderPinKeepsTheUsersGrams() throws {
+        let vm = plate(pinned: false)
+        let id = ids(vm)
+        vm.applyNutritionOverride(scan("3 COOKIES (34g)", grams: 34), to: id.oreo)
+        let token = try XCTUnwrap(vm.components[1].weighted?.pendingCount)
+        vm.setConsumedMass(40, for: id.oreo)
+        vm.finishLabelCount(rowID: id.oreo, token: token, beforeCount: 3, afterCount: nil)
+        XCTAssertEqual(vm.components[1].consumedMassGrams, 40, accuracy: 1e-9)
+        vm.setConsumedMass(vm.components[1].estimatedConsumedMassGrams, for: id.oreo)
+        XCTAssertEqual(vm.components[1].consumedMassGrams, 34, accuracy: 1e-9, "Reset reveals the count")
+    }
+
+    func testResetClearsTheWeightedPlate() {
+        let vm = plate()
+        vm.reset()
+        XCTAssertNil(vm.weightedPlate)
+        XCTAssertFalse(vm.labelCountPending)
+    }
+
+    func testWeightedRescanTable() {
+        let cookies = ServingAnchor.pieces(perPieceGrams: perCookie, unit: "cookies", served: 3, left: nil,
+                                           appliedAtCompute: true)
+        let restated = ServingAnchor.pieces(perPieceGrams: perCookie, unit: "COOKIES", served: 3, left: nil,
+                                            appliedAtCompute: false)
+        let slices = ServingAnchor.pieces(perPieceGrams: 30, unit: "slices", served: 2, left: nil, appliedAtCompute: false)
+        let density = ServingAnchor.density(gPerCM3: 1.04, servingText: "1 cup = 245 g", appliedAtCompute: false)
+        typealias R = ConsumedViewModel
+        XCTAssertEqual(R.weightedRescan(existing: cookies, candidate: restated, hasLabelPin: true, isSkipKey: false), .keep)
+        XCTAssertEqual(R.weightedRescan(existing: cookies, candidate: nil, hasLabelPin: true, isSkipKey: false), .keep)
+        XCTAssertEqual(R.weightedRescan(existing: cookies, candidate: slices, hasLabelPin: true, isSkipKey: false),
+                       .count(slices))
+        XCTAssertEqual(R.weightedRescan(existing: cookies, candidate: density, hasLabelPin: true, isSkipKey: false),
+                       .free(density))
+        XCTAssertEqual(R.weightedRescan(existing: restated, candidate: restated, hasLabelPin: false, isSkipKey: false),
+                       .count(restated), "a row the count missed is counted again")
+        XCTAssertEqual(R.weightedRescan(existing: nil, candidate: slices, hasLabelPin: false, isSkipKey: true),
+                       .free(slices), "a duplicated key is never counted")
+        XCTAssertEqual(R.weightedRescan(existing: nil, candidate: nil, hasLabelPin: false, isSkipKey: false), .free(nil))
+        let applied = ServingAnchor.density(gPerCM3: 0.46, servingText: "1/2 cup = 55 g", appliedAtCompute: true)
+        XCTAssertEqual(R.weightedRescan(existing: applied, candidate: nil, hasLabelPin: false, isSkipKey: false),
+                       .free(applied), "an applied density survives a scan with nothing anchorable")
+    }
+}
+
 /// The results row's pure stepper helpers and the History mapping — both
 /// nonisolated statics on main-actor View types, so no actor hop is needed.
 final class ConsumedResultsHelperTests: XCTestCase {
