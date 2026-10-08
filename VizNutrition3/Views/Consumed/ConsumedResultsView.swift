@@ -491,13 +491,23 @@ struct ConsumedFoodRow: View {
         if row.pendingCount != nil { return "Counting pieces in your photos…" }
         switch row.userPin {
         case .pieces?:
-            return "Pieces set by you — the other foods share the rest of the scale total" + scaled
+            return row.outcome == .labelScaled
+                ? "Pieces set by you — scaled to match the scale total"
+                : "Pieces set by you — the other foods share the rest of the scale total"
         case .grams?:
             return "Grams set by you — the other foods share the rest of the scale total"
         case nil:
             break
         }
-        guard let pin = row.computePin else { return "Pieces not counted — set how many you ate" }
+        guard let pin = row.computePin else {
+            // Counted on the before plate (that count sets the served grams)
+            // but how many were eaten is unknown: the after scan failed, or
+            // the leftovers went uncounted with no volume to go by.
+            guard row.labelServedGrams != nil else { return "Pieces not counted — set how many you ate" }
+            let s = ServingSize.formatQuantity(served, unit: unit)
+            return "Counted \(s.text) \(ServingSize.inflect(unit, plural: s.value != 1)) on the plate from the photo; "
+                + "what was left couldn't be measured — set how many you ate"
+        }
         if pin.source == .volumeFraction {
             let s = ServingSize.formatQuantity(served, unit: unit)
             return "Counted \(s.text) \(ServingSize.inflect(unit, plural: s.value != 1)) on the plate from the photo; "

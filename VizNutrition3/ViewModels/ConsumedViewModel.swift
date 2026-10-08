@@ -493,16 +493,16 @@ struct ConsumedComponent: Identifiable {
     }
 
     /// A weighted re-split's answer for this row: new consumed and served
-    /// grams, anchor and row state. Rebuilt through `init` with the same `id`,
-    /// so the results row stays put and the macros follow. The estimate (the
-    /// slider's 1× and Reset target) moves with the split — a re-split is the
-    /// app's new estimate, not the user's edit — except on a row the user
-    /// pinned, which keeps the estimate it was moved away from.
-    func resplit(consumed: Double, served: Double, keepEstimate: Bool,
+    /// grams, estimate, anchor and row state. Rebuilt through `init` with the
+    /// same `id`, so the results row stays put and the macros follow. The
+    /// estimate (the slider's 1× and Reset target) is what the split gives
+    /// the row WITHOUT the user's own pin — its consumed grams for an
+    /// unpinned row — so a re-split is never read as the user's edit.
+    func resplit(consumed: Double, served: Double, estimate: Double,
                  servingAnchor: ServingAnchor?, weighted: WeightedRow?) -> ConsumedComponent {
         ConsumedComponent(id: id, name: name, foodName: foodName, canonicalKey: canonicalKey,
                           consumedMassGrams: consumed,
-                          estimatedConsumedMassGrams: keepEstimate ? estimatedConsumedMassGrams : consumed,
+                          estimatedConsumedMassGrams: estimate,
                           servedMassGrams: served, volumeBeforeCM3: volumeBeforeCM3, volumeAfterCM3: volumeAfterCM3,
                           itemFinished: itemFinished, nutrition: nutrition, edibleFraction: edibleFraction,
                           warnings: warnings, servingAnchor: servingAnchor, diagnostics: diagnostics,
@@ -1308,7 +1308,7 @@ final class ConsumedViewModel: ObservableObject {
     }
 
     nonisolated static var overTotalWarningFormat: String {
-        "Counted pieces add up to %.0f g, more than the %.0f g the scale leaves for them — check the pieces stepper"
+        "Counted pieces add up to %.1f g, more than the %.1f g the scale leaves for them — check the pieces stepper"
     }
     nonisolated static var nothingEatenWarningFormat: String {
         "The piece counts say nothing was eaten, but the scale measured %.0f g — check the pieces stepper"
@@ -1376,6 +1376,10 @@ final class ConsumedViewModel: ObservableObject {
         let hybrid: Bool
         let userGrams = users.reduce(0) { $0 + pinned[$1] }
         let labelGrams = labels.reduce(0) { $0 + pinned[$1] }
+        // Comparisons against the total tolerate rounding: a slider clamped
+        // to "what the label leaves" computes C − (C − L), which is not
+        // always L in floating point, and must not read as over the total.
+        let eps = 1e-9 * max(1, abs(total))
 
         if labels.isEmpty && users.isEmpty {
             // Standard split — main's call, verbatim.
@@ -1387,14 +1391,14 @@ final class ConsumedViewModel: ObservableObject {
             rowBranch = Array(repeating: r.branch, count: n)
             plateBranch = r.branch
             hybrid = r.hybrid
-        } else if userGrams > total || (labels.isEmpty && free.isEmpty) {
+        } else if userGrams > total + eps || (labels.isEmpty && free.isEmpty) {
             // Hand-set grams alone must carry the whole total (or exceed
             // it): they are scaled to C and nothing else gets any. The view
             // model's clamp and lock keep this out of reach.
             for i in users {
                 consumed[i] = userGrams > 0 ? total * pinned[i] / userGrams : total / Double(users.count)
                 rowBranch[i] = .userSet
-                if userGrams != total { warnings[i] = Self.userOverTotalWarning }
+                if abs(userGrams - total) > eps { warnings[i] = Self.userOverTotalWarning }
             }
             for i in labels { rowBranch[i] = .labelScaled }
             for i in free { rowBranch[i] = .noRemainder }
@@ -1406,17 +1410,18 @@ final class ConsumedViewModel: ObservableObject {
                 consumed[i] = pinned[i]
                 rowBranch[i] = .userSet
             }
-            if !labels.isEmpty && (free.isEmpty || labelGrams > t) {
+            let overTotal = labelGrams > t + eps
+            if !labels.isEmpty && (free.isEmpty || overTotal) {
                 // All label rows, or more label grams than the scale left:
                 // scale the label rows to T; free rows get nothing.
                 let labelBranch: SplitBranch
-                if labelGrams == t {
+                if abs(labelGrams - t) <= eps {
                     for i in labels { consumed[i] = pinned[i] }
                     labelBranch = .labelFixed
                 } else if labelGrams > 0 {
                     for i in labels {
                         consumed[i] = t * pinned[i] / labelGrams
-                        if labelGrams > t {
+                        if overTotal {
                             warnings[i] = String(format: Self.overTotalWarningFormat, labelGrams, t)
                         }
                     }
@@ -1441,7 +1446,7 @@ final class ConsumedViewModel: ObservableObject {
                     consumed[i] = pinned[i]
                     rowBranch[i] = .labelFixed
                 }
-                let remainder = t - labelGrams
+                let remainder = max(0, t - labelGrams)
                 let sub = free.map { x.before[$0] }
                 let subFused = x.fusedWeights.flatMap { fused in
                     fused.count == n ? free.map { fused[$0] } : nil
@@ -1787,7 +1792,8 @@ final class ConsumedViewModel: ObservableObject {
         // food's grams — count its pieces on the stored photos, hold the row
         // there and let the other foods share the rest.
         switch Self.weightedRescan(existing: components[i].servingAnchor, candidate: candidate,
-                                   hasLabelPin: row.labelPin != nil, isSkipKey: plate.skipKeys.contains(key)) {
+                                   hasLabelPin: row.labelPin != nil || row.computePin != nil,
+                                   isSkipKey: plate.skipKeys.contains(key)) {
         case .keep:
             recomputeTotals()
         case .count(let anchor):
@@ -1846,8 +1852,20 @@ final class ConsumedViewModel: ObservableObject {
             print("[Split] rows mismatch — re-split skipped")
             return
         }
-        let r = weightedSplit(plate.inputs, rows: components.map { $0.weighted!.input })
-        components = Self.applyingWeightedSplit(r, to: components)
+        let inputs = components.map { $0.weighted!.input }
+        let r = weightedSplit(plate.inputs, rows: inputs)
+        // A row the user pinned shows, as its estimate and Reset target,
+        // what it would get with its own pin released under every OTHER
+        // row's current pins — so Reset lands exactly on the number shown.
+        var released: [Int: Double] = [:]
+        for (i, c) in components.enumerated() where c.weighted?.userPin != nil {
+            var row = c.weighted!
+            row.userPin = nil
+            var alternative = inputs
+            alternative[i] = row.input
+            released[i] = weightedSplit(plate.inputs, rows: alternative).consumed[i]
+        }
+        components = Self.applyingWeightedSplit(r, to: components, releasedEstimates: released)
         consumedMassGrams = plate.inputs.total
         usedHybrid = r.hybrid
         recomputeTotals()
@@ -1857,8 +1875,8 @@ final class ConsumedViewModel: ObservableObject {
     /// Writes a split's answer into the rows: grams, served, outcome, split
     /// warning, and a `.pieces` anchor's `appliedAtCompute` — true exactly
     /// when the row's grams ARE its label pieces. Pure (testable).
-    nonisolated static func applyingWeightedSplit(_ r: WeightedSplitResult,
-                                                  to components: [ConsumedComponent]) -> [ConsumedComponent] {
+    nonisolated static func applyingWeightedSplit(_ r: WeightedSplitResult, to components: [ConsumedComponent],
+                                                  releasedEstimates: [Int: Double] = [:]) -> [ConsumedComponent] {
         components.enumerated().map { i, c in
             guard var row = c.weighted, i < r.consumed.count else { return c }
             row.outcome = r.rowBranch[i]
@@ -1868,7 +1886,8 @@ final class ConsumedViewModel: ObservableObject {
                 anchor = .pieces(perPieceGrams: perPiece, unit: unit, served: served, left: left,
                                  appliedAtCompute: r.rowBranch[i] == .labelFixed)
             }
-            var updated = c.resplit(consumed: r.consumed[i], served: r.served[i], keepEstimate: row.userPin != nil,
+            var updated = c.resplit(consumed: r.consumed[i], served: r.served[i],
+                                    estimate: releasedEstimates[i] ?? r.consumed[i],
                                     servingAnchor: anchor, weighted: row)
             updated.diagnostics.splitBranch = r.rowBranch[i]
             return updated
@@ -1985,7 +2004,18 @@ final class ConsumedViewModel: ObservableObject {
             setConsumedMass(snapped * perPiece, for: componentID)
             return
         }
-        if let pin = row.computePin, pin.piecesEaten == snapped, abs(pin.perPieceGrams - perPiece) < 1e-9 {
+        // Stepping back to the count the stepper showed before the user
+        // touched it hands the row back: the photo count (as the stepper
+        // displays it, to the half piece), or — when the count failed — the
+        // split share the row started from.
+        let baseline: Double? = {
+            if let pin = row.computePin {
+                return abs(pin.perPieceGrams - perPiece) < 1e-9 ? max(0, (pin.piecesEaten * 2).rounded() / 2) : nil
+            }
+            let start = components[i].estimatedConsumedMassGrams
+            return start.isFinite ? max(0, (start / perPiece * 2).rounded() / 2) : nil
+        }()
+        if snapped == baseline {
             row.userPin = nil
         } else {
             row.userPin = .pieces(LabelPin(perPieceGrams: perPiece, unit: unit, piecesEaten: snapped, source: .stepper))
@@ -1999,15 +2029,19 @@ final class ConsumedViewModel: ObservableObject {
     /// plate the scale fixes the total, so a row the user has not set can
     /// move only when another food is free to absorb the change; a single
     /// food, or the last free one, is "set by the scale total". A row the
-    /// user already set stays movable so it can always be reset.
+    /// user already set — with the slider or the stepper — stays movable so
+    /// it can always be reset.
     func portionLockReason(for componentID: UUID) -> String? {
         guard weightedPlate != nil,
               let row = components.first(where: { $0.id == componentID })?.weighted else { return nil }
-        if case .grams? = row.userPin { return nil }
+        if row.userPin != nil { return nil }
         let anotherFree = components.contains { c in
             c.id != componentID && c.weighted?.input.pin == .free
         }
-        return anotherFree ? nil : "Set by the scale total — change another food or the pieces stepper"
+        guard !anotherFree else { return nil }
+        let anotherRow = components.contains { $0.id != componentID && $0.weighted != nil }
+        return anotherRow ? "Set by the scale total — change another food or the pieces stepper"
+                          : "Set by the scale total"
     }
 
     /// Portion slider: the user says how much of one food they actually ate.
@@ -2023,17 +2057,22 @@ final class ConsumedViewModel: ObservableObject {
         if let plate = weightedPlate, var row = components[i].weighted {
             guard portionLockReason(for: componentID) == nil else { return }
             let g = grams.isFinite ? max(grams, 0) : 0
-            if abs(g - components[i].estimatedConsumedMassGrams) < 0.5 {
+            let othersHeld = components.indices.filter { $0 != i }.reduce(0.0) { sum, j in
+                switch components[j].weighted?.input.pin {
+                case .user(let u)?: return sum + u
+                case .label(let pin)?: return sum + pin.grams
+                default: return sum
+                }
+            }
+            let clamped = min(g, max(0, plate.inputs.total - othersHeld))
+            let estimate = components[i].estimatedConsumedMassGrams
+            // Release when either the asked-for or the clamped value is the
+            // estimate: Reset works even under a tight clamp, and a clamp can
+            // never leave a pin that sits invisibly on the estimate.
+            if abs(g - estimate) < 0.5 || abs(clamped - estimate) < 0.5 {
                 row.userPin = nil
             } else {
-                let othersHeld = components.indices.filter { $0 != i }.reduce(0.0) { sum, j in
-                    switch components[j].weighted?.input.pin {
-                    case .user(let u)?: return sum + u
-                    case .label(let pin)?: return sum + pin.grams
-                    default: return sum
-                    }
-                }
-                row.userPin = .grams(min(g, max(0, plate.inputs.total - othersHeld)))
+                row.userPin = .grams(clamped)
             }
             components[i] = components[i].withWeighted(row)
             resplitWeightedPlate(log: false)

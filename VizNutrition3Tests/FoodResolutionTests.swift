@@ -1345,6 +1345,176 @@ final class WeightedResplitTests: XCTestCase {
         XCTAssertFalse(vm.labelCountPending)
     }
 
+    // MARK: - Review regressions
+
+    /// A two-row plate: the Oreo held by its photo count, and chips whose
+    /// countable serving ("15 chips (28g)") the photo count missed, so they
+    /// are free and show only the stepper. C = 100, no after leftovers.
+    private func oreoAndChips() -> ConsumedViewModel {
+        let vm = ConsumedViewModel()
+        let before = [comp("oreo cookies", 45, 0.90), comp("zz-test-chips", 100, 0.5)]
+        let inputs = WeightedSplitInputs(total: 100, before: before, afterVolByKey: [:], fusedWeights: nil,
+                                         afterState: .scanned)
+        let pin = LabelPin(perPieceGrams: perCookie, unit: "cookies", piecesEaten: 3, source: .absentAfter)
+        let rows = [
+            ConsumedComponent(name: "oreo cookies", foodName: "oreo cookies", canonicalKey: vm.canonicalKey("oreo cookies"),
+                              consumedMassGrams: 0, servedMassGrams: 0, volumeBeforeCM3: 45, volumeAfterCM3: 0,
+                              itemFinished: true, nutrition: profile, edibleFraction: 1,
+                              servingAnchor: .pieces(perPieceGrams: perCookie, unit: "cookies", served: 3, left: nil,
+                                                     appliedAtCompute: true),
+                              weighted: WeightedRow(computePin: pin, labelServedGrams: 34, outcome: .labelFixed)),
+            ConsumedComponent(name: "chips", foodName: "zz-test-chips", canonicalKey: vm.canonicalKey("zz-test-chips"),
+                              consumedMassGrams: 0, servedMassGrams: 0, volumeBeforeCM3: 100, volumeAfterCM3: 0,
+                              itemFinished: true, nutrition: profile, edibleFraction: 1,
+                              servingAnchor: .pieces(perPieceGrams: 28.0 / 15, unit: "chips", served: 35.5, left: nil,
+                                                     appliedAtCompute: false),
+                              weighted: WeightedRow(computePin: nil, labelServedGrams: nil, outcome: .volumeProportional)),
+        ]
+        vm.components = rows
+        vm.weightedPlate = WeightedPlateContext(inputs: inputs, rowIDs: rows.map(\.id), skipKeys: [], afterItems: [],
+                                                llmGrams: [nil, nil])
+        vm.resplitWeightedPlate(log: false)
+        return vm
+    }
+
+    func testAClampedSliderNeverTipsAFittingPlateOverTheTotal() {
+        // 2 cookies = 22.666666666666668 g; the apple's cap is 158 − that,
+        // and 158 − cap is a few ulps below the label grams.
+        let vm = plate()
+        let id = ids(vm)
+        vm.setPiecesEaten(2, for: id.oreo)
+        vm.setConsumedMass(500, for: id.apple)
+        XCTAssertEqual(vm.components[1].weighted?.outcome, .labelFixed)
+        XCTAssertNil(vm.components[1].weighted?.splitWarning)
+        XCTAssertNotEqual(vm.components[2].weighted?.outcome, .noRemainder)
+        XCTAssertEqual(vm.components[1].servingAnchor?.appliedAtCompute, true)
+        XCTAssertEqual(grams(vm).reduce(0, +), 158, accuracy: 1e-9)
+        XCTAssertTrue(grams(vm).allSatisfy { $0 >= 0 })
+
+        // Hand-set grams that fill the total exactly (up to rounding) are
+        // not "more than the scale measured".
+        let total = 722.2 - 277.2
+        let three = [comp("zz-test-a", 100, 0.9), comp("zz-test-b", 100, 0.9), comp("zz-test-c", 100, 0.9)]
+        let r = vm.weightedSplit(
+            WeightedSplitInputs(total: total, before: three, afterVolByKey: [:], fusedWeights: nil, afterState: .scanned),
+            rows: [WeightedRowInput(pin: .user(grams: 103.1)), WeightedRowInput(pin: .user(grams: total - 103.1)),
+                   WeightedRowInput()])
+        XCTAssertEqual(r.warnings, [nil, nil, nil])
+        XCTAssertNotEqual(r.rowBranch[2], .noRemainder)
+        XCTAssertGreaterThanOrEqual(r.consumed[2], 0)
+    }
+
+    func testResetLandsOnTheEstimateShownAfterAnotherRowMoves() {
+        let vm = plate()
+        let id = ids(vm)
+        vm.setConsumedMass(100, for: id.apple)
+        vm.setPiecesEaten(4, for: id.oreo)
+        XCTAssertEqual(vm.components[0].consumedMassGrams, 100)
+        XCTAssertEqual(vm.components[0].estimatedConsumedMassGrams, 68.0499, accuracy: 1e-4,
+                       "the apple's Reset target is its share with the Oreo at 4")
+        vm.setConsumedMass(75, for: id.apple)
+        XCTAssertEqual(vm.components[0].consumedMassGrams, 75, accuracy: 1e-9, "a typed 75 g is kept")
+        vm.setConsumedMass(vm.components[0].estimatedConsumedMassGrams, for: id.apple)
+        assertGrams(vm, [68.0499, 45.3333, 44.6168])
+        XCTAssertNil(vm.components[0].weighted?.userPin)
+    }
+
+    func testARescanUnderASliderPinKeepsTheCount() {
+        for household in [nil, "3 COOKIES (34g)"] as [String?] {
+            let vm = plate()
+            let id = ids(vm)
+            vm.setConsumedMass(40, for: id.oreo)
+            vm.applyNutritionOverride(scan(household, grams: household == nil ? 40 : 34), to: id.oreo)
+            XCTAssertNil(vm.components[1].weighted?.pendingCount, "\(String(describing: household)): no new count")
+            XCTAssertNotNil(vm.components[1].weighted?.computePin)
+            XCTAssertEqual(vm.components[1].servedMassGrams, 34, accuracy: 1e-9)
+            guard case .pieces? = vm.components[1].servingAnchor else { return XCTFail("the stepper stays") }
+            vm.setConsumedMass(vm.components[1].estimatedConsumedMassGrams, for: id.oreo)
+            assertGrams(vm, pinnedStart)
+        }
+    }
+
+    func testAStepperPinCanAlwaysBeSteppedBack() {
+        // Count failed: stepping +½ then back hands the row back to its share.
+        let free = plate(pinned: false)
+        let oreo = ids(free).oreo
+        free.setPiecesEaten(3.5, for: oreo)
+        XCTAssertNotNil(free.components[1].weighted?.userPin)
+        free.setPiecesEaten(3, for: oreo)
+        XCTAssertNil(free.components[1].weighted?.userPin)
+        assertGrams(free, unpinnedStart)
+
+        // No other free food: the chips' slider starts locked, the stepper
+        // pins them (both rows are then label rows, scaled to C), and both
+        // the stepper and the now-unlocked slider can undo it.
+        let vm = oreoAndChips()
+        let chips = vm.components[1].id
+        XCTAssertEqual(grams(vm), [34, 66])
+        XCTAssertNotNil(vm.portionLockReason(for: chips))
+        vm.setPiecesEaten(36, for: chips)
+        XCTAssertEqual(vm.components[1].weighted?.outcome, .labelScaled)
+        XCTAssertNil(vm.portionLockReason(for: chips), "a row the user set can always be reset")
+        vm.setPiecesEaten(35.5, for: chips)
+        XCTAssertNil(vm.components[1].weighted?.userPin)
+        XCTAssertEqual(grams(vm), [34, 66])
+        vm.setPiecesEaten(36, for: chips)
+        vm.setConsumedMass(vm.components[1].estimatedConsumedMassGrams, for: chips)
+        XCTAssertEqual(grams(vm), [34, 66])
+
+        // A volume-fraction count (1.667 cookies, shown as 1½): stepping to 2
+        // and back to the 1½ it showed returns to the photo count.
+        let fraction = plate()
+        let id = ids(fraction)
+        var row = fraction.components[1].weighted!
+        row.computePin = LabelPin(perPieceGrams: perCookie, unit: "cookies", piecesEaten: 5.0 / 3, source: .volumeFraction)
+        fraction.components[1] = fraction.components[1].withWeighted(row)
+        fraction.resplitWeightedPlate(log: false)
+        let start = grams(fraction)
+        fraction.setPiecesEaten(2, for: id.oreo)
+        fraction.setPiecesEaten(1.5, for: id.oreo)
+        XCTAssertNil(fraction.components[1].weighted?.userPin)
+        XCTAssertEqual(grams(fraction), start)
+    }
+
+    func testASliderClampedOntoTheEstimateLeavesNoHiddenPin() {
+        let vm = plate()
+        let id = ids(vm)
+        vm.setPiecesEaten(15, for: id.oreo)            // over the total: apple and granola at 0
+        vm.setConsumedMass(13, for: id.apple)          // clamps to 0 — the estimate
+        XCTAssertNil(vm.components[0].weighted?.userPin)
+        XCTAssertNil(vm.portionLockReason(for: id.granola))
+        vm.setPiecesEaten(3, for: id.oreo)
+        assertGrams(vm, pinnedStart)
+    }
+
+    func testCaptionsAndLockTextSayOnlyWhatIsTrue() {
+        let counted = WeightedRow(computePin: nil, labelServedGrams: 34, outcome: .leftoversHybrid)
+        XCTAssertEqual(ConsumedFoodRow.weightedPiecesCaption(row: counted, unit: "cookies", served: 3, left: nil,
+                                                             itemFinished: false, perPiece: perCookie),
+                       "Counted 3 cookies on the plate from the photo; what was left couldn't be measured — set how many you ate")
+        let stepped = LabelPin(perPieceGrams: perCookie, unit: "cookies", piecesEaten: 5, source: .stepper)
+        let scaled = WeightedRow(computePin: nil, userPin: .pieces(stepped), labelServedGrams: nil, outcome: .labelScaled)
+        XCTAssertEqual(ConsumedFoodRow.weightedPiecesCaption(row: scaled, unit: "cookies", served: 3, left: nil,
+                                                             itemFinished: true, perPiece: perCookie),
+                       "Pieces set by you — scaled to match the scale total")
+
+        let single = ConsumedViewModel()
+        let only = ConsumedComponent(name: "apple", foodName: "apple", canonicalKey: "apple", consumedMassGrams: 158,
+                                     servedMassGrams: 169, volumeBeforeCM3: 206.1, volumeAfterCM3: 0, itemFinished: true,
+                                     nutrition: profile, edibleFraction: 1,
+                                     weighted: WeightedRow(computePin: nil, labelServedGrams: nil, outcome: .volumeProportional))
+        single.components = [only]
+        single.weightedPlate = WeightedPlateContext(
+            inputs: WeightedSplitInputs(total: 158, before: [comp("apple", 206.1, 0.82)], afterVolByKey: [:],
+                                        fusedWeights: nil, afterState: .declaredFinished),
+            rowIDs: [only.id], skipKeys: [], afterItems: [], llmGrams: [nil])
+        XCTAssertEqual(single.portionLockReason(for: only.id), "Set by the scale total")
+        let vm = plate()
+        vm.setConsumedMass(100, for: ids(vm).apple)
+        XCTAssertEqual(vm.portionLockReason(for: ids(vm).granola),
+                       "Set by the scale total — change another food or the pieces stepper")
+    }
+
     func testWeightedRescanTable() {
         let cookies = ServingAnchor.pieces(perPieceGrams: perCookie, unit: "cookies", served: 3, left: nil,
                                            appliedAtCompute: true)
