@@ -1059,6 +1059,69 @@ final class ConsumedResultsHelperTests: XCTestCase {
     private let label = NutritionPer100g(foodName: "x", calories: 480, protein: 5, carbohydrates: 70, fat: 20, fiber: 2,
                                          matchedDescription: "Chocolate Sandwich Cookies", source: .nutritionLabel, sourceDetail: "Oreo")
 
+    func testWeightedPiecesCaptionBranches() {
+        let pin = LabelPin(perPieceGrams: 34.0 / 3, unit: "cookies", piecesEaten: 3, source: .absentAfter)
+        func caption(_ row: WeightedRow, left: Double? = nil, finished: Bool = true) -> String {
+            ConsumedFoodRow.weightedPiecesCaption(row: row, unit: "cookies", served: 3, left: left,
+                                                  itemFinished: finished, perPiece: 34.0 / 3)
+        }
+        XCTAssertEqual(caption(WeightedRow(computePin: pin, labelServedGrams: 34, outcome: .labelFixed)),
+                       "Counted 3 cookies on the plate from the photo, none left")
+        XCTAssertEqual(caption(WeightedRow(computePin: pin, labelServedGrams: 34, outcome: .labelScaled)),
+                       "Counted 3 cookies on the plate from the photo, none left — scaled to match the scale total")
+        let fraction = LabelPin(perPieceGrams: 34.0 / 3, unit: "cookies", piecesEaten: 1.8, source: .volumeFraction)
+        XCTAssertEqual(caption(WeightedRow(computePin: fraction, labelServedGrams: 34, outcome: .labelFixed),
+                               finished: false),
+                       "Counted 3 cookies on the plate from the photo; leftovers estimated from the scan volume")
+        XCTAssertEqual(caption(WeightedRow(computePin: nil, labelServedGrams: nil, outcome: .leftoversHybrid)),
+                       "Pieces not counted — set how many you ate")
+        let stepped = LabelPin(perPieceGrams: 34.0 / 3, unit: "cookies", piecesEaten: 2, source: .stepper)
+        XCTAssertEqual(caption(WeightedRow(computePin: pin, userPin: .pieces(stepped), labelServedGrams: 34,
+                                           outcome: .labelFixed)),
+                       "Pieces set by you — the other foods share the rest of the scale total")
+        XCTAssertEqual(caption(WeightedRow(computePin: pin, userPin: .grams(40), labelServedGrams: 34,
+                                           outcome: .userSet)),
+                       "Grams set by you — the other foods share the rest of the scale total")
+        XCTAssertEqual(caption(WeightedRow(computePin: nil, labelServedGrams: nil, outcome: .leftoversHybrid,
+                                           pendingCount: UUID())),
+                       "Counting pieces in your photos…")
+    }
+
+    func testWeightedBadgesAndWarningsFollowTheSplitOutcome() {
+        XCTAssertEqual(ConsumedFoodRow.weightedBadgeText(outcome: .labelScaled, equation: "3 cookies = 34 g",
+                                                         consumedGrams: 37.78),
+                       "Label count scaled to the scale total: 3 cookies = 34 g → 37.8 g")
+        XCTAssertEqual(ConsumedFoodRow.weightedBadgeText(outcome: .noRemainder, equation: "", consumedGrams: 0),
+                       "The counted label foods used the whole scale total")
+        for outcome in [SplitBranch.labelFixed, .leftoversHybrid, .fusedProportional, .volumeProportional,
+                        .equalSplit, .userSet] {
+            XCTAssertNil(ConsumedFoodRow.weightedBadgeText(outcome: outcome, equation: "x", consumedGrams: 1))
+        }
+        var row = WeightedRow(computePin: nil, labelServedGrams: nil, outcome: .labelScaled,
+                              labelWarning: "looks off", splitWarning: "over")
+        XCTAssertEqual(ConsumedFoodRow.weightedWarnings(row), ["looks off", "over"])
+        row.userPin = .grams(10)
+        XCTAssertEqual(ConsumedFoodRow.weightedWarnings(row), ["over"], "a hand-set row no longer needs the count warning")
+        XCTAssertEqual(ConsumedFoodRow.weightedWarnings(nil), [])
+    }
+
+    func testWeightedRowsPersistPiecesOnlyWhenTheGramsAreTheLabelPieces() {
+        func comp(applied: Bool, outcome: SplitBranch, grams: Double) -> ConsumedComponent {
+            ConsumedComponent(name: "Oreo", foodName: "oreo cookies", canonicalKey: "oreo cookies",
+                              consumedMassGrams: grams, servedMassGrams: 34, volumeBeforeCM3: 45, volumeAfterCM3: 0,
+                              itemFinished: true, nutrition: label, edibleFraction: 1,
+                              servingAnchor: .pieces(perPieceGrams: 34.0 / 3, unit: "cookies", served: 3, left: nil,
+                                                     appliedAtCompute: applied),
+                              weighted: WeightedRow(computePin: nil, labelServedGrams: 34, outcome: outcome))
+        }
+        let fixed = ConsumedResultsView.makeFoodComponent(comp(applied: true, outcome: .labelFixed, grams: 34))
+        XCTAssertEqual(fixed.servingAnchor, "pieces")
+        XCTAssertEqual(fixed.piecesEaten, 3, accuracy: 1e-9)
+        let scaled = ConsumedResultsView.makeFoodComponent(comp(applied: false, outcome: .labelScaled, grams: 37.78))
+        XCTAssertEqual(scaled.servingAnchor, "", "rescaled grams are not the label's pieces")
+        XCTAssertEqual(scaled.densityGPerCM3, 34.0 / 45, accuracy: 1e-9, "served ÷ volume, not the prior")
+    }
+
     func testSnappedPiecesRoundsToHalvesAndGuards() {
         XCTAssertEqual(ConsumedFoodRow.snappedPieces(grams: 34, perPiece: 34.0 / 3), 3)
         XCTAssertEqual(ConsumedFoodRow.snappedPieces(grams: 40, perPiece: 34.0 / 3), 3.5)

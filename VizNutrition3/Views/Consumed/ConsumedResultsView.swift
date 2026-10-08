@@ -224,9 +224,11 @@ struct ConsumedResultsView: View {
         onDone()
     }
 
-    /// The persisted row for one component. Only an anchor `compute()`
-    /// applied is recorded: a serving scanned on this screen never set these
-    /// grams, so History must not describe them as label-serving pieces and
+    /// The persisted row for one component. Only an applied anchor is
+    /// recorded: a serving that never set these grams — scanned on this
+    /// screen after a no-scale plate was measured, or a weighted label row
+    /// the split rescaled to the scale total — must not be described in
+    /// History as label-serving pieces, and
     /// the density column keeps its real served ÷ volume ratio. A pieces
     /// anchor set the grams from the label, so for it served ÷ volume is not
     /// a density of anything — the prior is stored instead. That holds only
@@ -361,7 +363,8 @@ struct ConsumedFoodRow: View {
                 )
             }
             anchorBadge
-            ForEach(Array(component.warnings.enumerated()), id: \.offset) { _, warning in
+            ForEach(Array((component.warnings + Self.weightedWarnings(component.weighted)).enumerated()),
+                    id: \.offset) { _, warning in
                 ConfidenceBadge(icon: "exclamationmark.triangle.fill", text: warning, color: .vizAmber)
             }
         }
@@ -377,7 +380,7 @@ struct ConsumedFoodRow: View {
     /// the photo counted. Every step goes through the same write path as the
     /// slider, so the two controls never disagree.
     private func piecesStepper(perPiece: Double, unit: String, served: Double, left: Double?, applied: Bool) -> some View {
-        let current = Self.snappedPieces(grams: grams, perPiece: perPiece)
+        let current = Self.snappedPieces(grams: pinnedGrams, perPiece: perPiece)
         let upper = Self.stepperUpperBound(served: served, current: current,
                                            estimateGrams: component.estimatedConsumedMassGrams, perPiece: perPiece)
         let q = ServingSize.formatQuantity(current, unit: unit)
@@ -396,19 +399,29 @@ struct ConsumedFoodRow: View {
                     .labelsHidden()
                     .tint(.vizGreen)
             }
-            Text(Self.piecesCaption(unit: unit, served: served, left: left, applied: applied,
-                                    itemFinished: component.itemFinished, perPiece: perPiece))
+            Text(component.weighted.map {
+                    Self.weightedPiecesCaption(row: $0, unit: unit, served: served, left: left,
+                                               itemFinished: component.itemFinished, perPiece: perPiece)
+                } ?? Self.piecesCaption(unit: unit, served: served, left: left, applied: applied,
+                                        itemFinished: component.itemFinished, perPiece: perPiece))
                 .font(.caption2)
                 .foregroundColor(.secondary)
         }
         .padding(.top, 2)
     }
 
+    /// The grams the stepper counts in: a weighted row's label pin (its
+    /// count, even when the split scaled the row's grams), else the row's
+    /// grams.
+    private var pinnedGrams: Double {
+        component.weighted?.labelPin?.grams ?? grams
+    }
+
     /// Thumb value ↔ grams, snapped to halves so the stepper never sits
     /// between two pieces after a slider move.
     private func piecesBinding(perPiece: Double) -> Binding<Double> {
         Binding(
-            get: { Self.snappedPieces(grams: grams, perPiece: perPiece) },
+            get: { Self.snappedPieces(grams: pinnedGrams, perPiece: perPiece) },
             set: { pieces in
                 if let onPiecesEaten {
                     onPiecesEaten(pieces)
@@ -456,10 +469,77 @@ struct ConsumedFoodRow: View {
         return "Counted \(servedText) on the plate from the photo, \(leftovers)"
     }
 
+    /// Caption under the stepper on a weighted plate, where the split holds a
+    /// counted label row at its pieces × grams per piece: who set the count,
+    /// and whether the scale total forced the grams off it.
+    nonisolated static func weightedPiecesCaption(row: WeightedRow, unit: String, served: Double, left: Double?,
+                                                  itemFinished: Bool, perPiece: Double) -> String {
+        let scaled = row.outcome == .labelScaled ? " — scaled to match the scale total" : ""
+        if row.pendingCount != nil { return "Counting pieces in your photos…" }
+        switch row.userPin {
+        case .pieces?:
+            return "Pieces set by you — the other foods share the rest of the scale total" + scaled
+        case .grams?:
+            return "Grams set by you — the other foods share the rest of the scale total"
+        case nil:
+            break
+        }
+        guard let pin = row.computePin else { return "Pieces not counted — set how many you ate" }
+        if pin.source == .volumeFraction {
+            let s = ServingSize.formatQuantity(served, unit: unit)
+            return "Counted \(s.text) \(ServingSize.inflect(unit, plural: s.value != 1)) on the plate from the photo; "
+                + "leftovers estimated from the scan volume" + scaled
+        }
+        return piecesCaption(unit: unit, served: served, left: left, applied: true,
+                             itemFinished: itemFinished, perPiece: perPiece) + scaled
+    }
+
+    /// The weighted row's count and split warnings. A count the user has
+    /// overridden with the stepper or slider no longer needs the "looks off"
+    /// warning; the split warning describes the current grams and always shows.
+    nonisolated static func weightedWarnings(_ row: WeightedRow?) -> [String] {
+        guard let row else { return [] }
+        return [row.userPin == nil ? row.labelWarning : nil, row.splitWarning].compactMap { $0 }
+    }
+
+    /// Badge for a weighted row whose grams are NOT its own label pieces:
+    /// a label row the split scaled to the scale total, or a food left with
+    /// nothing because the label foods used the whole total. nil otherwise.
+    nonisolated static func weightedBadgeText(outcome: SplitBranch, equation: String, consumedGrams: Double) -> String? {
+        switch outcome {
+        case .labelScaled:
+            return "Label count scaled to the scale total: \(equation) → \(String(format: "%.1f", consumedGrams)) g"
+        case .noRemainder:
+            return "The counted label foods used the whole scale total"
+        default:
+            return nil
+        }
+    }
+
     /// Provenance for the grams: what the label serving set, or — for a
     /// serving that only arrived after compute — what a rescan would use.
     @ViewBuilder
     private var anchorBadge: some View {
+        if let row = component.weighted,
+           let text = Self.weightedBadgeText(outcome: row.outcome, equation: anchorEquation,
+                                             consumedGrams: component.consumedMassGrams) {
+            ConfidenceBadge(icon: "scalemass", text: text, color: .vizAmber)
+        } else {
+            servingAnchorBadge
+        }
+    }
+
+    /// "3 cookies = 34 g" — the label serving, or one piece of it.
+    private var anchorEquation: String {
+        if let equation = serving?.equationText { return equation }
+        if case .pieces(let perPiece, let unit, _, _, _)? = component.servingAnchor {
+            return "1 \(ServingSize.inflect(unit, plural: false)) = \(String(format: "%.1f", perPiece)) g"
+        }
+        return ""
+    }
+
+    @ViewBuilder
+    private var servingAnchorBadge: some View {
         switch component.servingAnchor {
         case .pieces(let perPiece, let unit, _, _, true)?:
             let equation = serving?.equationText ?? "1 \(ServingSize.inflect(unit, plural: false)) = \(String(format: "%.1f", perPiece)) g"
