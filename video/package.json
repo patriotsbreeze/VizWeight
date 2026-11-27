@@ -1,12 +1,12 @@
 {
-  "name": "viznutrition-demo-video",
+  "name": "vizweight-demo-video",
   "version": "1.0.0",
   "private": true,
-  "description": "Animated explainer video for VizNutrition3 (Remotion).",
+  "description": "Animated explainer video for VizWeight (Remotion).",
   "scripts": {
     "studio": "remotion studio",
-    "render": "remotion render DemoVideo out/viznutrition-demo.mp4",
-    "render-appstore": "remotion render DemoVideoShort out/viznutrition-appstore.mp4",
+    "render": "remotion render DemoVideo out/vizweight-demo.mp4",
+    "render-appstore": "remotion render DemoVideoShort out/vizweight-appstore.mp4",
     "upgrade": "remotion upgrade"
   },
   "dependencies": {

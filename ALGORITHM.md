@@ -1,4 +1,4 @@
-# VizNutrition3 — algorithm reference
+# VizWeight — algorithm reference
 
 How the app turns a LiDAR scan of a plate into "grams eaten per food" and the calories that follow, written so a new engineer can follow one plate end to end and then look any formula up.
 

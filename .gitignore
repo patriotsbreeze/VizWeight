@@ -6,7 +6,7 @@ DerivedData/
 xcuserdata/
 
 # API Keys (never commit)
-VizNutrition3/Config/APIConfig.swift
+VizWeight/Config/APIConfig.swift
 
 # macOS
 .DS_Store

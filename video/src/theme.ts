@@ -1,4 +1,4 @@
-// VizNutrition3 design tokens — single source of truth for the video.
+// VizWeight design tokens — single source of truth for the video.
 // Mirrors the app's design language so the mockups read as the real product.
 
 export const colors = {

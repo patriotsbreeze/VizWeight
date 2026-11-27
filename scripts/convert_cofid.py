@@ -4,7 +4,7 @@ app bundles: name + per-100g kcal/protein/carbs/fat/fiber only. The raw xlsx is
 4.4 MB across 15 sheets; the app needs six numbers per food (~2,900 foods →
 ~350 KB). Run whenever the source dataset updates:
 
-    python3 scripts/convert_cofid.py <cofid.xlsx> VizNutrition3/Resources/CoFIDNutrition.json
+    python3 scripts/convert_cofid.py <cofid.xlsx> VizWeight/Resources/CoFIDNutrition.json
 
 Requires openpyxl. 'Tr' (trace) → 0; 'N' (not determined) rows are kept with
 nulls dropped unless kcal itself is missing, in which case the row is skipped.
