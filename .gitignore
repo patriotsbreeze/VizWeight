@@ -34,3 +34,10 @@ __pycache__/
 
 # Local xcodebuild output (-derivedDataPath build/DerivedData)
 build/
+
+# Not part of the app build: paper draft, analysis/converter scripts,
+# validation data, demo video. Kept locally only.
+/overleaf_paper/
+/scripts/
+/validation_data/
+/video/
