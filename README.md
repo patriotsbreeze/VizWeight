@@ -1,24 +1,32 @@
 # VizWeight
 
-An iOS app that estimates the calories and macros of a meal by **3D-scanning it with the iPhone's LiDAR sensor**. It measures each food's volume from a guided depth scan, identifies the foods with a vision model, converts volume → mass with a food-density database fused with an LLM portion estimate (optionally anchored by a kitchen-scale weight), and looks up nutrition from USDA FoodData Central (generic and Branded Foods), a scanned Nutrition Facts label, a grounded web search, or the bundled CoFID data, with inedible-part (refuse) correction. Each food's portion can then be corrected on a slider before the meal is saved.
+An iOS app that estimates what a diner ate — energy, protein, fat and carbohydrates — from **two plate weighings on a kitchen scale plus one LiDAR scan** (two scans if food is left over). The diner sweeps the iPhone's LiDAR sensor from overhead to about 45° over the served plate, confirms the food names, weighs the plate with the food, eats, and weighs the same plate again; the difference is the mass eaten, and the plate's own weight cancels. The scan only decides how that mass splits among the foods: each food's volume × density is fused with a Gemini weight guess, a counted packaged food is held at pieces × grams per piece, and nutrition comes from USDA FoodData Central (generic and Branded Foods), a scanned Nutrition Facts label or barcode, a grounded web search, or the bundled CoFID data, with inedible-part (refuse) correction. Each food's portion can then be corrected on a slider before the meal is saved. A no-scale **Photo Only** mode also ships, but it is not the system the paper proposes.
 
-Validated against per-food gram-scale ground truth across five weighed sessions (see [Validation](#validation-results)). On the three sessions scored against the current build (17 plates, 40 foods per arm), the scale-anchored mode measures a **median 11.3% per-food gram error and 7.8% per-plate calorie error**; the no-scale photo-only mode **beats a commercial photo-calorie app on grams** (20.0% vs 29.0%, p = 0.009) but **not on plate calories**, where the two are statistically indistinguishable.
+This is the app described in the manuscript [*VizWeight: Estimating the Nutritional Content of Meals through Vision and Weight*](#paper). On **128 meals** (40 two-item, 88 three-item), weighed VizWeight's aggregate energy error was **19.95% against SnapCalorie's 37.97%**, and on a 34-meal three-item subset **37.56% against Cal AI's 75.36%** (both p < 0.0001). It was also significantly more accurate than SnapCalorie for lipids and carbohydrates, and than Cal AI for protein and lipids; protein against SnapCalorie and carbohydrates against Cal AI were not significantly different. See [Validation](#validation-results).
 
 ## Contents
 
+- [Paper](#paper)
 - [Requirements](#requirements)
 - [Setup](#setup) · [Running tests](#running-tests)
 - [Distribution (TestFlight)](#distribution-testflight)
 - [Using the app](#using-the-app)
 - [How it works (pipeline)](#how-it-works-pipeline)
 - [Algorithm reference](ALGORITHM.md)
-- [Validation results](#validation-results)
-- [Known gaps](#known-gaps)
+- [Validation results](#validation-results) — [paper evaluation (128 meals)](#paper-evaluation-128-meals) · [pilot sessions](#pilot-sessions-julsep-2026-historical)
+- [Known gaps](#known-gaps) — [paper vs code](#paper-vs-code)
 - [Project layout](#project-layout)
+
+## Paper
+
+*VizWeight: Estimating the Nutritional Content of Meals through Vision and Weight* — Brendan Lo (New York University; University of Chicago), Ruchi Jha (NYU), Kevin Yang (Carnegie Mellon University), Tianbo Sun (NYU), Yitao Long (NYU) and Dennis Shasha (NYU). Manuscript in preparation for MDPI *Nutrients*; partly funded by NYU Wireless. The LaTeX source is kept outside this repository, and the study data are not in it either (the paper says all data will be available upon publication).
+
+The paper evaluates **Photo + Weight** only, and calls it the proposed system: in its words the scale decides how much was eaten and vision decides only the split, so an error that inflates every food by the same factor cancels. Its protocol, its four-step algorithm and its fusion rule are the ones documented below; where the draft's description differs from the code, [Paper vs code](#paper-vs-code) says how.
 
 ## Requirements
 
 - **iPhone with LiDAR** — iPhone 12 Pro or later Pro/Pro Max model. `Info.plist` declares `UIRequiredDeviceCapabilities = [arkit]`. Note that this does **not** gate installation on LiDAR: `lidar` is not one of Apple's legal values for that key, so it filtered nothing and was removed. LiDAR is enforced at runtime instead — `LiDARCaptureService.isLiDARSupported` wraps `ARWorldTrackingConfiguration.supportsSceneReconstruction(.mesh)`, and `ScanView` branches on it. The simulator offers only a mock-capture placeholder, and so does a non-LiDAR iPhone (see [Known gaps](#known-gaps)).
+- **A kitchen scale** that reads grams, for Photo + Weight (the paper used "a simple letter scale"). Photo Only needs none.
 - iOS 17.0+
 - Xcode 16+ (Swift 5.9; developed against Xcode 26.x)
 - A free [Google AI Studio](https://aistudio.google.com/) API key (Gemini — food identification, portion estimation, piece counting for label-anchored foods, USDA row adjudication, nutrition-label reading, and the web-search fallback) and a free [USDA FoodData Central](https://fdc.nal.usda.gov/api-key-signup.html) API key (nutrition lookup, generic **and** Branded Foods). No additional keys: the brand database is the same FDC API with `dataType=Branded`, and web search is Gemini's Google Search grounding tool on the same endpoint (grounded requests are billed on top of normal generation — see [Google's pricing](https://ai.google.dev/pricing) — and only fire when neither database lines up with a food name).
@@ -182,14 +190,16 @@ Things that will bite:
 
 ## Using the app
 
-The **Today** tab offers **two modes**, both of which run the before/after consumed flow (`ConsumedFlowView`). Every flow includes a **food-confirmation step** — always check the identified names, since a misidentified food is the single largest error source.
+The **Today** tab offers **two modes**, both of which run the before/after consumed flow (`ConsumedFlowView`). **Photo + Weight** is listed first and is the mode the paper evaluates; the app stores no default, so the diner picks a button each time. Every flow includes a **food-confirmation step** — always check the identified names, since a misidentified food is the single largest error source (the paper says the same).
 
 | Mode | Capture | Weight |
 |---|---|---|
-| **Photo + Weight** (`.topOblique`) | Guided: straight down, then 45° tilt — twice | Scale weigh-in before and after |
-| **Photo Only (No Scale)** (`.photoOnly`) | Guided: straight down, then 45° tilt — twice | None |
+| **Photo + Weight** (`.topOblique`) — the paper's system | One continuous sweep, overhead then tilted to ~45° (two taps); a second sweep only for leftovers | The plate with the food before eating; the same plate after |
+| **Photo Only (No Scale)** (`.photoOnly`) | The same: one sweep before eating, a second only for leftovers | None |
 
-Flow: scan before → confirm foods → (weigh) → scan after → confirm foods → (weigh) → results → save. At the "after" step there is an **"I ate everything"** button that skips the leftovers scan; weighed modes still take the empty-plate weigh-in, since the scale difference needs it.
+Flow for a finished plate (the paper's main protocol): scan the served meal → confirm foods → weigh the plate with the food → eat → tap **"I ate everything — skip to weigh-in"** → weigh the empty plate → results → save. That is one scan and two weighings. With food left over, the diner scans the leftovers instead, confirms them, and weighs the plate with the leftovers still on it — two scans and two weighings, and the empty plate is never weighed, because the plate cancels either way. Photo Only takes the same scans and skips both weigh-ins (its button reads "I ate everything — skip this scan").
+
+The paper's walk-through, a banana and an apple: 359 g before, 149 g for the empty plate, so 210 g eaten, split 106 g banana / 104 g apple, for 115.5 kcal, 0.7 g protein, 27.5 g carbohydrate, 0.3 g fat and 3.1 g fiber. It reports that the steps before eating take under a minute with practice; nothing in the app measures that. Before eating, the only automatic network call is food identification; anything the diner does on the confirm card (typed suggestions, a brand search, a barcode or label scan) also goes to the network. Segmentation, volumes, density lookups, portion estimates, piece counts and every other nutrition lookup run in `ConsumedViewModel.compute()`, after the last weigh-in.
 
 **Confirm step.** Each food card offers Gemini's name and alternatives, and four ways to be more specific — the one you touched last wins:
 
@@ -216,18 +226,18 @@ Every per-food row in results and in History carries a **Source:** caption — `
   - **all** — the counted grams are scaled to the scale reading, in proportion (with the same warning when that shrinks them).
 
   A volume-type ("½ cup") or grams-only serving never holds a food: it shares the remainder like any other.
-- **Photo Only**: no weigh-ins; each scan's per-food masses come from the geometry × LLM-portion fusion, and consumed = before − after in mass space — or, for a countable label serving, pieces counted on the plate × grams per piece, which moves no other item. A food missing from the after scan counts as fully eaten. Zero friction.
+- **Photo Only**: no weigh-ins; each scan's per-food masses come from the geometry × LLM-portion fusion, and consumed = before − after in mass space — or, for a countable label serving, pieces counted on the plate × grams per piece, which moves no other item. A food missing from the after scan counts as fully eaten. Zero friction, but not the mode the paper evaluates: it reports the photo-only variant's errors as much larger than Photo + Weight's, and larger than SnapCalorie's (see [Validation](#validation-results)).
 
 Results show consumed calories/macros, plus served and leftover breakdowns. Save the meal to log it in Today/History.
 
-**Capture mechanics.** Both shipping modes use an explicit two-tap capture. The button unlocks for step 1 once the table plane is locked ("Table: Locked" pill) and the phone is pitched steeply enough (pose gate only — coverage keeps accumulating while you find the angle); step 2 unlocks once you have tilted back toward 45° *and* accumulated enough depth. A live tilt readout shows the current pitch in degrees and which way to tilt; it is driven by the same bands that gate the button, so "angle good" never disagrees with the capture button.
+**Capture mechanics.** Both shipping modes take one continuous sweep with two explicit taps. Depth accumulates from the moment the scan screen opens, while ARKit tracking is `.normal`, so tap ① does not start the measurement — it stores the overhead photo (a later frame within about 26° of vertical can still replace it if the phone stays there for 20 more processed frames). Both buttons also wait for the "Table: Locked" pill, which lights on the first processed depth frame (that frame's 15th-percentile height, or an ARKit horizontal plane if one arrives first), so in practice it delays neither tap. **① Capture Top View** unlocks once the camera points at least 48.6° below horizontal, i.e. within about 41° of vertical (pose gate only — coverage keeps accumulating while you find the angle). **② Capture 45° View & Finish** pins the 45° photo and ends the measurement; it needs 26.7°–61.6° below horizontal *and* Depth ≥ 30% (15,000 accumulated points). Both gates are `ScanQuality.stepwisePoseBands`, and they overlap between about 49° and 62°, so the tilt is guidance rather than enforced. A live tilt readout shows the current pitch in degrees and which way to tilt; it is driven by the same bands that gate the buttons, so "angle good" never disagrees with them. The tighter bands the paper quotes — within about 26° of vertical for the top photo, 37°–55° for the 45° photo — are `keyframeBands`, which only decide when the app passively refreshes those two photos during the sweep. There is no timer: the paper's 1.5–5 s sweep is how long sweeps took, not a limit the app checks.
 
 Tips for a good scan:
-- Put the plate on an uncluttered table; the app needs to lock the table plane.
-- Keep the phone 20–60 cm from the food (depth is clipped to 5–80 cm).
+- Put the plate on a level, uncluttered table: the table height is estimated once, from the first depth frame (or ARKit's first horizontal plane), and never refined.
+- Keep the food on the flat part of the plate, away from the sloped rim, and leave some bare plate visible around each item. The support-height detector reads a ring 2–5 cm out from each item's footprint, and its volume feeds the fusion in both modes (step 4 below).
+- Keep the phone roughly 20–60 cm from the food. The app neither shows nor checks this; it only discards depth returns closer than 5 cm or farther than 80 cm.
 - Sweep smoothly; the point cloud accumulates across the whole motion.
-- Leave a few cm of bare table visible around each item — the photo-only correction measures each item's true support height from a ring of scene points just outside its footprint.
-- With a scale: tare the plate, weigh the plate+food, and type the grams. The weight is a hard constraint: the plate total is exact and only the per-food split is estimated (see the H2 hybrid split below). Hidden-fat detection (absorbed oil/dressing showing up as density above the food's prior) does not run in this flow at all: it lives only in the orphaned single-meal `ResultsViewModel`, where it fires only when the split came from the `BayesianOptimizer` fallback. `ConsumedViewModel.weightedSplit` first holds any counted label food at its pieces, then `attribute` splits the rest; neither has a Bayesian branch or a hidden-fat term, and the split falls back to the fused per-item masses, then to volume × density, then to an equal split if those weights are all zero.
+- With a scale: **do not tare the plate.** Weigh the plate with the food on it and type the grams; after eating, weigh the same plate, empty or with the leftovers. (The weight card's caption still says "Tare the plate first" — see [Known gaps](#known-gaps).) The weight is a hard constraint: the plate total is exact and only the per-food split is estimated (see the H2 hybrid split below). Hidden-fat detection (absorbed oil/dressing showing up as density above the food's prior) does not run in this flow at all: it lives only in the orphaned single-meal `ResultsViewModel`, where it fires only when the split came from the `BayesianOptimizer` fallback. `ConsumedViewModel.weightedSplit` first holds any counted label food at its pieces, then `attribute` splits the rest; neither has a Bayesian branch or a hidden-fat term, and the split falls back to the fused per-item masses, then to volume × density, then to an equal split if those weights are all zero.
 
 > The single-meal ("scan one plate as served") UI — `ResultsView`, `WeightInputView`, `ResultsViewModel` — still compiles and is still where `calculateWithWeight` / `calculateWithoutWeight` live, but **no code path presents it**; `HomeView` only opens `ConsumedFlowView`. The equivalent math for the shipping flow lives in `ConsumedViewModel.compute()`. Likewise `.quick` and `.topSide` remain as `ScanQuality` cases for the validation corpus but are not offered in the UI. Voice/dictated weight entry has been removed.
 
@@ -235,11 +245,13 @@ Tips for a good scan:
 
 This is the prose version; [ALGORITHM.md](ALGORITHM.md) carries the same pipeline with one worked plate taken through every step, every formula with its symbol and file:line, the constants, the data sources, the known limitations and the volume-bias audit.
 
-1. **Capture** — ARKit LiDAR depth frames fuse into a world-registered point cloud (4 mm voxel grid, 300k point cap, depth clipped 5–80 cm, frames only accumulated while tracking is `.normal`); top and 45° keyframes are saved for visual-hull carving.
+The paper's Conclusion gives the algorithm in four steps, which map onto the eight below: (1) merge the sweep into a 3D model, name each food (the diner confirms) and estimate each food's volume — steps 1–4; (2) turn each volume into a weight with the food's density and combine it with a weight that the vision–language model guesses from a photo taken during the scan — step 5; (3) split the weight eaten (first weighing minus second) among the foods in proportion to those estimates, using only the volume that disappeared when food is left over, and holding a packaged food sold in pieces at pieces eaten × grams per piece — step 5; (4) look up each food's nutrients in USDA FoodData Central or on its label, counting only the edible part — steps 6–7. Its Methods works three plates through the split: rice + chicken eaten, scale 300 g, estimates 150 g and 126 g → 163 g and 137 g; apple + granola with leftovers, eaten volumes 108 cm³ × 0.82 and 125 cm³ × 0.47 → E = 89 g and 59 g, scale 124 g → 75 g and 49 g; the same plate plus three Oreos, scale 158 g → the cookies hold 3 × 11.3 = 34 g and the apple and granola split the remaining 124 g exactly as before.
+
+1. **Capture** — ARKit LiDAR depth frames fuse into a world-registered point cloud (4 mm voxel grid, a newer point replacing the one already in its voxel, 300k point cap, depth clipped 5–80 cm). Only every 3rd ARKit frame is processed, only while tracking is `.normal`, and a frame is dropped rather than queued while the previous one is still processing — at most a third of ARKit's frame rate (about 20 Hz at 60 fps, the paper's figure). The rate is never measured, and the code comments disagree (~7 Hz in two places, ~3 Hz in another). Top and 45° keyframes are saved for visual-hull carving; the 45° one is the photo sent for identification.
 2. **Identify** — Gemini names each food with a bounding box, a granularity flag, and an `inedible_parts` flag (pit/peel/shell/bone present); the user confirms/corrects. The confirm card can also set the food's nutrition from a USDA Branded row, a typed suggestion, a scanned Nutrition Facts label or a barcode (**Barcode mode** looks the code up in Branded Foods with no photo of the panel; **Label mode** reads the panel and grades its own legibility); the most recent choice wins and the losers stay on the card (`FoodResolution.overrideSource`, `FoodConfirmView.effectiveOverride`). The flag no longer drives the refuse correction (step 7). Its one remaining consumer suppresses hidden-fat attribution on composite objects — where Δρ measures the pit/shell rather than absorbed oil — but that code lives in `ResultsViewModel`, part of the unreachable single-meal UI noted above. In the shipping `ConsumedFlowView` path the flag is still parsed and carried on `FoodSegment`, and nothing consumes it.
 3. **Segment** — Vision subject-lift masks + visual-hull carving isolate each food's points; the table plane is detected as a Y-histogram mode restricted to within 40 cm of the top of the scene, and per-item plate/junk sheets are shed iteratively with geometric guards (a cut is only kept if the footprint shrinks ≥15% and enough points survive, and shedding may never cut more than 22 mm above the item's original base).
-4. **Volume** — per-food estimator: `TopSideVolume` elliptical-slice integration (the shipping modes), mesh integration, convex-hull-by-slices (granular foods), or height-map fallback. A photo-only counterfactual volume re-integrates from each item's own support surface, bounded by the physical "slab clamp" (raising the base by *h* can remove at most footprint × *h* × 1.2 — the 20% is slack for tilt and grid quantisation). It is computed in **every** mode, so a weighted validation scan carries both the scale ground truth and the photo-only counterfactual for the same item.
-5. **Mass** — two independent estimates per item: geometry (volume × density prior) and a Gemini **portion estimate** (grams from the photo, inedible parts included). `PhotoOnlyFusion` blends them by inverse variance in log space, with a shared base-plane bias term, a trust gate (estimate ratio 0.6–1.6) and a physical plausibility check (portion ÷ volume must not exceed the food's density-band ceiling).
+4. **Volume** — in both shipping modes every food goes to `TopSideVolume` first, whenever a base plane was found: 60 slices across the item's longest direction, each slice's area its width × peak height × one shape factor φ per food (mean ÷ peak height, point-weighted over the slices, clamped to 0.5–1: about 1 for a flat top, π/4 ≈ 0.8 for a dome, 0.5 for a wedge), and a π/6 · L · W · H spheroid instead when the points say the item is round (widest well above its base, or tall, near-circular from above and domed). Only when that returns ≤ 0.5 cm³ does the chain fall back to mesh integration (≥ 150 triangles), then convex-hull-by-slices (an `is_granular` food or a `chbs` density row), then the height map; a food with fewer than 20 points, or one every estimator reads as ≤ 0.5 cm³, gets the plate's mean measured volume. A **support-base volume** (`volumeCM3PhotoOnly`) re-integrates from each item's own support surface — a ring of plate points 2–5 cm out from its footprint, or its own 5th-percentile floor − 8 mm when too little plate shows — bounded by the physical "slab clamp" (raising the base by *h* can remove at most footprint × *h* × 1.2 — the 20% is slack for tilt and grid quantisation). Despite its name it is not only for Photo Only: the weighed H2 split fuses it too (`ConsumedViewModel` calls `volumeSelector(usesScale: false)` for its fusion inputs), while the weighed leftovers hybrid, the V × ρ fallback, the label-pin volume fraction and served grams use the global-base volume (`volumeCM3`). Both are computed in **every** mode, so a weighted validation scan carries the scale ground truth and both volumes for the same item.
+5. **Mass** — two independent estimates per item: geometry (volume × density prior) and a Gemini **portion estimate** (grams from the photo, inedible parts included). `PhotoOnlyFusion` blends them by inverse variance in log space, with a shared base-plane bias term, a trust gate (estimate ratio 0.6–1.6) and a physical plausibility check (portion ÷ volume must not exceed the food's density-band ceiling). The paper's Appendix writes the same rule as **E = g^a · ℓ^(1−a)**, with a = 0.92 inside the gate and 0.23 outside — the inverse-variance weights of σ_geometry 0.10 or 0.60 against σ_LLM 0.33 — and gives two examples: an apple scanned at 165 g and guessed at 150 g agrees, E = 164 g; granola at 60 g against 30 g does not, E = 35 g. When at least two foods on the plate have both a measured volume and a Gemini guess, the bias term finds the smallest non-negative excess of scanned volume over the volume each guess implies and subtracts it from those foods' volumes, never leaving less than 20% of a volume. The constants were tuned on the July–August 2026 pilot sessions (replays of 07/17–08/07), which the paper treats as a training set separate from its test meals, and are pinned by golden-vector tests. The density prior comes from a chain: the curated `FoodDensityDatabase.json` → FAO/INFOODS measured densities → Aqua-Calc (only with a RapidAPI key) → USDA cup/spoon portions → a category fallback (salad 0.25, soup 1.02, meat/fish 1.02, rice/grain 0.75, otherwise 0.90 g/cm³). Densities outside 0.1–1.4 g/cm³ from the FAO/INFOODS, Aqua-Calc and USDA tiers, or from a label serving, are rejected; the curated tier is not checked.
    - **With a scale**: the scale sets the *total* exactly; `ConsumedViewModel.weightedSplit` holds every counted label item at pieces × grams per piece, and `ConsumedViewModel.attribute` sets the *split* of the rest — by each item's before − after volume × density when leftovers match up (the leftovers hybrid, decided over those items' own keys), else proportional to the fused masses (H2), then to volume × density, then an equal split if every weight is zero (`attributeDetailed` reports which arm ran). With no counted label item it is the previous build's call exactly; with every item one, the label grams are scaled to the total. `PhotoOnlyFusion.allocate` and the `BayesianOptimizer` fallback exist only on the orphaned single-meal path.
    - **Without a scale**: the fused masses are the result, and consumed = before − after in mass space.
    - **Serving-anchored mass** (Branded/label items only): when the food's winning nutrition source has a **countable** serving ("3 COOKIES (34g)"), its grams are *pieces counted on the plate × grams per piece* (`ServingAnchoredMass`) — served from the before count; eaten from before − after (absent from the after scan, or the plate declared finished = all eaten; present but uncounted = the fused eaten fraction without a scale, or the before count × the share of its volume that is gone with one; on a weighted plate a failed after scan holds nothing). On a weighted plate that number is **held fixed** (`weightedSplit`, `labelPin`): the other foods share what is left of the scale total and keep their ratios to one another; if every food is counted the counts are scaled to the total, and if the counts add up to more than the scale measured they are shrunk to it, the other foods get 0 g and the counted rows warn. On a no-scale plate the other items do not move at all. A count that disagrees with **both** the geometry and the portion estimate by more than 2.5× is flagged ("Piece count looks off — check the pieces stepper"), never rejected.
@@ -276,20 +288,82 @@ Bundled data: `FoodDensityDatabase.json` (curated), `FAODensityDatabase.json` (F
 
 ## Validation results
 
+### Paper evaluation (128 meals)
+
+These are the numbers to quote. They come from the manuscript's Experiments section and Appendix; table numbers are those of the current draft. The dataset is not in this repository, and the paper does not say which app build ran the meals.
+
+**Design.** Only Photo + Weight was evaluated, on **128 meals — 40 two-item and 88 three-item** — of popular American foods (fried chicken, fries, macaroni and cheese), fruits, vegetables, baked goods and branded packaged foods such as Oreo cookies and belVita biscuits. SnapCalorie ran on all 128; Cal AI ran on 34 of the three-item meals. Branded foods' reference nutrient amounts come from their nutrition labels. For each meal, each method's estimated **meal total** of each nutrient is compared with the reference total.
+
+- **Aggregate APE** = 100 × Σ |error| ÷ Σ reference across the paired meals — a ratio of sums, not a mean of per-meal percentages.
+- **MAE** = mean absolute error per meal, in g for protein, lipids and carbohydrates and in kcal for energy.
+- Differences are VizWeight minus the other app (negative = VizWeight more accurate), computed before rounding. 95% CIs use 50,000 paired bootstrap resamples; p-values are unadjusted two-sided paired randomization tests with 100,000 within-meal swaps.
+
+Aggregate APE (Table 2):
+
+| Nutrient | Other app | VizWeight | Difference (pp) | 95% CI (pp) | p |
+|---|---|---|---|---|---|
+| ***vs SnapCalorie, 128 meals*** | | | | | |
+| Protein | 41.48% | 34.43% | −7.05 | [−18.09, 4.74] | 0.23339 |
+| Lipids | 57.69% | **25.52%** | −32.17 | [−45.63, −18.18] | < 0.0001 |
+| Energy | 37.97% | **19.95%** | −18.02 | [−24.90, −11.32] | < 0.0001 |
+| Carbohydrates | 31.25% | **19.66%** | −11.59 | [−17.35, −6.08] | < 0.0001 |
+| ***vs Cal AI, 34 meals*** | | | | | |
+| Protein | 84.36% | **41.42%** | −42.95 | [−62.64, −23.44] | 0.00021 |
+| Lipids | 102.48% | **16.14%** | −86.33 | [−103.95, −69.56] | < 0.0001 |
+| Energy | 75.36% | **37.56%** | −37.80 | [−53.72, −22.42] | < 0.0001 |
+| Carbohydrates | 54.86% | 56.87% | +2.02 | [−21.85, 25.22] | 0.87044 |
+
+Mean absolute error per meal (Appendix Table A1):
+
+| Nutrient | VizWeight | Other app | Mean difference | 95% CI | p |
+|---|---|---|---|---|---|
+| ***vs SnapCalorie, 128 meals*** | | | | | |
+| Protein (g) | 2.58 | 3.11 | −0.53 | [−1.36, 0.35] | 0.23339 |
+| Lipids (g) | **2.45** | 5.54 | −3.09 | [−4.46, −1.68] | < 0.0001 |
+| Energy (kcal) | **63.56** | 120.97 | −57.41 | [−79.46, −35.72] | < 0.0001 |
+| Carbohydrates (g) | **10.52** | 16.71 | −6.20 | [−9.17, −3.24] | < 0.0001 |
+| ***vs Cal AI, 34 meals*** | | | | | |
+| Protein (g) | **3.80** | 7.73 | −3.94 | [−6.05, −2.01] | 0.00021 |
+| Lipids (g) | **1.73** | 10.96 | −9.23 | [−11.20, −7.32] | < 0.0001 |
+| Energy (kcal) | **98.87** | 198.37 | −99.50 | [−140.85, −58.99] | < 0.0001 |
+| Carbohydrates (g) | 18.74 | 18.08 | +0.67 | [−7.15, 8.36] | 0.87044 |
+
+Aggregate APE by number of items (Appendix Table A2; no significance tests at this level):
+
+| Meals | Method | Protein | Lipids | Energy | Carbohydrates |
+|---|---|---|---|---|---|
+| Two items (n = 40) | VizWeight | 29.57% | 46.97% | 20.33% | 15.29% |
+| | SnapCalorie | 33.92% | 27.76% | 20.88% | 23.06% |
+| Three items (n = 88) | VizWeight | 35.52% | 19.70% | 19.83% | 21.19% |
+| | SnapCalorie | 43.17% | 65.83% | 43.15% | 34.12% |
+| Three items with Cal AI (n = 34) | VizWeight | 41.42% | 16.14% | 37.56% | 56.87% |
+| | SnapCalorie | 71.71% | 110.71% | 89.04% | 78.72% |
+| | Cal AI | 84.36% | 102.48% | 75.36% | 54.86% |
+
+The other 54 three-item meals (no Cal AI) came to 31.63 / 21.84 / 12.73 / 11.08% for VizWeight and 24.32 / 38.75 / 24.76 / 21.47% for SnapCalorie (protein / lipids / energy / carbohydrates). Appendix Tables A3–A5 list every meal's predicted totals and APE.
+
+Read plainly: against SnapCalorie, weighed VizWeight is significantly more accurate for **lipids, energy and carbohydrates** on both metrics, and protein is not significantly different. Against Cal AI it is significantly more accurate for **protein, lipids and energy**, and carbohydrates is not (Cal AI's aggregate error was slightly lower). On the 40 two-item meals VizWeight's lipid error was higher than SnapCalorie's.
+
+**Photo Only is not in these tables.** The paper says the photo-only variant had much larger errors than the weighed version, and larger than SnapCalorie's, which is why it proposes the weighed version. The current draft reports no photo-only numbers to back that (it cites Table A1, which has no photo-only column), and the sentence sits in a section the draft marks "Maybe to be deleted"; a with- versus without-weighing comparison on the same 128 meals is drafted but commented out.
+
+### Pilot sessions (Jul–Sep 2026, historical)
+
+This section and its two subsections cover the internal sessions and audits that came before the paper study. The fusion constants were tuned on the July–August sessions, so the paper treats them as a training set separate from its test meals. They were scored differently — per food in grams and per plate in calories, against SnapCalorie only — on older builds. Do not quote them as product accuracy.
+
 Protocol: every food weighed individually on a gram scale before plating; the same plate measured with each app mode and with SnapCalorie (commercial baseline). Grams scored per food vs the scale; calories per plate vs Σ actual grams × (1 − SR-28 refuse) × hand-verified USDA rows. Raw data, extracted CSVs, and analysis workbooks live in `validation_data/`, which is kept locally and is not in the repository.
 
-Current canonical workbooks (all dated 08/21):
+Pilot workbooks (all dated 08/21):
 
 | Workbook | Question it answers |
 |---|---|
-| `082126_newest_build_viznutrition_data.xlsx` | **End-to-end product accuracy** — every session rescored on the current build. Quote this one. |
+| `082126_newest_build_viznutrition_data.xlsx` | End-to-end accuracy — the three top + 45° sessions (07/31, 08/07, 08/14) rescored on the August 2026 build. |
 | `082126_combined_viznutrition_data.xlsx` | As-run: each session scored on the build it actually ran. |
 | `082126_same_foodcodes_viznutrition_data.xlsx` | Portion estimation in isolation, with nutrition-row choice held fixed. |
 | `082126_ALL_paired_tests_mean_median_P10_P90_sign.xlsx` | Paired significance tests over all three of the above. |
 
 Every cell below is **median (P10, P90) of the absolute percentage error** — the 10th-to-90th span is an 80% interval on the *errors*, not a confidence interval on the median. The mean was dropped because plates with sub-gram actuals (one plate has 0.385 g of carbohydrate) let a single row dominate it.
 
-Newest-build scoring, 07/31 + 08/07 + 08/14, 17 plates / 40 foods per arm:
+August-build scoring, 07/31 + 08/07 + 08/14, 17 plates / 40 foods per arm:
 
 | Mode | grams (per food) | within ±25% | plate calories |
 |---|---|---|---|
@@ -308,17 +382,17 @@ Paired significance (two-sided paired-swap permutation over meals, plus an exact
 | Calories: Photo + Weight vs Photo Only | 0.0043 | 15 / 2 / 0 | 0.0023 |
 | Calories: Photo Only vs SnapCalorie | 0.29 | 9 / 8 / 0 | 1.00 |
 
-Read plainly: **both app modes beat SnapCalorie on per-food grams, significantly.** On plate calories the scale-anchored mode is clearly ahead of photo-only, and ahead of SnapCalorie on the permutation test but not on the sign test (n = 17); **photo-only and SnapCalorie are indistinguishable on plate calories.**
+Read plainly, for this pilot only: both app modes beat SnapCalorie on per-food grams, significantly. On plate calories the scale-anchored mode is clearly ahead of photo-only, and ahead of SnapCalorie on the permutation test but not on the sign test (n = 17); photo-only and SnapCalorie are indistinguishable on plate calories. The paper states, without numbers, that photo-only errors are larger than SnapCalorie's. On plate calories this pilot points the same way (median 26.5% vs 18.3%) but is not significant at n = 17; only on per-food grams, which the paper does not score, does photo-only beat SnapCalorie here.
 
 Do not quote the fat column from these workbooks. 5 of the 17 plates have under 1 g of actual fat and 12 of the 51 fat rows sit at exactly −100% because the app reported whole grams and read 0 g, so the fat median measures how often a method zeroes out a sub-gram plate rather than portion accuracy. The whole-gram truncation has since been removed (macros are carried and displayed to 0.1 g), but **these workbooks were scored before that change** — the fat column will only become quotable after a rescore.
 
 Other known limits:
 - Identification wording is the largest uncontrolled error source (a "raw white egg" naming draw once matched the egg-*white* nutrition row, 45 vs 143 kcal/100 g).
 - Contested reference rows move plate-calorie scores regardless of the app: bone-in lamb scored lean-only (~232 kcal/100 g) vs lean+fat (341) is a ~316 kcal swing on one rack; the 08/14 avocado ground truth is disputed (stated 258.6 g, two independent tare reconciliations imply ~210 g); brie's serving size was assumed 1 oz = 28 g, worth ±6.7% on every brie value.
-- 07/31 and 08/07 results in the newest-build workbook are an **offline replay** of the current algorithm from recorded session outputs; only 08/14 was captured live on it.
-- The local `overleaf_paper/` draft (not in the repository) is still built against the July-only workbook (pre-fix code) and its numbers do not match anything above. `scripts/simulate_photoonly_fusion.py` also defaults to that same July workbook, and it substitutes SnapCalorie per-item grams as a proxy for the Gemini portion estimate — the LLM leg of the fusion has never been validated offline against real LLM output.
+- In the newest-build workbook, the 07/31 and 08/07 Photo + Weight rows are an **offline replay** of the August 2026 H2 split from recorded session outputs; their photo-only and SnapCalorie rows are as run, and only 08/14 was captured live on that build.
+- The local `overleaf_paper/` draft (not in the repository) is an obsolete July draft, built against the July-only workbook (pre-fix code); its numbers match nothing here. The current manuscript is the one described under [Paper](#paper). `scripts/simulate_photoonly_fusion.py` also defaults to that same July workbook. Its 07/24 replay uses SnapCalorie per-item grams in place of the Gemini portion estimate, and its 07/17-style check is a Monte Carlo with simulated log-normal LLM error; its 07/31 replay (`session_0731`, which `PhotoOnlyFusion.swift:128-131` cites) uses recorded live Gemini grams for every meal except one, which uses SnapCalorie grams.
 
-### Volume-bias audit (2026-09-18)
+#### Volume-bias audit (2026-09-18, pilot data)
 
 No validation session ever measured volume, so the only handle on the LiDAR estimator is *implied density* — actual grams ÷ the app's volume — compared with the density prior the app actually multiplied by. `scripts/audit_volume_bias.py` (kept locally with its workbook inputs and the three `audit_volume_bias_091826*.md` archives under `validation_data/`; none of them are in the repository) replays the app's density matcher over the workbooks, computes `ratio = actual ÷ (V × ρ_prior)` per row, and scores it on the **per-row geometric mean** (the per-item mean is printed beside it as a companion): *fine* only if the geo-mean is within [0.85, 1.15] overall and for every date × arm group with n ≥ 3, median |ratio − 1| < 25%, physically impossible implied densities (> 1.4 or < 0.1 g/cm³) < 5%, and every size bucket also within the band; *biased* otherwise. Only rows whose prior is credible (a head-noun-hit curated/FAO match naming the same food, literature, or a same-date app-implied value) enter the verdict table. As measured on 2026-09-18 (`validation_data/audit_volume_bias_091826.md`, Table 2):
 
@@ -330,9 +404,9 @@ No validation session ever measured volume, so the only handle on the LiDAR esti
 
 Table 1 of the same archive is a separate finding: 27 of the 52 distinct rows got their prior from a *modifier-only* curated match, 21 of them `raw kiwi fruit` (0.97) through the bare token "raw" — see [Known gaps](#known-gaps). No estimator has been changed on the strength of this; the archives are the record, and ALGORITHM.md §2.7 gives a known-object calibration protocol to attribute the bias to a mechanism.
 
-### Google-sheet dataset (2026-09-18)
+#### Google-sheet dataset (2026-09-18, pre-paper)
 
-A newer 25-plate dataset (three items per plate, both app modes plus a commercial baseline; no volume column) is what motivated serving anchoring. Sheets: [dataset](https://docs.google.com/spreadsheets/d/1z3UL0-eTRGZnL1EB08I6qRLVTCqI4vD4_GvLc6Iw_Ak) and [overleaf table](https://docs.google.com/spreadsheets/d/1JqFbWnKhuTI8GRBl_VNBnh-lyT5q56QpSlmap-QnBs0); local copies `validation_data/091826_google_sheet_dataset.xlsx` / `validation_data/091826_google_sheet_overleaf_table.xlsx` (untracked, like the other workbooks). Per-item gram error, packaged bakery items (bread, bagel, muffin, mini muffins — all countable label servings) against fruit:
+A 25-plate dataset, newer than the sessions above but older than the paper study, (three items per plate, both app modes plus a commercial baseline; no volume column) is what motivated serving anchoring. Sheets: [dataset](https://docs.google.com/spreadsheets/d/1z3UL0-eTRGZnL1EB08I6qRLVTCqI4vD4_GvLc6Iw_Ak) and [overleaf table](https://docs.google.com/spreadsheets/d/1JqFbWnKhuTI8GRBl_VNBnh-lyT5q56QpSlmap-QnBs0); local copies `validation_data/091826_google_sheet_dataset.xlsx` / `validation_data/091826_google_sheet_overleaf_table.xlsx` (untracked, like the other workbooks). Per-item gram error, packaged bakery items (bread, bagel, muffin, mini muffins — all countable label servings) against fruit:
 
 | Mode | Class | n | mean APE | median APE | signed |
 |---|---|---|---|---|---|
@@ -341,19 +415,19 @@ A newer 25-plate dataset (three items per plate, both app modes plus a commercia
 | With Weight | bakery | 32 | **28.9%** | 14.7% | +21.2% |
 | With Weight | fruit | 43 | 14.4% | 12.3% | −2.8% |
 
-Worst rows: a chocolate-chip muffin at 1088 g against 132 g, bread at 146 g against 52, a bagel at 185 g against 91. Serving anchoring targets a no-scale bakery mean APE ≤ 20% and weighted ≤ 15% on this dataset; **that replay has not been run on device yet**, so the numbers above are the pre-anchoring baseline. On the weighed arm a counted label item is now held at exactly its count and the other foods share the rest of the scale reading, so a miscount moves the fruit beside it gram for gram: the replay has to score the fruit rows on mixed plates, not only the bakery rows. Weighed plates with no counted label item compute exactly as before.
+Worst rows: a chocolate-chip muffin at 1088 g against 132 g, bread at 146 g against 52, a bagel at 185 g against 91. Serving anchoring targets a no-scale bakery mean APE ≤ 20% and weighted ≤ 15% on this dataset; **no replay against these targets is recorded here** (the paper's 128-meal study includes counted packaged foods but gives no per-class breakdown), so the numbers above are the pre-anchoring baseline. On the weighed arm a counted label item is now held at exactly its count and the other foods share the rest of the scale reading, so a miscount moves the fruit beside it gram for gram: the replay has to score the fruit rows on mixed plates, not only the bakery rows. Weighed plates with no counted label item compute exactly as before.
 
 ## Known gaps
 
-- The photo-only support-base correction is a **no-op for every food routed to `ConvexHullBySlices`**: that estimator integrates from the cloud's own floor and takes no base plane, so the corrected and uncorrected volumes are identical and the slab clamp collapses to the identity. `chbs` covers anything the identifier flags `is_granular`, every curated row hand-tagged `chbs` — rice, grains, leafy salad — and the generic fallback. The `density < 0.6` rule is not the general routing rule: it only synthesises an `algorithm` for densities derived from a bare number (`DensityDatabaseService.makeEntry`, used for the FAO/INFOODS, Aqua-Calc and USDA tiers). The curated `FoodDensityDatabase.json` tags each row by hand, and those tags cut across 0.6 in both directions — 12 of its 15 `chbs` rows sit at or above it (rice 0.73, pasta 0.78, corn 0.85, "mixed dish" 0.90, shrimp 1.04), while `bread slice` (0.33) and `cake` (0.55) are `voxel`. The catch-all `fallbackEntry` is also `chbs`, at 0.90, so any food that misses all four density tiers gets the no-op too.
-- **The curated density tier collides on modifier words — not fixed.** `DensityDatabaseService.match` has no head-noun requirement, so "Raw <anything not curated>" scores 1 on the bare token "raw" and takes `raw kiwi fruit` (0.97, the longest tied term): 27 of the 52 distinct rows in the volume audit got a modifier-only prior that way, 21 of them the kiwi. By the same route any uncurated "Steamed X" lands on `broccoli cooked` 0.62 (alias "steamed broccoli" beats "steamed rice" on length) and any uncurated "Fried X" on `egg cooked` 1.03 (alias "fried egg"); the hit also silences the FAO tier. Requiring a head-noun hit on tier 1 changes weighted-plate splits, so it needs a validation replay before it ships.
+- The support-base correction is a **no-op for any food that reaches `ConvexHullBySlices`**: that estimator integrates from the cloud's own floor and takes no base plane, so the corrected and uncorrected volumes are identical and the slab clamp collapses to the identity. In the shipping modes few foods get there, because `TopSideVolume` runs first for every food whenever a base plane exists; a food falls through to `chbs` only when TopSide returns ≤ 0.5 cm³, the mesh reads ≤ 0.5 cm³ or has fewer than 150 triangles, *and* the food is flagged `is_granular` or its density row is tagged `chbs` — rice, grains, leafy salad, and the salad, rice/grain and catch-all fallbacks. The `density < 0.6` rule is not the general routing rule: it only synthesises an `algorithm` for densities derived from a bare number (`DensityDatabaseService.makeEntry`, used for the FAO/INFOODS, Aqua-Calc and USDA tiers). The curated `FoodDensityDatabase.json` tags each row by hand, and those tags cut across 0.6 in both directions — 12 of its 15 `chbs` rows sit at or above it (rice 0.73, pasta 0.78, corn 0.85, "mixed dish" 0.90, shrimp 1.04), while `bread slice` (0.33) and `cake` (0.55) are `voxel`. The catch-all `fallbackEntry` is also `chbs`, at 0.90, so a food that misses all four density tiers is eligible for the no-op too, unless its name hits the soup or meat/fish fallback, which are `voxel`.
+- **The curated density tier collides on modifier words — not fixed.** `DensityDatabaseService.match` has no head-noun requirement, so "Raw <anything not curated>" scores 1 on the bare token "raw" and takes `raw kiwi fruit` (0.97, the longest tied term): 27 of the 52 distinct rows in the volume audit got a modifier-only prior that way, 21 of them the kiwi. By the same route any uncurated "Steamed X" lands on `broccoli cooked` 0.62 (alias "steamed broccoli" beats "steamed rice" on length) and any uncurated "Fried X" on `egg cooked` 1.03 (alias "fried egg"); the hit also silences the FAO tier. Requiring a head-noun hit on tier 1 changes weighted-plate splits, so it needs a validation replay before it ships. The paper's Methods state the rule this tier breaks ("A match must name the food itself"); see [Paper vs code](#paper-vs-code).
 - **A barcode rescue keeps the discarded label's serving size — not fixed.** When a panel is unreadable and a passively-scanned barcode supplies the nutrition instead, `NutritionLabelService.merge` sets `servingSize: serving ?? b.serving` in both rescue branches, so the OCR'd serving wins over the database row's own and scales numbers it never came from. The fix is `b.serving ?? serving`, but it moves `anchorServing` and therefore mass, so it needs a validation replay before it ships; the review sheet flags the mismatch with a badge meanwhile.
 - The piece count behind serving anchoring is an LLM estimate. It is only flagged — "Piece count looks off — check the pieces stepper" when it disagrees with **both** the geometry and the portion estimate by more than 2.5× — never rejected, and with the portion call failed there is only one reference, so it is never flagged at all. On a weighed plate a counted food is held at exactly its count, so a miscount moves every other food on the plate gram for gram (they share what the count leaves), and there is no tolerance: counted grams even 1 g over the scale reading send the other foods to 0 g, with the warning only on the counted rows. Anything weighed that is not food — packaging on the plate at the first weigh-in and gone at the second — likewise lands on the uncounted foods.
 - Only a serving in whole pieces or a volume measure can anchor: an ounce-only serving ("2 oz", "1 bar" at 1 oz) derives no density and counts nothing, a serving printed in ml never derives a density (the ratio would be circular), and duplicate copies of one food on a plate never anchor. On a weighed plate only a *counted* countable serving holds a food: a volume-type serving only swaps the density (and one scanned on the results screen does not re-weight the split — the badge says to rescan the plate), a failed after scan holds nothing, and a plate whose only food is a counted label item takes the scale reading whatever the count. A results-screen re-split prints a fresh `[Split]` line but no new `[Mass]`/`[Plate]` lines.
 - Every plate now prints one `[Mass]` line per food and one `[Plate]` line to the console (`MassLog`) — diagnostics only, but noisy in a tethered log.
 - `FoodComponentResult.volumeCM3PhotoOnly` is documented as "0 when no correction was computed", but volumes are floored to 0.1 cm³ upstream, so the `> 0 ? … : …` fallbacks around it are unreachable.
 - `HeightMapVolume`'s header comment says the ellipsoid fit is used as a *floor* ("we take the larger of the two estimates"); the code hard-replaces the height-map value when the shape gates pass.
-- Only `FoodMatchService` (12 s) and `GeminiClient` (45 s default, 30 s from `WebNutritionSearchService`) set a request timeout. `FoodIdentificationService`, `PortionEstimationService`, `NutritionService` and `DensityDatabaseService` all use `URLSession.shared`'s 60 s default, and the two Gemini ones among them retry once, so a hung identify call can block a scan for roughly two minutes.
+- Only `FoodMatchService` (12 s) and `GeminiClient` (45 s default, 30 s from `WebNutritionSearchService`, 15 s from `PieceCountService`) set a request timeout. `FoodIdentificationService`, `PortionEstimationService`, `NutritionService` and `DensityDatabaseService` all use `URLSession.shared`'s 60 s default, and the two Gemini ones among them retry once, so a hung identify call can block a scan for roughly two minutes.
 - That 12 s adjudication timeout is also **shorter than the model's typical latency** (gemini-3.6-flash with `thinkingLevel: "low"` measured at 1.8–35 s on identical requests), so the LLM row adjudication silently loses to the deterministic token pick on most calls. The token pick is sometimes badly wrong where adjudication would have corrected it — measured picks include "Apple, candied" (300 kcal/100 g) for `apple` and "Beverages, carbonated, orange" for `orange`.
 - `NutritionService` caches per process and has no retry, so one transient USDA 5xx pins a CoFID row or a flagged estimate for the rest of the session.
 - No CI. `DensityLookupTests.testAllCasesCoverFourModes` still asserts four `ScanQuality` cases, and nothing tests the list of modes actually offered.
@@ -365,6 +439,33 @@ Worst rows: a chocolate-chip muffin at 1088 g against 132 g, bread at 146 g agai
 - Serving equivalents depend on free-text household servings — `householdServingFullText` is whatever the manufacturer typed ("3 COOKIES", "1 PACKAGE (2 BARS)", "1/4 cup dry"). Text the parser cannot read, or a serving with no metric mass, drops the caption back to plain grams and servings — and a serving that is neither whole pieces nor a volume measure anchors nothing.
 - `scripts/` and `validation_data/` are not in the repository. That covers `simulate_photoonly_fusion.py`, the workbook builders, the paired-test scripts, the three `convert_*.py` dataset converters, `audit_volume_bias.py` and the audit's workbooks and archives. A fresh clone therefore cannot regenerate the golden vectors or the bundled datasets, and cannot re-run the audit.
 - The app icon declares only the universal (light) appearance; iOS 18+ derives the dark and tinted variants automatically, and the black background makes the tinted derivation muddy.
+- The weight card in the shipping flow is the single-meal flow's `WeightEntryCard`, and its caption still reads "Place all food on scale. Tare the plate first, then weigh your food…" (`WeightInputView.swift:145`). That contradicts the two-weighing protocol, where the plate must not be tared so that it cancels; on a tared plate the empty-plate reading would be 0 g, which the weigh-in will not accept.
+- Three code comments are stale about which paths read the support-base volume and the portion estimate: `MealAnalyzer.swift:110-112` says weighted flows never read `photoVolumes`, `ConsumedViewModel.swift:734-737` (`volumeSelector`) says weighted flows keep the legacy volume, and `PortionEstimationService.swift:29-33` says the service is called only from `ResultsViewModel.calculateWithoutWeight`. All three feed the weighed H2 split in `ConsumedViewModel` (step 4).
+
+### Limitations reported in the paper
+
+- When the segmentation cannot tell food items apart, the app can fail to produce an estimate. When one food partly hides another during the scan, it still produces one, but the incomplete view can cost accuracy.
+- The diner has to choose among food labels, and USDA often holds several entries for one name (hamburgers with different toppings, for example).
+- The weighed workflow asks more of the diner than a single photo does: separate the foods, leave plate visible, confirm the labels and record two scale readings.
+- The Nov 26 revision of the draft adds three more: lidar often sees through clear liquids and glass; a deep bowl's walls hide part of the food and the surface under it; and a thin layer such as a sauce is only a few millimetres tall, so its volume is unreliable.
+
+### Paper vs code
+
+The draft describes a few things differently from what the code does. The code is what this README documents.
+
+| Topic | Draft says | Code does |
+|---|---|---|
+| Scan start | The first tap starts the scan | Depth accumulates from when the scan screen opens; tap ① stores the overhead photo |
+| Pose bands | Overhead within ~26° of vertical; angled view 37°–55° below horizontal | Those are `keyframeBands`, which only govern the passive photo refresh. The buttons unlock at ≥ 48.6° below horizontal (①) and at 26.7°–61.6° with 15,000 points (②) |
+| Sweep length | 1.5–5 s, and "the app can accommodate any time in that range" | No timer and no duration check |
+| Phone distance | 20–60 cm | Neither shown nor checked; only the 5–80 cm depth clip |
+| The minute before eating | Mostly the confirmation tap plus network round trips for identification, portion estimation and nutrition lookup | Only identification runs automatically before eating; portion estimates and nutrition lookups run in `compute()` after the last weigh-in |
+| Shape factor | The prose defines φ per slice; Algorithm 3 measures one φ from the food's points, with no clamp | One φ per food, as in Algorithm 3, point-weighted over the slices and clamped to 0.5–1 |
+| Support surface | Ring of plate points, as part of the weighed system | The ring-based volume feeds the weighed fusion split; leftover plates and the fallbacks use the global-base volume |
+| Density match | "A match must name the food itself" | True for nutrition-row ranking and the FAO/INFOODS, Aqua-Calc and USDA density tiers; only the curated tier has no head-noun requirement |
+| Gemini's role | Used "for only two things": naming the foods and a second weight guess | Also USDA row adjudication, Nutrition Facts reading, the web-search fallback and piece counting (the draft's own Methods mention adjudication and counting) |
+| What splits the scale reading | Section 3: "the lidar-derived food volumes"; Section 4.1's worked example: "the estimated relative food volumes" | On a finished plate, the fused estimates E (support-base volume × density combined with the Gemini guess). On a leftover plate, (volume before − volume after) × density, as in the Methods' Example 2. Plain V × ρ when no food has a portion estimate. A counted label food is held at pieces × grams per piece |
+| Label density | ½ cup (55 g) → 0.47 g/cm³ | 55 g ÷ 118.3 mL = 0.465, displayed as 0.46 |
 
 ## Project layout
 
@@ -405,7 +506,8 @@ VizWeightTests/     390 tests across 15 files — 219 pre-brand, plus BrandedFoo
 scripts/, validation_data/, video/, overleaf_paper/
                     Local only (gitignored, not in the repository): dataset
                     converters and analysis scripts, ground-truth validation
-                    sessions, the demo video, the paper draft
+                    sessions, the demo video, an obsolete July paper draft
+                    (the current manuscript is not in the repository; see Paper)
 ALGORITHM.md        The algorithm reference: worked plate, every formula with file:line,
                     constants, data sources, known limitations, calibration protocol
 ```
