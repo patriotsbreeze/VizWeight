@@ -30,7 +30,7 @@ export const SceneClose: React.FC = () => {
       >
         <div style={{ fontSize: 130 }}>🍽️</div>
         <div style={{ marginTop: 24, fontFamily: font, fontSize: 88, fontWeight: 800, color: colors.text, letterSpacing: -1, whiteSpace: "nowrap" }}>
-          Viz<span style={{ color: colors.green }}>Nutrition</span>
+          Viz<span style={{ color: colors.green }}>Weight</span>
         </div>
       </div>
 

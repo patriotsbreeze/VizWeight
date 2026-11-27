@@ -428,9 +428,13 @@ PROVENANCE_FILES = [CURATED_JSON, FAO_JSON, MATCHER_SWIFT]
 
 
 def git_last_commit_date(path):
-    """(YYYY-MM-DD of the last commit touching path or None, has uncommitted changes)."""
+    """(YYYY-MM-DD of the last commit changing path's content or None, has uncommitted changes).
+
+    --follow tracks the file across the 2026-11-26 VizNutrition3/ -> VizWeight/ move,
+    and --diff-filter=AM skips pure-rename commits, so the date is the last real edit."""
     try:
-        log = subprocess.run(["git", "log", "-1", "--format=%cs", "--", str(path)],
+        log = subprocess.run(["git", "log", "-1", "--follow", "--diff-filter=AM", "--format=%cs",
+                              "--", str(path)],
                              cwd=REPO, capture_output=True, text=True, timeout=15)
         status = subprocess.run(["git", "status", "--porcelain", "--", str(path)],
                                 cwd=REPO, capture_output=True, text=True, timeout=15)

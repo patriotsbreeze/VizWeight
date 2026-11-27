@@ -397,7 +397,7 @@ VizWeight/
 │                   FoodConfirmView, BrandedProductPickerView and SourceCaption
 │                   live here and are used by the shipping flow)
 └── Resources/      Bundled density/nutrition datasets, Metal shaders
-VizWeightTests/ 390 tests across 15 files — 219 pre-brand, plus BrandedFoodTests (19),
+VizWeightTests/     390 tests across 15 files — 219 pre-brand, plus BrandedFoodTests (19),
                     FoodResolutionTests (87), NutritionLabelParsingTests (56) and
                     WebNutritionSearchTests (9); golden-vector pins for fusion/allocation,
                     ALGORITHM.md's worked plate (AlgorithmDocWorkedExampleTests) and
