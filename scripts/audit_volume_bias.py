@@ -62,7 +62,7 @@ PRIOR PER ROW (first hit wins; the source is recorded on every row)
                    output, not inferred by the port -- and the report repeats the verdict
                    without them. Within the bound the port's prior is kept, marked confirmed.
   (3) curated      faithful port of DensityDatabaseService.match over
-                   VizNutrition3/Resources/FoodDensityDatabase.json (54 entries + aliases):
+                   VizWeight/Resources/FoodDensityDatabase.json (54 entries + aliases):
                    exact-name shortcut; tokenise on non-alphanumerics; head noun = last token
                    that is not a state word (raw/fresh/cooked/steamed/grilled/fried/roasted/
                    boiled/baked/sliced/diced/chopped/whole/peeled); score = 100 x headHit +
@@ -160,9 +160,9 @@ except ImportError:  # pragma: no cover
 REPO = Path(__file__).resolve().parent.parent
 DEFAULT_WORKBOOK = REPO / "validation_data" / "082126_newest_build_viznutrition_data.xlsx"
 ALL_SESSIONS_WORKBOOK = REPO / "validation_data" / "081426_combined_viznutrition_data.xlsx"
-CURATED_JSON = REPO / "VizNutrition3" / "Resources" / "FoodDensityDatabase.json"
-FAO_JSON = REPO / "VizNutrition3" / "Resources" / "FAODensityDatabase.json"
-MATCHER_SWIFT = REPO / "VizNutrition3" / "Services" / "DensityDatabaseService.swift"
+CURATED_JSON = REPO / "VizWeight" / "Resources" / "FoodDensityDatabase.json"
+FAO_JSON = REPO / "VizWeight" / "Resources" / "FAODensityDatabase.json"
+MATCHER_SWIFT = REPO / "VizWeight" / "Services" / "DensityDatabaseService.swift"
 HARNESS_PY = REPO / "scripts" / "simulate_photoonly_fusion.py"
 SHEET = "Measurements"
 
@@ -428,9 +428,13 @@ PROVENANCE_FILES = [CURATED_JSON, FAO_JSON, MATCHER_SWIFT]
 
 
 def git_last_commit_date(path):
-    """(YYYY-MM-DD of the last commit touching path or None, has uncommitted changes)."""
+    """(YYYY-MM-DD of the last commit changing path's content or None, has uncommitted changes).
+
+    --follow tracks the file across the 2026-11-26 VizNutrition3/ -> VizWeight/ move,
+    and --diff-filter=AM skips pure-rename commits, so the date is the last real edit."""
     try:
-        log = subprocess.run(["git", "log", "-1", "--format=%cs", "--", str(path)],
+        log = subprocess.run(["git", "log", "-1", "--follow", "--diff-filter=AM", "--format=%cs",
+                              "--", str(path)],
                              cwd=REPO, capture_output=True, text=True, timeout=15)
         status = subprocess.run(["git", "status", "--porcelain", "--", str(path)],
                                 cwd=REPO, capture_output=True, text=True, timeout=15)

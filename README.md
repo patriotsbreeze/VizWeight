@@ -1,4 +1,4 @@
-# VizNutrition3
+# VizWeight
 
 An iOS app that estimates the calories and macros of a meal by **3D-scanning it with the iPhone's LiDAR sensor**. It measures each food's volume from a guided depth scan, identifies the foods with a vision model, converts volume → mass with a food-density database fused with an LLM portion estimate (optionally anchored by a kitchen-scale weight), and looks up nutrition from USDA FoodData Central (generic and Branded Foods), a scanned Nutrition Facts label, a grounded web search, or the bundled CoFID data, with inedible-part (refuse) correction. Each food's portion can then be corrected on a slider before the meal is saved.
 
@@ -25,13 +25,13 @@ Validated against per-food gram-scale ground truth across five weighed sessions 
 
 ## Setup
 
-1. **Clone the repo** and open `VizNutrition3.xcodeproj` in Xcode. The checked-in project file is the source of truth.
+1. **Clone the repo** and open `VizWeight.xcodeproj` in Xcode. The checked-in project file is the source of truth.
 
-   > ⚠️ Do **not** run `xcodegen generate`. `project.yml` only describes the app target; regenerating the project drops the hand-maintained `VizNutrition3Tests` target from the project file.
+   > ⚠️ Do **not** run `xcodegen generate`. `project.yml` only describes the app target; regenerating the project drops the hand-maintained `VizWeightTests` target from the project file.
 
    Adding a Swift file means four hand edits to `project.pbxproj` — a `PBXFileReference`, a `PBXBuildFile`, a `children` entry in the right group, and a line in the target's `PBXSourcesBuildPhase` — or adding it through Xcode's File ▸ Add Files, which does the same. A file that is only on disk compiles nowhere and fails silently.
 
-2. **Create the API config.** The file `VizNutrition3/Config/APIConfig.swift` is gitignored (it holds secrets) and must be created by hand. These are exactly the fields the code reads:
+2. **Create the API config.** The file `VizWeight/Config/APIConfig.swift` is gitignored (it holds secrets) and must be created by hand. These are exactly the fields the code reads:
 
    ```swift
    import Foundation
@@ -67,20 +67,20 @@ Validated against per-food gram-scale ground truth across five weighed sessions 
 ### Running tests
 
 ```bash
-xcodebuild test -project VizNutrition3.xcodeproj -scheme VizNutrition3 -destination 'platform=iOS Simulator,name=iPhone 17 Pro'
+xcodebuild test -project VizWeight.xcodeproj -scheme VizWeight -destination 'platform=iOS Simulator,name=iPhone 17 Pro'
 ```
 
-The tests exercise pure geometry/logic only — no networking, no ARKit, no UI — with one opt-in exception (below). The bundle is **not** a standalone logic bundle: it sets `TEST_HOST`/`BUNDLE_LOADER` against `VizNutrition3.app`, so the simulator has to launch the host app for the suite to run. It also does `@testable import VizNutrition3`, so a missing `APIConfig.swift` fails the test build too.
+The tests exercise pure geometry/logic only — no networking, no ARKit, no UI — with one opt-in exception (below). The bundle is **not** a standalone logic bundle: it sets `TEST_HOST`/`BUNDLE_LOADER` against `VizWeight.app`, so the simulator has to launch the host app for the suite to run. It also does `@testable import VizWeight`, so a missing `APIConfig.swift` fails the test build too.
 
 The exception is `PipelineScoringTests`, which scores the **real** name + grams → calories conversion (live USDA search, Gemini row adjudication, CoFID tier, SR-28 refuse, tenths-grid scaling) against the 20-meal-pair validation workbook, holding grams fixed so only nutrition-row choice and refuse contribute error. It is networked and non-deterministic, so it self-skips unless explicitly requested:
 
 ```bash
-RUN_SCORING=1 xcodebuild test -project VizNutrition3.xcodeproj -scheme VizNutrition3 -only-testing:VizNutrition3Tests/PipelineScoringTests -destination 'platform=iOS Simulator,name=iPhone 17 Pro' CODE_SIGN_IDENTITY=-
+RUN_SCORING=1 xcodebuild test -project VizWeight.xcodeproj -scheme VizWeight -only-testing:VizWeightTests/PipelineScoringTests -destination 'platform=iOS Simulator,name=iPhone 17 Pro' CODE_SIGN_IDENTITY=-
 ```
 
 Note that Gemini row adjudication frequently exceeds `FoodMatchService`'s 12 s timeout (the model routinely takes 23–35 s), in which case the deterministic token pick is silently kept — reruns can resolve the same food to different rows (observed: "Apple, candied" instead of "Apple, raw").
 
-If the simulator refuses to launch the app with a "Security policy issue" / `RequestDenied`, the CLI build came out unsigned (no matching signing identity for the project's team) — append `CODE_SIGN_IDENTITY=-` to the command for an ad-hoc signature, and wipe `~/Library/Developer/Xcode/DerivedData/VizNutrition3-*` first if an older unsigned product lingers.
+If the simulator refuses to launch the app with a "Security policy issue" / `RequestDenied`, the CLI build came out unsigned (no matching signing identity for the project's team) — append `CODE_SIGN_IDENTITY=-` to the command for an ad-hoc signature, and wipe `~/Library/Developer/Xcode/DerivedData/VizWeight-*` first if an older unsigned product lingers.
 
 ## Distribution (TestFlight)
 
@@ -108,9 +108,9 @@ ISSUER=<your issuer id>
 
 # 1. Archive. Signs with Apple Development -- that is expected; the archive is
 #    only a container and exportArchive re-signs it for distribution.
-xcodebuild -project VizNutrition3.xcodeproj -scheme VizNutrition3 \
+xcodebuild -project VizWeight.xcodeproj -scheme VizWeight \
   -configuration Release -destination 'generic/platform=iOS' \
-  -archivePath build/VizNutrition3.xcarchive \
+  -archivePath build/VizWeight.xcarchive \
   -allowProvisioningUpdates \
   -authenticationKeyPath ~/.appstoreconnect/private_keys/AuthKey_$KEY_ID.p8 \
   -authenticationKeyID $KEY_ID -authenticationKeyIssuerID $ISSUER \
@@ -118,7 +118,7 @@ xcodebuild -project VizNutrition3.xcodeproj -scheme VizNutrition3 \
 
 # 2. Export. This is the step that needs the distribution cert + App Store
 #    profile, and the step that creates them if they are missing.
-xcodebuild -exportArchive -archivePath build/VizNutrition3.xcarchive \
+xcodebuild -exportArchive -archivePath build/VizWeight.xcarchive \
   -exportOptionsPlist ExportOptions.plist -exportPath build/export \
   -allowProvisioningUpdates \
   -authenticationKeyPath ~/.appstoreconnect/private_keys/AuthKey_$KEY_ID.p8 \
@@ -126,9 +126,9 @@ xcodebuild -exportArchive -archivePath build/VizNutrition3.xcarchive \
 
 # 3. Validate, then upload. Always validate first -- it catches Info.plist and
 #    entitlement problems in seconds, before a multi-minute transfer.
-xcrun altool --validate-app -f build/export/VizNutrition3.ipa -t ios \
+xcrun altool --validate-app -f build/export/VizWeight.ipa -t ios \
   --apiKey $KEY_ID --apiIssuer $ISSUER
-xcrun altool --upload-app   -f build/export/VizNutrition3.ipa -t ios \
+xcrun altool --upload-app   -f build/export/VizWeight.ipa -t ios \
   --apiKey $KEY_ID --apiIssuer $ISSUER
 ```
 
@@ -369,7 +369,7 @@ Worst rows: a chocolate-chip muffin at 1088 g against 132 g, bread at 146 g agai
 ## Project layout
 
 ```
-VizNutrition3/
+VizWeight/
 ├── App/            Entry point, tabs, color tokens (AppState itself is unused)
 ├── Models/         PointCloud, ScanQuality (capture modes + guidance copy),
 │                   MealEntry/FoodComponent (SwiftData), nutrition types
@@ -397,7 +397,7 @@ VizNutrition3/
 │                   FoodConfirmView, BrandedProductPickerView and SourceCaption
 │                   live here and are used by the shipping flow)
 └── Resources/      Bundled density/nutrition datasets, Metal shaders
-VizNutrition3Tests/ 390 tests across 15 files — 219 pre-brand, plus BrandedFoodTests (19),
+VizWeightTests/     390 tests across 15 files — 219 pre-brand, plus BrandedFoodTests (19),
                     FoodResolutionTests (87), NutritionLabelParsingTests (56) and
                     WebNutritionSearchTests (9); golden-vector pins for fusion/allocation,
                     ALGORITHM.md's worked plate (AlgorithmDocWorkedExampleTests) and

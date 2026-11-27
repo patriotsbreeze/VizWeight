@@ -4,7 +4,7 @@ JSON the app bundles: food name + density (g/mL). Ranges ("0.56-0.72") become
 their midpoint; duplicate names are averaged. Implausible values (outside
 0.05–1.6 g/mL) and category-header rows are skipped.
 
-    python3 scripts/convert_fao_density.py <density_DB_v2.pdf> VizNutrition3/Resources/FAODensityDatabase.json
+    python3 scripts/convert_fao_density.py <density_DB_v2.pdf> VizWeight/Resources/FAODensityDatabase.json
 
 Requires pdfplumber.
 """

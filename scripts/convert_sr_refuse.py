@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build VizNutrition3/Resources/SRRefuse.json — the USDA SR-28 refuse column.
+"""Build VizWeight/Resources/SRRefuse.json — the USDA SR-28 refuse column.
 
 Why this exists
 ---------------
@@ -33,7 +33,7 @@ Inputs (both gitignored, under datasets/)
 
 Output
 ------
-  VizNutrition3/Resources/SRRefuse.json
+  VizWeight/Resources/SRRefuse.json
       [{"fdcId": 171688, "refuse": 0.10, "desc": "APPLES,RAW,WITH SKIN"}, ...]
       Only rows with refuse > 0 are emitted; anything absent means "no refuse",
       which is also the app's default, so the file stays small.
@@ -52,7 +52,7 @@ ABBREV = os.path.join(ROOT, "datasets", "sr28abbr", "ABBREV.txt")
 CROSSWALK = os.path.join(
     ROOT, "datasets", "sr_legacy",
     "FoodData_Central_sr_legacy_food_csv_2018-04", "sr_legacy_food.csv")
-OUT = os.path.join(ROOT, "VizNutrition3", "Resources", "SRRefuse.json")
+OUT = os.path.join(ROOT, "VizWeight", "Resources", "SRRefuse.json")
 
 # ABBREV.txt is fixed-layout: 53 ^-delimited fields, refuse last.
 NDB_NO, SHRT_DESC, REFUSE_PCT, FIELD_COUNT = 0, 1, 52, 53

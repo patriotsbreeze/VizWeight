@@ -66,7 +66,7 @@ export const SceneTurn: React.FC = () => {
           opacity: wordOpacity,
         }}
       >
-        Viz<span style={{ color: colors.green }}>Nutrition</span>
+        Viz<span style={{ color: colors.green }}>Weight</span>
       </div>
 
       <Caption text="It measures them." highlight={["measures"]} delay={34} bottom={360} />
