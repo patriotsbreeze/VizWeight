@@ -602,19 +602,22 @@ a:hover { text-decoration-thickness: 2.5px; }
   width: min(78vw, 280px);
 }
 .shot a { display: block; }
+/* The iPhone 17 Pro Max screen corner: 62 pt (186 px, the simulator's
+   DeviceCornerRadius) on a 1320 x 2868 screenshot. */
 .shot img,
 .consent-fig img {
   width: 100%;
   height: auto;
-  border-radius: 14% / 6.45%;
+  border-radius: 14.1% / 6.49%;
   outline: 1px solid var(--hairline);
   outline-offset: -1px;
 }
+/* Step 1's real photo sits where the other steps have a screenshot. */
 .pose-fig {
-  margin-top: 20px;
+  margin-top: 24px;
   width: min(100%, 300px);
 }
-.pose-fig img { border-radius: 8px; }
+.pose-fig img { width: 100%; height: auto; border-radius: 8px; }
 .pose-fig figcaption { margin-top: 8px; }
 
 .step-text > p.answer {
@@ -658,7 +661,9 @@ a:hover { text-decoration-thickness: 2.5px; }
   }
   .step-num { grid-column: 1; margin-bottom: 0; }
   .step-text { grid-column: 2; }
-  .shot { grid-column: 3; width: 100%; margin-top: 0; }
+  .shot, .pose-fig { grid-column: 3; width: 100%; margin-top: 0; }
+  /* Step 4 has no picture, so its text takes the picture column too. */
+  .story > li.step-plain .step-text { grid-column: 2 / -1; }
   .story > li.step-answer { grid-template-columns: 3.5rem minmax(0, 1fr); }
   .step-answer .answer-fig {
     grid-column: 2;
@@ -680,7 +685,7 @@ a:hover { text-decoration-thickness: 2.5px; }
   }
   .step-num { grid-column: 1; }
   .step-text { grid-column: 2 / span 6; }
-  .shot { grid-column: 9 / span 3; width: 290px; max-width: 100%; }
+  .shot, .pose-fig { grid-column: 9 / span 3; width: 290px; max-width: 100%; }
 
   .story > li.step-answer { grid-template-columns: repeat(12, minmax(0, 1fr)); }
   .step-answer .step-text { grid-column: 2 / span 10; }
@@ -743,9 +748,9 @@ a:hover { text-decoration-thickness: 2.5px; }
   .callouts li::after { order: 2; }
   .callouts .co-l span { padding-left: 0; }
   .callouts .co-r span { padding-right: 0; }
-  .y-14 { top: 14%; }
-  .y-30 { top: 30%; }
-  .y-46 { top: 46%; }
+  .y-22 { top: 22%; }
+  .y-55 { top: 55%; }
+  .y-78 { top: 78%; }
 }
 
 /* ---------- Science ---------- */
