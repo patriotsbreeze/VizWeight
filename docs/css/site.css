@@ -520,6 +520,7 @@ a:hover { text-decoration-thickness: 2.5px; }
   vertical-align: middle;
 }
 .consent-fig { margin-top: 16px; width: 200px; }
+.steps .consent-fig + p { margin-top: 16px; }
 .consent-fig figcaption { margin-top: 8px; }
 
 .get-box { margin-top: 40px; }
@@ -666,7 +667,8 @@ a:hover { text-decoration-thickness: 2.5px; }
   .step-num { grid-column: 1; margin-bottom: 0; }
   .step-text { grid-column: 2; }
   .shot, .pose-fig { grid-column: 3; width: 100%; margin-top: 0; }
-  /* Step 4 has no picture, so its text takes the picture column too. */
+  /* Step 4 has no picture, so its text box spans the picture column too.
+     Its paragraphs still stop at --measure, so from 1024px that column stays empty. */
   .story > li.step-plain .step-text { grid-column: 2 / -1; }
   .story > li.step-answer { grid-template-columns: 3.5rem minmax(0, 1fr); }
   .step-answer .answer-fig {
