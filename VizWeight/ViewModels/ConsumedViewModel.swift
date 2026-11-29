@@ -681,7 +681,9 @@ final class ConsumedViewModel: ObservableObject {
                 self.pendingFoods = foods
                 self.step = phase == .before ? .confirmBefore : .confirmAfter
             } catch {
-                self.step = .error(error.localizedDescription)
+                print("[Consumed] identify failed: \(ErrorText.log(error))")
+                self.step = .error(ErrorText.friendly(error, service: "The food-recognition service",
+                                                      fallback: "Couldn't name the foods. Please try again."))
             }
         }
     }
@@ -1173,7 +1175,11 @@ final class ConsumedViewModel: ObservableObject {
                 self.recomputeTotals()
                 self.step = .results
             } catch {
-                self.step = .error(error.localizedDescription)
+                // The foods are already named here, so the fallback says the
+                // results step failed, not the naming.
+                print("[Consumed] analysis failed: \(ErrorText.log(error))")
+                self.step = .error(ErrorText.friendly(error, service: "The nutrition service",
+                                                      fallback: "Couldn't work out your results. Please try again."))
             }
         }
     }

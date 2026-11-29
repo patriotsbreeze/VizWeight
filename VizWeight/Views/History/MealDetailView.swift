@@ -88,11 +88,14 @@ struct MealDetailView: View {
                     // the density priors, so the ratio would be the prior
                     // echoed back and read as a measurement. Meals saved
                     // before the volume was recorded carry 0 and show nothing.
+                    // Research diagnostic: debug builds only.
+                    #if DEBUG
                     if meal.grossWeightBefore > 0, meal.volumeEatenCM3 > 0 {
                         MetricRow(label: "Implied ρ (eaten ÷ ΔV)",
                                   value: String(format: "%.2f g/cm³", meal.consumedWeightGrams / meal.volumeEatenCM3),
                                   color: .secondary)
                     }
+                    #endif
                 } else {
                     MetricRow(label: "Total Weight", value: "\(String(format: "%.0f", meal.scaledWeightGrams))g", color: .vizText)
                 }
@@ -208,12 +211,15 @@ struct DetailIngredientRow: View {
                     .font(.caption)
                     .foregroundColor(.secondary)
                 // Meals saved before the mass diagnostics existed carry a 0
-                // prior and show no provenance line.
+                // prior and show no provenance line. Research diagnostic:
+                // debug builds only.
+                #if DEBUG
                 if component.densityPriorGPerCM3 > 0 {
                     Text(priorLine)
                         .font(.caption2)
                         .foregroundColor(.secondary)
                 }
+                #endif
                 if component.portionAdjusted {
                     Label("Portion adjusted by you", systemImage: "slider.horizontal.3")
                         .font(.caption2)
@@ -227,11 +233,13 @@ struct DetailIngredientRow: View {
                         detail: component.sourceDetail.isEmpty ? nil : component.sourceDetail,
                         description: NutritionPer100g.displayDescription(from: component.matchedDescription))
                 }
+                #if DEBUG
                 if !component.volumeDebug.isEmpty {
                     Text(component.volumeDebug)
                         .font(.system(size: 10, design: .monospaced))
                         .foregroundColor(.secondary.opacity(0.7))
                 }
+                #endif
             }
 
             Spacer()
@@ -252,7 +260,7 @@ struct DetailIngredientRow: View {
 
     /// "4 cookies eaten · 11.3 g each (label serving)" when a countable label
     /// serving set the grams — the density term would misdescribe them —
-    /// else the volume × density line.
+    /// else the volume × density line (debug builds; release shows grams only).
     private var massLine: String {
         let grams = String(format: "%.0f", component.resolvedMassGrams)
         if component.servingAnchor == "pieces", component.perPieceGrams > 0 {
@@ -264,16 +272,22 @@ struct DetailIngredientRow: View {
         // served came from volume × prior, and otherwise a ratio the scale,
         // the LLM fusion or a label serving produced — named as such so the
         // line never passes one off as the other.
+        #if DEBUG
         let term = component.servedFromVolume ? "density" : "ratio"
         return "\(grams)g · \(String(format: "%.0f", component.volumeCM3)) cm³ · \(term) \(String(format: "%.2f", component.densityGPerCM3)) g/cm³"
+        #else
+        return "\(grams)g"
+        #endif
     }
 
     /// "prior 0.82 g/cm³ · curated:apple · photo-vol 206 cm³ · topside": the
     /// prior the masses used and where it came from, the per-item
     /// support-base volume the no-scale paths read, and the estimator.
+    #if DEBUG
     private var priorLine: String {
         let source = component.densitySource.isEmpty ? "-" : component.densitySource
         let method = component.volumeMethod.isEmpty ? "-" : component.volumeMethod
         return "prior \(String(format: "%.2f", component.densityPriorGPerCM3)) g/cm³ · \(source) · photo-vol \(String(format: "%.0f", component.volumeCM3PhotoOnly)) cm³ · \(method)"
     }
+    #endif
 }

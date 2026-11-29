@@ -841,7 +841,7 @@ final class LabelScanCoordinatorTests: XCTestCase {
         })
         await flaky.handleBarcode("0818290010162", foodName: "greek yogurt")
         guard case .failed(let message) = flaky.phase else { return XCTFail("expected .failed, got \(flaky.phase)") }
-        XCTAssertTrue(message.hasPrefix("Barcode lookup failed"), message)
+        XCTAssertTrue(message.hasPrefix("Couldn't look up that barcode"), message)
         await flaky.handleBarcode("0818290010162", foodName: "greek yogurt")
         XCTAssertEqual(failLog.codes.count, 2, "the same code is looked up again")
         guard case .review = flaky.phase else { return XCTFail("expected .review, got \(flaky.phase)") }

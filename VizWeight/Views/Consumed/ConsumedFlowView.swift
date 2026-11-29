@@ -34,7 +34,8 @@ struct ConsumedFlowView: View {
                                         onConfirm: { vm.confirmBeforeFoods($0) })
                     case .weighBefore:
                         ConsumedWeightStep(
-                            subtitle: "Weigh the plate with your full meal on the scale, then type the grams.",
+                            subtitle: "Weigh your plate before you eat. Use the same plate both times.",
+                            caption: "Put the whole plate, food and all, on the scale. Type the grams.",
                             buttonLabel: "Next",
                             onSubmit: { vm.setBeforeWeight($0) }
                         )
@@ -71,7 +72,8 @@ struct ConsumedFlowView: View {
                                         onConfirm: { vm.confirmAfterFoods($0) })
                     case .weighAfter:
                         ConsumedWeightStep(
-                            subtitle: "Weigh the SAME plate with whatever is left over, then type the grams.",
+                            subtitle: "Now weigh the same plate after you eat. If you ate it all, weigh the empty plate.",
+                            caption: "Put the same plate back on the scale with what's left. Type the grams.",
                             buttonLabel: "Calculate",
                             onSubmit: { vm.setAfterWeight($0) }
                         )
@@ -199,9 +201,12 @@ struct AIConsentView: View {
     }
 }
 
-/// One weight-entry step. Reuses `WeightEntryCard` from the single-meal flow.
+/// One weight-entry step. Reuses `WeightEntryCard` from the single-meal flow,
+/// titled and worded for a whole-plate weigh-in: the same plate is weighed
+/// before and after, so its own weight cancels out.
 struct ConsumedWeightStep: View {
     let subtitle: String
+    let caption: String
     let buttonLabel: String
     let onSubmit: (Double) -> Void
 
@@ -217,7 +222,8 @@ struct ConsumedWeightStep: View {
                     .multilineTextAlignment(.center)
                     .padding(.top, 8)
 
-                WeightEntryCard(weightText: $weightText, fieldFocused: $fieldFocused)
+                WeightEntryCard(weightText: $weightText, fieldFocused: $fieldFocused,
+                                title: "Plate weight", caption: caption)
 
                 Button(action: submit) {
                     Text(buttonLabel)

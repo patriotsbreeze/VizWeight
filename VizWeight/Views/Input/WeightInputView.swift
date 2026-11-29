@@ -135,14 +135,19 @@ struct FoodChip: View {
 struct WeightEntryCard: View {
     @Binding var weightText: String
     var fieldFocused: FocusState<Bool>.Binding
+    /// The defaults are the single-meal flow's food-only weigh-in. The
+    /// before/after flow weighs the whole plate both times instead (the plate
+    /// cancels in the difference) and passes its own words.
+    var title: String = "Total Food Weight"
+    var caption: String = "Place all food on scale. Tare the plate first, then weigh your food and type the weight in grams."
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Label("Total Food Weight", systemImage: "scalemass.fill")
+            Label(title, systemImage: "scalemass.fill")
                 .font(.headline)
                 .foregroundColor(.vizText)
 
-            Text("Place all food on scale. Tare the plate first, then weigh your food and type the weight in grams.")
+            Text(caption)
                 .font(.caption)
                 .foregroundColor(.secondary)
 

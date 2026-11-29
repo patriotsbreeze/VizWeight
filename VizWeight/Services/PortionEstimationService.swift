@@ -108,6 +108,9 @@ final class PortionEstimationService {
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONSerialization.data(withJSONObject: requestBody)
+        // 30 s, not the 60 s default: with the one retry below a stalled
+        // connection would otherwise hold the screen for about two minutes.
+        request.timeoutInterval = 30
 
         let maxAttempts = 2
         for attempt in 1...maxAttempts {

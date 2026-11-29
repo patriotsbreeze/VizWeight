@@ -57,10 +57,27 @@ final class ARScanViewController: UIViewController {
         overlayView.addSubview(scanningIndicator)
         animatePulse(scanningIndicator)
 
+        #if DEBUG
+        // Developer readout: raw depth coverage and raw session errors.
         depthQualityLabel = UILabel(frame: CGRect(x: 44, y: 54, width: 200, height: 26))
         depthQualityLabel.textColor = UIColor(red: 0.18, green: 0.95, blue: 0.42, alpha: 1)
         depthQualityLabel.font = UIFont.monospacedSystemFont(ofSize: 13, weight: .medium)
         depthQualityLabel.text = "LiDAR: scanning…"
+        #else
+        // Release builds show no coverage readout (the Depth pill covers it).
+        // The label stays hidden, centered on screen, until the AR session fails.
+        depthQualityLabel = UILabel(frame: CGRect(x: 32, y: (view.bounds.height - 96) / 2,
+                                                  width: view.bounds.width - 64, height: 96))
+        depthQualityLabel.autoresizingMask = [.flexibleWidth, .flexibleTopMargin, .flexibleBottomMargin]
+        depthQualityLabel.textColor = .white
+        depthQualityLabel.font = UIFont.systemFont(ofSize: 17, weight: .semibold)
+        depthQualityLabel.textAlignment = .center
+        depthQualityLabel.numberOfLines = 0
+        depthQualityLabel.backgroundColor = UIColor.black.withAlphaComponent(0.8)
+        depthQualityLabel.layer.cornerRadius = 14
+        depthQualityLabel.clipsToBounds = true
+        depthQualityLabel.isHidden = true
+        #endif
         overlayView.addSubview(depthQualityLabel)
 
         let scanFrame = UIView(frame: CGRect(x: 40, y: 100, width: view.bounds.width - 80, height: view.bounds.height - 240))
@@ -168,12 +185,14 @@ final class ARScanViewController: UIViewController {
 extension ARScanViewController: LiDARCaptureDelegate {
     func didUpdatePointCloud(_ cloud: PointCloud) {
         latestCloud = cloud
+        #if DEBUG
         // Coverage ramps as accumulated multi-view points grow (see ScanView).
         let quality = min(Double(cloud.count) / 50000.0, 1.0)
         DispatchQueue.main.async {
             let pct = Int(quality * 100)
             self.depthQualityLabel.text = "LiDAR: \(pct)% depth coverage"
         }
+        #endif
         onPointCloudUpdate?(cloud)
     }
 
@@ -190,8 +209,15 @@ extension ARScanViewController: LiDARCaptureDelegate {
     }
 
     func didFailWithError(_ error: Error) {
+        print("[LiDAR] session error: \(error)")
         DispatchQueue.main.async {
+            #if DEBUG
             self.depthQualityLabel.text = "LiDAR Error: \(error.localizedDescription)"
+            #else
+            self.depthQualityLabel.text = "Scanning stopped.\nClose this screen and try again."
+            self.depthQualityLabel.isHidden = false
+            self.overlayView.bringSubviewToFront(self.depthQualityLabel)
+            #endif
         }
     }
 }

@@ -117,7 +117,9 @@ struct BrandedProductPickerView: View {
             results = requiresServing ? rows.filter { $0.serving != nil } : rows
         } catch {
             if Task.isCancelled { return }
-            self.error = "Search failed: \(error.localizedDescription)"
+            print("[BrandedSearch] search failed: \(ErrorText.log(error))")
+            self.error = ErrorText.friendly(error, service: "The food database",
+                                            fallback: "Search didn't work. Please try again.")
         }
     }
 }

@@ -290,7 +290,9 @@ struct ScanControlsView: View {
 
     var body: some View {
         VStack(spacing: 16) {
-            HStack(spacing: 12) {
+            // Four pills share one row in the two-view modes; tight spacing and
+            // one-line pill text keep words like "Searching" from breaking.
+            HStack(spacing: 8) {
                 StatusPill(
                     icon: "cube.transparent",
                     label: "Depth",
@@ -318,6 +320,7 @@ struct ScanControlsView: View {
                     )
                 }
             }
+            .padding(.horizontal, 12)
 
             if scanState == .scanning {
                 Text(scanHint)
@@ -422,18 +425,22 @@ struct StatusPill: View {
     let active: Bool
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 4) {
             Image(systemName: icon)
                 .font(.system(size: 12, weight: .semibold))
             VStack(alignment: .leading, spacing: 1) {
                 Text(label)
                     .font(.system(size: 10))
                     .foregroundColor(.secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
                 Text(value)
                     .font(.system(size: 12, weight: .semibold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
             }
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, 8)
         .padding(.vertical, 8)
         .background(active ? Color.vizGreen.opacity(0.15) : Color.vizCard)
         .foregroundColor(active ? .vizGreen : .secondary)
