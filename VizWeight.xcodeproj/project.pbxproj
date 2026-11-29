@@ -24,6 +24,7 @@
 		3C82FE8B77AFD787CD2D6EDE /* Shaders.metal in Sources */ = {isa = PBXBuildFile; fileRef = 323B61121133CBC16392203F /* Shaders.metal */; };
 		43E1B2503C0B5684952BD30D /* TopSideVolumeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E92B8B429D246B0C84E02FD4 /* TopSideVolumeTests.swift */; };
 		442FE335E0874B929BEE31C9 /* FoodDensityDatabase.json in Resources */ = {isa = PBXBuildFile; fileRef = CF78C1EEDCE1C7B6B304B4EE /* FoodDensityDatabase.json */; };
+		A1B2C3D4E5F60718293A4F02 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4F01 /* PrivacyInfo.xcprivacy */; };
 		44BBCFFED7DF5D45A841A6B3 /* PointCloud.swift in Sources */ = {isa = PBXBuildFile; fileRef = 77376946135C11F46B50B186 /* PointCloud.swift */; };
 		49984CCB2843500C92D66B81 /* LiDARCaptureService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 55087E6DAC7C43DAB468EE72 /* LiDARCaptureService.swift */; };
 		503F2680028644275DD8A9AB /* PointCloudProcessorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5840AED475288FE712301F01 /* PointCloudProcessorTests.swift */; };
@@ -121,6 +122,7 @@
 		49B08A37CBA2485B21B31511 /* HomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeView.swift; sourceTree = "<group>"; };
 		4E4CF18972D80D14A5A7A525 /* AppState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppState.swift; sourceTree = "<group>"; };
 		5029DCF4CE9AF471D7F202B4 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		A1B2C3D4E5F60718293A4F01 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		52D04DAD4372D23136E41CA0 /* MacroRingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacroRingView.swift; sourceTree = "<group>"; };
 		532A822FDFA81B2C4EF4431A /* ConsumedViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConsumedViewModel.swift; sourceTree = "<group>"; };
 		55087E6DAC7C43DAB468EE72 /* LiDARCaptureService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiDARCaptureService.swift; sourceTree = "<group>"; };
@@ -272,6 +274,7 @@
 			children = (
 				61BA8AFB6CD0DEF197BDF186 /* Assets.xcassets */,
 				5029DCF4CE9AF471D7F202B4 /* Info.plist */,
+				A1B2C3D4E5F60718293A4F01 /* PrivacyInfo.xcprivacy */,
 				574425F44B4DF00957EBD49B /* Algorithms */,
 				35395AC3B6386545B9B2CB8E /* App */,
 				5BB40EB8EC2025A739E02074 /* Config */,
@@ -535,6 +538,7 @@
 				A1B2C3D4E5F60718293A4C01 /* SRRefuse.json in Resources */,
 				03C61C4120AD2322EA842D75 /* FAODensityDatabase.json in Resources */,
 				442FE335E0874B929BEE31C9 /* FoodDensityDatabase.json in Resources */,
+				A1B2C3D4E5F60718293A4F02 /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
