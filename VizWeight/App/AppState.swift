@@ -17,6 +17,14 @@ final class AppState: ObservableObject {
     }
 }
 
+/// The app's public web pages (GitHub Pages). App Review needs the privacy
+/// policy reachable from inside the app (guideline 5.1.1(i)).
+enum AppLinks {
+    static let site = URL(string: "https://patriotsbreeze.github.io/VizWeight/")!
+    static let privacy = URL(string: "https://patriotsbreeze.github.io/VizWeight/privacy.html")!
+    static let support = URL(string: "https://patriotsbreeze.github.io/VizWeight/support.html")!
+}
+
 extension Color {
     // Blue + white theme. `vizGreen` name kept for compatibility; value is the blue accent.
     static let vizGreen = Color(red: 0.0, green: 0.48, blue: 1.0)

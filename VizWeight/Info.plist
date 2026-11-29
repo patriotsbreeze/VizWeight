@@ -23,7 +23,7 @@
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<key>NSCameraUsageDescription</key>
-	<string>VizWeight needs camera access to scan your food with LiDAR and to photograph nutrition labels and barcodes.</string>
+	<string>VizWeight uses the camera and LiDAR Scanner to measure your food and read nutrition labels and barcodes. Photos of your meal and of nutrition labels are sent to Google's Gemini AI to name foods and read labels.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

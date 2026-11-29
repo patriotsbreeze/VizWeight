@@ -6,73 +6,85 @@ struct ConsumedFlowView: View {
     var quality: ScanQuality = .quick
     @StateObject private var vm = ConsumedViewModel()
     @Environment(\.dismiss) private var dismiss
+    /// Agreement to send photos and food names to Google's Gemini API. Every
+    /// Gemini call (food ID, portions, piece counts, label reads, match
+    /// checks, web search) is reachable only inside this flow, so gating
+    /// here covers them all. Same `@AppStorage` pattern as `LabelScanView`.
+    @AppStorage(AIConsentView.storageKey) private var aiConsent = false
 
     var body: some View {
         NavigationStack {
             ZStack {
                 Color.vizBackground.ignoresSafeArea()
 
-                switch vm.step {
-                case .scanBefore:
-                    ScanView(quality: quality, onFrameCaptured: { vm.setBeforeFrame($0) })
-                case .identifyingBefore:
-                    LoadingView(message: "Identifying foods…", icon: "sparkle.magnifyingglass")
-                case .confirmBefore:
-                    FoodConfirmView(foods: vm.pendingFoods,
-                                    canonicalKey: vm.canonicalKey,
-                                    onConfirm: { vm.confirmBeforeFoods($0) })
-                case .weighBefore:
-                    ConsumedWeightStep(
-                        subtitle: "Weigh the plate with your full meal on the scale, then type the grams.",
-                        buttonLabel: "Next",
-                        onSubmit: { vm.setBeforeWeight($0) }
-                    )
-                case .scanAfter:
-                    ScanView(quality: quality, onFrameCaptured: { vm.setAfterFrame($0) })
-                        .safeAreaInset(edge: .bottom) {
-                            // Finished plate → nothing left to scan. Weighted
-                            // modes still proceed to the after weigh-in (the
-                            // scale difference needs the empty plate's weight);
-                            // no-scale modes compute from the before scan alone.
-                            Button(action: { vm.skipAfterScan() }) {
-                                Text(quality.requiresWeight
-                                    ? "I ate everything — skip to weigh-in"
-                                    : "I ate everything — skip this scan")
-                                    .font(.system(size: 15, weight: .semibold))
-                                    .frame(maxWidth: .infinity)
-                                    .frame(height: 44)
-                                    .background(Color.vizCard)
-                                    .foregroundColor(.vizText)
-                                    .cornerRadius(12)
-                                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.vizBorder, lineWidth: 1))
+                if !aiConsent {
+                    // Shown instead of the scan steps, so the camera never
+                    // starts and nothing is sent until the user agrees.
+                    AIConsentView(onAgree: { aiConsent = true },
+                                  onDecline: { dismiss() })
+                } else {
+                    switch vm.step {
+                    case .scanBefore:
+                        ScanView(quality: quality, onFrameCaptured: { vm.setBeforeFrame($0) })
+                    case .identifyingBefore:
+                        LoadingView(message: "Identifying foods…", icon: "sparkle.magnifyingglass")
+                    case .confirmBefore:
+                        FoodConfirmView(foods: vm.pendingFoods,
+                                        canonicalKey: vm.canonicalKey,
+                                        onConfirm: { vm.confirmBeforeFoods($0) })
+                    case .weighBefore:
+                        ConsumedWeightStep(
+                            subtitle: "Weigh the plate with your full meal on the scale, then type the grams.",
+                            buttonLabel: "Next",
+                            onSubmit: { vm.setBeforeWeight($0) }
+                        )
+                    case .scanAfter:
+                        ScanView(quality: quality, onFrameCaptured: { vm.setAfterFrame($0) })
+                            .safeAreaInset(edge: .bottom) {
+                                // Finished plate → nothing left to scan. Weighted
+                                // modes still proceed to the after weigh-in (the
+                                // scale difference needs the empty plate's weight);
+                                // no-scale modes compute from the before scan alone.
+                                Button(action: { vm.skipAfterScan() }) {
+                                    Text(quality.requiresWeight
+                                        ? "I ate everything — skip to weigh-in"
+                                        : "I ate everything — skip this scan")
+                                        .font(.system(size: 15, weight: .semibold))
+                                        .frame(maxWidth: .infinity)
+                                        .frame(height: 44)
+                                        .background(Color.vizCard)
+                                        .foregroundColor(.vizText)
+                                        .cornerRadius(12)
+                                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.vizBorder, lineWidth: 1))
+                                }
+                                .padding(.horizontal, 20)
+                                .padding(.bottom, 8)
                             }
-                            .padding(.horizontal, 20)
-                            .padding(.bottom, 8)
-                        }
-                case .identifyingAfter:
-                    LoadingView(message: "Identifying foods…", icon: "sparkle.magnifyingglass")
-                case .confirmAfter:
-                    // Brand picks and label scans from the "before" confirm are
-                    // pre-selected for the same foods here.
-                    FoodConfirmView(foods: vm.pendingFoods,
-                                    initialResolutions: vm.resolutions,
-                                    canonicalKey: vm.canonicalKey,
-                                    onConfirm: { vm.confirmAfterFoods($0) })
-                case .weighAfter:
-                    ConsumedWeightStep(
-                        subtitle: "Weigh the SAME plate with whatever is left over, then type the grams.",
-                        buttonLabel: "Calculate",
-                        onSubmit: { vm.setAfterWeight($0) }
-                    )
-                case .computing:
-                    LoadingView(message: "Calculating calories consumed…", icon: "flame")
-                case .results:
-                    ConsumedResultsView(vm: vm, onDone: { dismiss() })
-                case .error(let msg):
-                    ErrorView(message: msg, onRetry: { vm.reset() })
+                    case .identifyingAfter:
+                        LoadingView(message: "Identifying foods…", icon: "sparkle.magnifyingglass")
+                    case .confirmAfter:
+                        // Brand picks and label scans from the "before" confirm are
+                        // pre-selected for the same foods here.
+                        FoodConfirmView(foods: vm.pendingFoods,
+                                        initialResolutions: vm.resolutions,
+                                        canonicalKey: vm.canonicalKey,
+                                        onConfirm: { vm.confirmAfterFoods($0) })
+                    case .weighAfter:
+                        ConsumedWeightStep(
+                            subtitle: "Weigh the SAME plate with whatever is left over, then type the grams.",
+                            buttonLabel: "Calculate",
+                            onSubmit: { vm.setAfterWeight($0) }
+                        )
+                    case .computing:
+                        LoadingView(message: "Calculating calories consumed…", icon: "flame")
+                    case .results:
+                        ConsumedResultsView(vm: vm, onDone: { dismiss() })
+                    case .error(let msg):
+                        ErrorView(message: msg, onRetry: { vm.reset() })
+                    }
                 }
             }
-            .navigationTitle(stepTitle)
+            .navigationTitle(aiConsent ? stepTitle : "")
             .navigationBarTitleDisplayMode(.inline)
             .toolbarColorScheme(.light, for: .navigationBar)
             .toolbar {
@@ -92,6 +104,93 @@ struct ConsumedFlowView: View {
         case .computing: return "Calculating"
         case .results: return "Consumed"
         case .error: return "Error"
+        }
+    }
+}
+
+/// Asks once before anything goes to Google's Gemini API (App Review guideline
+/// 5.1.2(i)). Says what is sent, to whom, and links the privacy policy.
+struct AIConsentView: View {
+    /// Bump the version suffix if what is shared changes, so people are asked again.
+    static let storageKey = "consent.thirdPartyAI.v1"
+
+    let onAgree: () -> Void
+    let onDecline: () -> Void
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                Image(systemName: "hand.raised")
+                    .font(.system(size: 36))
+                    .foregroundColor(.vizGreen)
+
+                Text("Before your first scan")
+                    .font(.title2.bold())
+                    .foregroundColor(.vizText)
+
+                Text("To name your foods, guess how much is on the plate, and read labels, VizWeight sends these to Google's Gemini AI:")
+                    .foregroundColor(.vizText)
+
+                VStack(alignment: .leading, spacing: 12) {
+                    bullet(icon: "camera", text: "The photos from each scan")
+                    bullet(icon: "doc.text.viewfinder", text: "Photos of nutrition labels you scan or pick")
+                    bullet(icon: "text.alignleft", text: "The names of your foods")
+                }
+                .padding(16)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.vizCard)
+                .cornerRadius(16)
+                .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.vizBorder, lineWidth: 1))
+
+                Text("Food names, searches you type, and barcode numbers go to USDA FoodData Central to look up nutrition. Food names also go to Aqua-Calc to look up how heavy a food is for its size.")
+                    .foregroundColor(.vizText)
+
+                Text("Google keeps this for a limited time to check for abuse and does not use it to train its AI. Nothing is sold or used for ads. There's no account, and your meals stay on this device.")
+                    .foregroundColor(.vizText)
+
+                Link("Read the privacy policy", destination: AppLinks.privacy)
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundColor(.vizGreen)
+            }
+            .padding(20)
+        }
+        .safeAreaInset(edge: .bottom) {
+            VStack(spacing: 10) {
+                Button(action: onAgree) {
+                    Text("Agree and continue")
+                        .font(.system(size: 17, weight: .semibold))
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 56)
+                        .background(Color.vizGreen)
+                        .foregroundColor(.white)
+                        .cornerRadius(16)
+                }
+                Button(action: onDecline) {
+                    Text("Not now")
+                        .font(.system(size: 17, weight: .semibold))
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 50)
+                        .background(Color.vizCard)
+                        .foregroundColor(.vizText)
+                        .cornerRadius(16)
+                        .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.vizBorder, lineWidth: 1))
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 12)
+            .padding(.bottom, 8)
+            .background(Color.vizBackground)
+        }
+    }
+
+    private func bullet(icon: String, text: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Image(systemName: icon)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundColor(.vizGreen)
+                .frame(width: 22)
+            Text(text)
+                .foregroundColor(.vizText)
         }
     }
 }
