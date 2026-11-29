@@ -45,6 +45,12 @@ struct HistoryView: View {
             .onAppear {
                 viewModel.loadMeals(from: allMeals)
             }
+            #if DEBUG
+            .onAppear {
+                // Screenshot fixture: open on the newest history meal's day.
+                if let day = ScreenshotFixture.active?.historyDay { viewModel.selectedDate = day }
+            }
+            #endif
         }
     }
 

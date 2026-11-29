@@ -2112,3 +2112,141 @@ final class ConsumedViewModel: ObservableObject {
         )
     }
 }
+
+#if DEBUG
+// MARK: - Screenshot fixture (Debug builds only)
+
+extension ConsumedViewModel {
+    /// The flow paused on the fixture's screen with the fixture's meal: the
+    /// food check, the before weigh-in, or the results. Nil for the tab
+    /// screens, whose mode buttons start a normal flow. See
+    /// `ScreenshotFixture`.
+    convenience init?(screenshot fixture: ScreenshotFixture) {
+        guard fixture.flowQuality != nil else { return nil }
+        self.init()
+        let meal = fixture.meal
+        quality = (meal.mode ?? .photoWeight).quality
+        let foods = meal.foods.map {
+            FoodIdentification(name: $0.name,
+                               normalizedBoundingBox: CGRect(x: 0.1, y: 0.1, width: 0.8, height: 0.8),
+                               isGranular: false,
+                               alternatives: $0.alternatives ?? [])
+        }
+        switch fixture.screen {
+        case .confirm:
+            pendingFoods = foods
+            step = .confirmBefore
+        case .weigh:
+            beforeFoods = foods
+            step = .weighBefore
+        case .results, .perfood, .home, .history:
+            loadScreenshotResults(meal, defaultMode: nil, photo: fixture.image(at: meal.photo))
+        }
+    }
+
+    /// The results state `compute()` publishes, built from the fixture's
+    /// grams and per-100 g values through the app's own types and rules, so
+    /// nothing on screen goes beyond the inputs: `ConsumedComponent` scales
+    /// the macros (edible fraction from `RefuseAdjustment`, discounted only
+    /// for a finished food), `recomputeTotals()` sums the plate, and
+    /// `wantsHybrid` picks the weighted caption. A food's after-scan volume
+    /// is its leftover share of the before volume. Weighted rows carry no
+    /// split state, so the portion slider behaves as on a no-scale plate.
+    func loadScreenshotResults(_ meal: ScreenshotFixture.Meal, defaultMode: ScreenshotFixture.Mode?, photo: UIImage?) {
+        let mode = meal.mode ?? defaultMode ?? .photoWeight
+        quality = mode.quality
+        beforeFrame = photo.map { CapturedFrame(pointCloud: PointCloud(), rgbImage: $0) }
+
+        let keys = meal.foods.map { canonicalKey($0.name) }
+        var afterVolByKey: [String: Double] = [:]
+        var leftoverKeys = Set<String>()
+        for (food, key) in zip(meal.foods, keys) {
+            let served = max(food.servedGrams, 0)
+            let left = min(max(food.leftoverGrams ?? 0, 0), served)
+            guard left > 0 else { continue }
+            leftoverKeys.insert(key)
+            afterVolByKey[key, default: 0] += served > 0 ? (food.volumeCM3 ?? 0) * left / served : 0
+        }
+
+        components = zip(meal.foods, keys).map { food, key in
+            let served = max(food.servedGrams, 0)
+            let left = min(max(food.leftoverGrams ?? 0, 0), served)
+            let source = Self.screenshotSource(food.source)
+            let nutrition = NutritionPer100g(
+                foodName: food.name,
+                calories: food.per100g.kcal,
+                protein: food.per100g.protein,
+                carbohydrates: food.per100g.carbs,
+                fat: food.per100g.fat,
+                fiber: food.per100g.fiber ?? 0,
+                fdcId: food.fdcId,
+                isEstimate: source == .estimate,
+                matchedDescription: food.matchedDescription,
+                source: source,
+                sourceDetail: food.sourceDetail)
+            return ConsumedComponent(
+                name: food.name,
+                foodName: food.name,
+                canonicalKey: key,
+                consumedMassGrams: served - left,
+                servedMassGrams: served,
+                volumeBeforeCM3: food.volumeCM3 ?? 0,
+                volumeAfterCM3: afterVolByKey[key] ?? 0,
+                itemFinished: !leftoverKeys.contains(key),
+                nutrition: nutrition,
+                edibleFraction: RefuseAdjustment.edibleFraction(for: nutrition, name: food.name))
+        }
+
+        let rowsTotal = components.reduce(0) { $0 + $1.consumedMassGrams }
+        if mode == .photoWeight {
+            weightBeforeGrams = meal.beforeGrams ?? 0
+            weightAfterGrams = meal.afterGrams ?? 0
+            let scale = weightBeforeGrams - weightAfterGrams
+            consumedMassGrams = scale > 0 ? scale : rowsTotal
+            if scale > 0, abs(scale - rowsTotal) >= 0.5 {
+                print("[Screenshot] the foods' eaten grams add up to \(rowsTotal) g, but the scale says \(scale) g")
+            }
+            usedHybrid = Self.wantsHybrid(beforeKeys: Set(keys), afterVolByKey: afterVolByKey)
+            photoOnlyFusionState = .none
+        } else {
+            consumedMassGrams = rowsTotal
+            usedHybrid = true
+            photoOnlyFusionState = .fused
+        }
+        recomputeTotals()
+        step = .results
+    }
+
+    /// The row `ConsumedResultsView.save()` inserts for this state.
+    func screenshotMealEntry(at timestamp: Date) -> MealEntry {
+        MealEntry(
+            timestamp: timestamp,
+            photoData: beforeFrame?.rgbImage.jpegData(compressionQuality: 0.7),
+            totalCalories: consumedMacros.calories,
+            totalProtein: consumedMacros.protein,
+            totalCarbs: consumedMacros.carbohydrates,
+            totalFat: consumedMacros.fat,
+            totalFiber: consumedMacros.fiber,
+            scaledWeightGrams: consumedMassGrams,
+            mealType: "consumed",
+            grossWeightBefore: weightBeforeGrams,
+            grossWeightAfter: weightAfterGrams,
+            consumedWeightGrams: consumedMassGrams,
+            volumeEatenCM3: Self.volumeEatenCM3(of: components),
+            components: components.map(ConsumedResultsView.makeFoodComponent)
+        )
+    }
+
+    private static func screenshotSource(_ text: String?) -> NutritionSource {
+        guard let text else { return .usda }
+        let all: [NutritionSource] = [.usda, .brandDB, .nutritionLabel, .webSearch, .cofid, .estimate]
+        if let match = all.first(where: {
+            $0.rawValue.caseInsensitiveCompare(text) == .orderedSame
+                || $0.displayName.caseInsensitiveCompare(text) == .orderedSame
+        }) {
+            return match
+        }
+        fatalError("[Screenshot] unknown source \"\(text)\". Use one of: \(all.map(\.displayName).joined(separator: ", "))")
+    }
+}
+#endif

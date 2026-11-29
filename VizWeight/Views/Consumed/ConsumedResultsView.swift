@@ -19,10 +19,30 @@ struct ConsumedResultsView: View {
     private let fatColor = Color(red: 0.3, green: 0.7, blue: 1.0)
 
     var body: some View {
+        #if DEBUG
+        ScrollViewReader { proxy in
+            results
+                .onAppear {
+                    // Screenshot fixture `perfood`: the per-food card on top.
+                    guard ScreenshotFixture.active?.screen == .perfood else { return }
+                    DispatchQueue.main.async {
+                        proxy.scrollTo(ScreenshotFixture.perFoodCardID, anchor: .top)
+                    }
+                }
+        }
+        #else
+        results
+        #endif
+    }
+
+    private var results: some View {
         ScrollView {
             VStack(spacing: 24) {
                 consumedCard
                 perFoodCard
+                    #if DEBUG
+                    .id(ScreenshotFixture.perFoodCardID)
+                    #endif
                 additionalInfo
                 saveButton
             }

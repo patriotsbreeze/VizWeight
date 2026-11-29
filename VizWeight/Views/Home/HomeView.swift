@@ -9,6 +9,10 @@ struct HomeView: View {
     /// its first presentation, showing the wrong capture flow (no 45° step).
     @State private var activeConsumedQuality: ScanQuality? = nil
     @State private var showAbout = false
+    #if DEBUG
+    /// Screenshot fixture only: the flow opens once, at launch.
+    @State private var screenshotFlowOpened = false
+    #endif
 
     /// The only modes offered: before/after top + 45° with a scale, and the
     /// same capture without one. The other `ScanQuality` cases (and the
@@ -52,6 +56,16 @@ struct HomeView: View {
                 AboutView()
                     .preferredColorScheme(.light)
             }
+            #if DEBUG
+            .onAppear {
+                // Screenshot fixture: open the consumed flow on its screen.
+                guard !screenshotFlowOpened, let quality = ScreenshotFixture.active?.flowQuality else { return }
+                screenshotFlowOpened = true
+                var instant = Transaction()
+                instant.disablesAnimations = true
+                withTransaction(instant) { activeConsumedQuality = quality }
+            }
+            #endif
         }
     }
 

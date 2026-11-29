@@ -4,7 +4,13 @@ import SwiftUI
 /// scan before → weigh before → scan after → weigh after → results.
 struct ConsumedFlowView: View {
     var quality: ScanQuality = .quick
+    #if DEBUG
+    /// A screenshot fixture opens the flow already paused on its screen.
+    @StateObject private var vm = ScreenshotFixture.active.flatMap(ConsumedViewModel.init(screenshot:))
+        ?? ConsumedViewModel()
+    #else
     @StateObject private var vm = ConsumedViewModel()
+    #endif
     @Environment(\.dismiss) private var dismiss
     /// Agreement to send photos and food names to Google's Gemini API. Every
     /// Gemini call (food ID, portions, piece counts, label reads, match
@@ -12,12 +18,21 @@ struct ConsumedFlowView: View {
     /// here covers them all. Same `@AppStorage` pattern as `LabelScanView`.
     @AppStorage(AIConsentView.storageKey) private var aiConsent = false
 
+    /// `aiConsent`, except that a screenshot fixture run (Debug only, network
+    /// blocked) counts as agreed without storing anything.
+    private var hasConsent: Bool {
+        #if DEBUG
+        if ScreenshotFixture.active != nil { return true }
+        #endif
+        return aiConsent
+    }
+
     var body: some View {
         NavigationStack {
             ZStack {
                 Color.vizBackground.ignoresSafeArea()
 
-                if !aiConsent {
+                if !hasConsent {
                     // Shown instead of the scan steps, so the camera never
                     // starts and nothing is sent until the user agrees.
                     AIConsentView(onAgree: { aiConsent = true },
@@ -39,6 +54,9 @@ struct ConsumedFlowView: View {
                             buttonLabel: "Next",
                             onSubmit: { vm.setBeforeWeight($0) }
                         )
+                        #if DEBUG
+                        .prefilled(ScreenshotFixture.active?.weighText)
+                        #endif
                     case .scanAfter:
                         ScanView(quality: quality, onFrameCaptured: { vm.setAfterFrame($0) })
                             .safeAreaInset(edge: .bottom) {
@@ -86,7 +104,7 @@ struct ConsumedFlowView: View {
                     }
                 }
             }
-            .navigationTitle(aiConsent ? stepTitle : "")
+            .navigationTitle(hasConsent ? stepTitle : "")
             .navigationBarTitleDisplayMode(.inline)
             .toolbarColorScheme(.light, for: .navigationBar)
             .toolbar {
@@ -209,6 +227,10 @@ struct ConsumedWeightStep: View {
     let caption: String
     let buttonLabel: String
     let onSubmit: (Double) -> Void
+    #if DEBUG
+    /// Screenshot fixture only: grams shown as already typed in.
+    fileprivate var prefilledText: String? = nil
+    #endif
 
     @State private var weightText = ""
     @FocusState private var fieldFocused: Bool
@@ -238,7 +260,21 @@ struct ConsumedWeightStep: View {
             }
             .padding(20)
         }
+        #if DEBUG
+        .onAppear {
+            if let prefilledText, weightText.isEmpty { weightText = prefilledText }
+        }
+        #endif
     }
+
+    #if DEBUG
+    /// Screenshot fixture only: shows `text` as typed in. Nil changes nothing.
+    func prefilled(_ text: String?) -> ConsumedWeightStep {
+        var step = self
+        step.prefilledText = text
+        return step
+    }
+    #endif
 
     private func submit() {
         fieldFocused = false
