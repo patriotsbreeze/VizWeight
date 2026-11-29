@@ -45,6 +45,12 @@ struct HistoryView: View {
             .onAppear {
                 viewModel.loadMeals(from: allMeals)
             }
+            #if DEBUG
+            .onAppear {
+                // Screenshot fixture: open on the newest history meal's day.
+                if let day = ScreenshotFixture.active?.historyDay { viewModel.selectedDate = day }
+            }
+            #endif
         }
     }
 
@@ -167,7 +173,7 @@ struct HistoryMealCard: View {
             Spacer()
 
             VStack(alignment: .trailing, spacing: 2) {
-                Text(meal.totalCalories.tenthText)
+                Text(meal.totalCalories.wholeKcalText)
                     .font(.system(size: 20, weight: .bold, design: .monospaced))
                     .foregroundColor(.vizAmber)
                 Text("kcal")

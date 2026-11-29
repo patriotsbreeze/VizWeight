@@ -31,7 +31,7 @@ struct MacroRingView: View {
             }
 
             VStack(spacing: 4) {
-                Text(macros.calories.tenthText)
+                Text(macros.calories.wholeKcalText)
                     .font(.system(size: 34, weight: .bold, design: .monospaced))
                     .foregroundColor(.vizText)
                 Text("kcal")
@@ -70,25 +70,72 @@ struct MacroLegendRow: View {
     let label: String
     let grams: Double
     let calories: Double
+    /// Always stack grams over kcal. Home sets this so its three rows match
+    /// even when a short label like "Fat" would fit on one line.
+    var stacked = false
 
+    /// One line when the row is wide enough (meal detail); next to the ring
+    /// on Home the column is narrow, so grams and kcal stack instead of
+    /// breaking "Protein" or "kcal" across lines.
     var body: some View {
-        HStack {
-            RoundedRectangle(cornerRadius: 3)
-                .fill(color)
-                .frame(width: 12, height: 12)
-            Text(label)
-                .font(.system(size: 14))
-                .foregroundColor(.secondary)
-            Spacer()
-            Text("\(grams.tenthText)g")
-                .font(.system(size: 14, weight: .semibold, design: .monospaced))
-                .foregroundColor(.vizText)
-            Text("·")
-                .foregroundColor(.secondary)
-            Text("\(calories.tenthText) kcal")
-                .font(.system(size: 12, design: .monospaced))
-                .foregroundColor(.secondary)
+        if stacked {
+            stackedRow
+        } else {
+            ViewThatFits(in: .horizontal) {
+                HStack {
+                    swatch
+                    labelText
+                    Spacer()
+                    gramsText
+                    Text("·")
+                        .foregroundColor(.secondary)
+                    kcalText
+                }
+                stackedRow
+            }
         }
+    }
+
+    private var stackedRow: some View {
+        HStack(spacing: 6) {
+            swatch
+            labelText
+            Spacer(minLength: 4)
+            VStack(alignment: .trailing, spacing: 1) {
+                gramsText
+                kcalText
+            }
+        }
+    }
+
+    private var swatch: some View {
+        RoundedRectangle(cornerRadius: 3)
+            .fill(color)
+            .frame(width: 12, height: 12)
+    }
+
+    private var labelText: some View {
+        Text(label)
+            .font(.system(size: 14))
+            .foregroundColor(.secondary)
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)
+    }
+
+    private var gramsText: some View {
+        Text("\(grams.tenthText)g")
+            .font(.system(size: 14, weight: .semibold, design: .monospaced))
+            .foregroundColor(.vizText)
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)
+    }
+
+    private var kcalText: some View {
+        Text("\(calories.wholeKcalText) kcal")
+            .font(.system(size: 12, design: .monospaced))
+            .foregroundColor(.secondary)
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)
     }
 }
 

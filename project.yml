@@ -10,7 +10,7 @@ settings:
   base:
     SWIFT_VERSION: 5.9
     IPHONEOS_DEPLOYMENT_TARGET: 17.0
-    TARGETED_DEVICE_FAMILY: "1,2"
+    TARGETED_DEVICE_FAMILY: "1"
     ENABLE_BITCODE: NO
     DEBUG_INFORMATION_FORMAT: dwarf-with-dsym
 
@@ -50,7 +50,7 @@ targets:
     info:
       path: VizWeight/Info.plist
       properties:
-        NSCameraUsageDescription: "VizWeight needs camera access to scan your food with LiDAR and to photograph nutrition labels and barcodes."
+        NSCameraUsageDescription: "VizWeight uses the camera and LiDAR Scanner to measure your food and read nutrition labels and barcodes. Photos of your meal and of nutrition labels are sent to Google's Gemini AI to name foods and read labels."
         NSMicrophoneUsageDescription: "VizWeight uses the microphone so you can speak your food's weight hands-free."
         NSSpeechRecognitionUsageDescription: "VizWeight uses speech recognition to parse spoken weight values."
         UIRequiredDeviceCapabilities:
@@ -62,9 +62,7 @@ targets:
           UIApplicationSupportsMultipleScenes: false
         CFBundleDisplayName: VizWeight
         CFBundleName: VizWeight
-        CFBundleVersion: "1"
+        CFBundleVersion: "8"
         CFBundleShortVersionString: "1.0"
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
-          - UIInterfaceOrientationLandscapeLeft
-          - UIInterfaceOrientationLandscapeRight

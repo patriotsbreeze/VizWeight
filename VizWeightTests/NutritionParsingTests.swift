@@ -583,6 +583,14 @@ final class NutritionParsingTests: XCTestCase {
         XCTAssertEqual((12.36).roundedToTenth.tenthText, "12.4")
     }
 
+    func testWholeKcalTextRoundsToNearest() {
+        XCTAssertEqual((342.4).wholeKcalText, "342")
+        XCTAssertEqual((342.5).wholeKcalText, "343")
+        XCTAssertEqual((12.5).wholeKcalText, "13")
+        XCTAssertEqual((0.0).wholeKcalText, "0")
+        XCTAssertEqual((-0.4).wholeKcalText, "0")
+    }
+
     func testRefuseMacroCompositionOrdering() {
         // Weighted-flow arithmetic: refuse discounts the food grams AFTER the
         // hidden-fat split, and added fat is never discounted.

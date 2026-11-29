@@ -1,10 +1,14 @@
 import SwiftUI
 import ARKit
+import AVFoundation
 
 struct ScanView: View {
     @StateObject private var viewModel = ScanViewModel()
     @State private var showWeightInput = false
     @State private var arViewController: ARScanViewController?
+    /// Camera access is denied or restricted. ARKit only reports this as a
+    /// session error, which used to leave the screen on "Finding table…".
+    @State private var cameraBlocked = ScanView.cameraIsBlocked()
     /// Two-phase guided-capture progress (`.topSide` / `.topOblique`). Latch once
     /// each viewpoint is seen so a quick sweep through both angles satisfies the
     /// gate. `sawSide` covers the mode's secondary view (side or 45° oblique).
@@ -44,11 +48,21 @@ struct ScanView: View {
         quality.stepwiseCapture ? "45°" : "a side view"
     }
 
+    /// The live AR feed and its capture controls are on screen.
+    private var showsLiveScan: Bool {
+        viewModel.isLiDARAvailable && !cameraBlocked
+    }
+
+    private static func cameraIsBlocked() -> Bool {
+        let status = AVCaptureDevice.authorizationStatus(for: .video)
+        return status == .denied || status == .restricted
+    }
+
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
 
-            if viewModel.isLiDARAvailable {
+            if showsLiveScan {
                 ARViewContainer(
                     quality: quality,
                     onCapture: { frame in
@@ -79,64 +93,88 @@ struct ScanView: View {
                     controllerRef: $arViewController
                 )
                 .ignoresSafeArea()
+            } else if viewModel.isLiDARAvailable {
+                CameraBlockedView()
             } else {
-                SimulatorPlaceholderView(
-                    onMockCapture: {
-                        let mockFrame = createMockFrame()
-                        onFrameCaptured?(mockFrame)
-                        viewModel.scanState = .captured
-                    }
-                )
+                #if DEBUG && targetEnvironment(simulator)
+                if DeviceSupport.simulatesNoLiDAR {
+                    NoLiDARView()
+                } else {
+                    // Development only: the simulator has no LiDAR camera.
+                    SimulatorPlaceholderView(
+                        onMockCapture: {
+                            let mockFrame = createMockFrame()
+                            onFrameCaptured?(mockFrame)
+                            viewModel.scanState = .captured
+                        }
+                    )
+                }
+                #else
+                NoLiDARView()
+                #endif
             }
 
-            VStack {
-                // Top of the screen, clear of the controls card and the plate:
-                // the food and the green scan frame stay unobstructed while the
-                // user reads the angle.
-                if viewModel.isLiDARAvailable && viewModel.scanState == .scanning {
-                    TiltIndicatorView(guidance: tiltGuidance, message: tiltMessage)
-                        .padding(.top, 8)
-                }
-                Spacer()
-                ScanControlsView(
-                    scanState: viewModel.scanState,
-                    depthQuality: viewModel.depthQuality,
-                    tableDetected: viewModel.tableY != nil,
-                    quality: quality,
-                    sawTop: sawTop,
-                    sawSide: sawSide,
-                    currentForwardY: currentForwardY,
-                    onCaptureTop: {
-                        // Step 1 tap: pin the top keyframe at the current pose
-                        // and advance to the 45° step.
-                        arViewController?.captureKeyframeNow(top: true)
-                        sawTop = true
-                    },
-                    onCapture: {
-                        if quality.stepwiseCapture {
-                            // Step 2 tap doubles as the finish: pin the 45°
-                            // keyframe at this exact pose, then capture.
-                            arViewController?.captureKeyframeNow(top: false)
-                            sawSide = true
-                        }
-                        viewModel.scanState = .processing
-                        arViewController?.captureNow()
+            // Without LiDAR or the camera there is nothing to capture, and the
+            // card would sit on "Finding table…" forever. The flow's Cancel
+            // button stays in the navigation bar either way.
+            if showsLiveScan {
+                VStack {
+                    // Top of the screen, clear of the controls card and the plate:
+                    // the food and the green scan frame stay unobstructed while the
+                    // user reads the angle.
+                    if viewModel.scanState == .scanning {
+                        TiltIndicatorView(guidance: tiltGuidance, message: tiltMessage)
+                            .padding(.top, 8)
                     }
-                )
-                .padding(.bottom, 40)
+                    Spacer()
+                    ScanControlsView(
+                        scanState: viewModel.scanState,
+                        depthQuality: viewModel.depthQuality,
+                        tableDetected: viewModel.tableY != nil,
+                        quality: quality,
+                        sawTop: sawTop,
+                        sawSide: sawSide,
+                        currentForwardY: currentForwardY,
+                        onCaptureTop: {
+                            // Step 1 tap: pin the top keyframe at the current pose
+                            // and advance to the 45° step.
+                            arViewController?.captureKeyframeNow(top: true)
+                            sawTop = true
+                        },
+                        onCapture: {
+                            if quality.stepwiseCapture {
+                                // Step 2 tap doubles as the finish: pin the 45°
+                                // keyframe at this exact pose, then capture.
+                                arViewController?.captureKeyframeNow(top: false)
+                                sawSide = true
+                            }
+                            viewModel.scanState = .processing
+                            arViewController?.captureNow()
+                        }
+                    )
+                    .padding(.bottom, 40)
+                }
             }
         }
         .navigationTitle("Scan Meal")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbarColorScheme(.dark, for: .navigationBar)
+        // Light screens (no LiDAR, no camera) need dark bar text.
+        .toolbarColorScheme(showsLiveScan ? .dark : .light, for: .navigationBar)
         .onAppear {
             viewModel.scanState = .scanning
+            cameraBlocked = Self.cameraIsBlocked()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+            // Re-check after the system camera prompt closes or the user
+            // comes back from Settings.
+            cameraBlocked = Self.cameraIsBlocked()
         }
         .onDisappear {
             viewModel.scanState = .idle
         }
     }
 
+    #if DEBUG && targetEnvironment(simulator)
     private func createMockFrame() -> CapturedFrame {
         let image = UIImage(systemName: "fork.knife.circle.fill") ?? UIImage()
         let mockCloud = PointCloud(points: (0..<500).map { _ in
@@ -151,6 +189,7 @@ struct ScanView: View {
         })
         return CapturedFrame(pointCloud: mockCloud, rgbImage: image, camera: nil)
     }
+    #endif
 }
 
 struct ARViewContainer: UIViewControllerRepresentable {
@@ -251,7 +290,9 @@ struct ScanControlsView: View {
 
     var body: some View {
         VStack(spacing: 16) {
-            HStack(spacing: 12) {
+            // Four pills share one row in the two-view modes; tight spacing and
+            // one-line pill text keep words like "Searching" from breaking.
+            HStack(spacing: 8) {
                 StatusPill(
                     icon: "cube.transparent",
                     label: "Depth",
@@ -279,6 +320,7 @@ struct ScanControlsView: View {
                     )
                 }
             }
+            .padding(.horizontal, 12)
 
             if scanState == .scanning {
                 Text(scanHint)
@@ -383,18 +425,22 @@ struct StatusPill: View {
     let active: Bool
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 4) {
             Image(systemName: icon)
                 .font(.system(size: 12, weight: .semibold))
             VStack(alignment: .leading, spacing: 1) {
                 Text(label)
                     .font(.system(size: 10))
                     .foregroundColor(.secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
                 Text(value)
                     .font(.system(size: 12, weight: .semibold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
             }
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, 8)
         .padding(.vertical, 8)
         .background(active ? Color.vizGreen.opacity(0.15) : Color.vizCard)
         .foregroundColor(active ? .vizGreen : .secondary)
@@ -406,6 +452,88 @@ struct StatusPill: View {
     }
 }
 
+/// Shown on the scan screen when the device has no LiDAR Scanner. Real devices
+/// get this; only Debug simulator builds get the mock capture below. Home
+/// shows the same words, so the copy lives here once. It says "device", not
+/// "iPhone": App Review often runs iPhone apps on an iPad.
+struct NoLiDARView: View {
+    static let icon = "iphone.slash"
+    static let title = "This device can't scan food"
+    static let message = "VizWeight measures food in 3D with the LiDAR Scanner. It works on iPhone 12 Pro or any later iPhone Pro or Pro Max, and on iPad Pro from 2020 or later."
+
+    var body: some View {
+        ZStack {
+            Color.vizBackground.ignoresSafeArea()
+            ScrollView {
+                VStack(spacing: 16) {
+                    Image(systemName: Self.icon)
+                        .font(.system(size: 48))
+                        .foregroundColor(.vizGreen)
+                        .padding(.bottom, 4)
+                    Text(Self.title)
+                        .font(.title3.bold())
+                        .foregroundColor(.vizText)
+                    Text(Self.message)
+                        .font(.body)
+                        .foregroundColor(.vizText)
+                }
+                .multilineTextAlignment(.center)
+                .padding(24)
+                .frame(maxWidth: .infinity)
+                .background(Color.vizCard)
+                .cornerRadius(20)
+                .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.vizBorder, lineWidth: 1))
+                .padding(20)
+                .padding(.top, 40)
+            }
+        }
+    }
+}
+
+/// Shown when camera access is off. ARKit can't start without it, so this
+/// takes the place of the live view and links to the app's Settings page.
+struct CameraBlockedView: View {
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        ZStack {
+            Color.vizBackground.ignoresSafeArea()
+            VStack(spacing: 16) {
+                Image(systemName: "camera")
+                    .font(.system(size: 48))
+                    .foregroundColor(.vizGreen)
+                    .padding(.bottom, 4)
+                Text("VizWeight can't use the camera")
+                    .font(.title3.bold())
+                    .foregroundColor(.vizText)
+                Text("Turn on Camera for VizWeight in Settings to scan your plate.")
+                    .font(.body)
+                    .foregroundColor(.secondary)
+
+                Button(action: {
+                    if let url = URL(string: UIApplication.openSettingsURLString) {
+                        openURL(url)
+                    }
+                }) {
+                    Text("Open Settings")
+                        .font(.system(size: 17, weight: .semibold))
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 56)
+                        .background(Color.vizGreen)
+                        .foregroundColor(.white)
+                        .cornerRadius(16)
+                }
+                .padding(.top, 8)
+            }
+            .multilineTextAlignment(.center)
+            .padding(32)
+        }
+    }
+}
+
+#if DEBUG && targetEnvironment(simulator)
+/// Development only. The simulator has no LiDAR camera, so this feeds a mock
+/// frame into the flow. Only Debug simulator builds compile it.
 struct SimulatorPlaceholderView: View {
     let onMockCapture: () -> Void
 
@@ -420,7 +548,7 @@ struct SimulatorPlaceholderView: View {
                 VStack(spacing: 8) {
                     Text("LiDAR Not Available")
                         .font(.title2.bold())
-                        .foregroundColor(.white)
+                        .foregroundColor(.vizText)
                     Text("Requires iPhone 12 Pro or later\nwith LiDAR sensor")
                         .multilineTextAlignment(.center)
                         .foregroundColor(.secondary)
@@ -437,4 +565,5 @@ struct SimulatorPlaceholderView: View {
         }
     }
 }
+#endif
 

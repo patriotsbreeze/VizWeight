@@ -19,10 +19,30 @@ struct ConsumedResultsView: View {
     private let fatColor = Color(red: 0.3, green: 0.7, blue: 1.0)
 
     var body: some View {
+        #if DEBUG
+        ScrollViewReader { proxy in
+            results
+                .onAppear {
+                    // Screenshot fixture `perfood`: the per-food card on top.
+                    guard ScreenshotFixture.active?.screen == .perfood else { return }
+                    DispatchQueue.main.async {
+                        proxy.scrollTo(ScreenshotFixture.perFoodCardID, anchor: .top)
+                    }
+                }
+        }
+        #else
+        results
+        #endif
+    }
+
+    private var results: some View {
         ScrollView {
             VStack(spacing: 24) {
                 consumedCard
                 perFoodCard
+                    #if DEBUG
+                    .id(ScreenshotFixture.perFoodCardID)
+                    #endif
                 additionalInfo
                 saveButton
             }
@@ -40,7 +60,7 @@ struct ConsumedResultsView: View {
     private var consumedCard: some View {
         VStack(spacing: 20) {
             VStack(spacing: 4) {
-                Text(vm.consumedMacros.calories.tenthText)
+                Text(vm.consumedMacros.calories.wholeKcalText)
                     .font(.system(size: 52, weight: .bold, design: .rounded))
                     .foregroundColor(.vizText)
                 Text("calories consumed")
@@ -62,12 +82,20 @@ struct ConsumedResultsView: View {
                 MacroTile(label: "Fiber", value: vm.consumedMacros.fiber, unit: "g", color: .secondary)
             }
 
-            HStack(spacing: 8) {
-                Image(systemName: noScaleIcon)
-                    .foregroundColor(noScaleWarning ? .vizAmber : .secondary)
-                Text(noScaleCaption)
+            VStack(spacing: 8) {
+                HStack(spacing: 8) {
+                    Image(systemName: noScaleIcon)
+                        .foregroundColor(noScaleWarning ? .vizAmber : .secondary)
+                    Text(noScaleCaption)
+                        .font(.caption)
+                        .foregroundColor(noScaleWarning ? .vizAmber : .secondary)
+                }
+
+                // Guideline 1.4.1: say plainly that these are estimates.
+                Text("Estimate only. Numbers can be off, more so without a scale. Not medical advice.")
                     .font(.caption)
-                    .foregroundColor(noScaleWarning ? .vizAmber : .secondary)
+                    .foregroundColor(Color.vizText.opacity(0.6))
+                    .multilineTextAlignment(.center)
             }
         }
         .padding(20)
@@ -171,7 +199,7 @@ struct ConsumedResultsView: View {
                 .font(.subheadline)
                 .foregroundColor(.vizText)
             Spacer()
-            Text("\(macros.calories.tenthText) kcal")
+            Text("\(macros.calories.wholeKcalText) kcal")
                 .font(.system(size: 14, weight: .bold, design: .monospaced))
                 .foregroundColor(.secondary)
         }
@@ -333,7 +361,7 @@ struct ConsumedFoodRow: View {
                                   description: component.nutrition.displayDescription)
                 }
                 Spacer(minLength: 8)
-                Text("\(component.consumedMacros.calories.tenthText) kcal")
+                Text("\(component.consumedMacros.calories.wholeKcalText) kcal")
                     .font(.system(size: 14, weight: .bold, design: .monospaced))
                     .foregroundColor(.vizAmber)
             }

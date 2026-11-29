@@ -695,7 +695,9 @@ final class LabelScanCoordinator: ObservableObject {
                     phase = .barcodeNotFound(digits)
                 }
             } catch {
-                phase = .failed("Barcode lookup failed: \(error.localizedDescription)")
+                print("[LabelScan] barcode lookup failed: \(ErrorText.log(error))")
+                phase = .failed(ErrorText.friendly(error, service: "The food database",
+                                                   fallback: "Couldn't look up that barcode. Check your internet and try again."))
             }
         }
     }
@@ -751,7 +753,9 @@ final class LabelScanCoordinator: ObservableObject {
                 serving = result.reading.serving
                 reading = result.reading
             } catch {
-                warnings.append("Label reading failed: \(error.localizedDescription)")
+                print("[LabelScan] label read failed: \(ErrorText.log(error))")
+                warnings.append(ErrorText.friendly(error, service: "The label reader",
+                                                   fallback: "Couldn't read the label. Try again with the panel flat and well lit."))
             }
         } else {
             warnings.append("Gemini API key not configured — the label text cannot be read; barcode lookups still work.")

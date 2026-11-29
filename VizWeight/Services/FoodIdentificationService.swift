@@ -80,7 +80,12 @@ final class FoodIdentificationService {
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        // Lets the Google Cloud key be restricted to this iOS app.
+        request.setValue(Bundle.main.bundleIdentifier ?? "", forHTTPHeaderField: "X-Ios-Bundle-Identifier")
         request.httpBody = try JSONSerialization.data(withJSONObject: requestBody)
+        // 30 s, not the 60 s default: with the one retry below a stalled
+        // connection would otherwise hold the screen for about two minutes.
+        request.timeoutInterval = 30
 
         // One retry on transient failures (5xx "high demand", request timeout) —
         // a real scan died mid-flow on a momentary Gemini 503.

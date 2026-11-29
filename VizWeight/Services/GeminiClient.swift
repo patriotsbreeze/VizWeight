@@ -58,6 +58,8 @@ struct GeminiClient {
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        // Lets the Google Cloud key be restricted to this iOS app.
+        request.setValue(Bundle.main.bundleIdentifier ?? "", forHTTPHeaderField: "X-Ios-Bundle-Identifier")
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         request.timeoutInterval = options.timeout
 

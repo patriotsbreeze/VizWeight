@@ -125,7 +125,8 @@ struct NutritionPer100g: Equatable {
 
 /// Resolved macros for an item or a whole plate, always carried on a **tenths
 /// grid**: every value is rounded to 0.1 at construction and after every sum,
-/// and the UI prints one decimal to match.
+/// and the UI prints grams to one decimal to match. Calories are shown as
+/// whole kcal (`wholeKcalText`); only the display rounds, not these values.
 ///
 /// Nothing here may be truncated to a whole number. A 0.4 g plate of fat
 /// displayed through `Int()` reads 0 g, which is not "about right" — it is a
@@ -169,6 +170,15 @@ extension Double {
 
     /// Display form of a macro or calorie value: one decimal, never truncated.
     var tenthText: String { String(format: "%.1f", self) }
+
+    /// Display form of a calorie total shown to people: the nearest whole
+    /// kcal (half rounds up, never "-0"). Results are estimates, and a tenth
+    /// of a kcal suggests more accuracy than a scan has (guideline 1.4.1).
+    /// Grams keep `tenthText`, where a 0.4 g value must not read 0.
+    var wholeKcalText: String {
+        let whole = rounded()
+        return String(format: "%.0f", whole == 0 ? 0 : whole)
+    }
 }
 
 struct DensityEntry: Codable {
