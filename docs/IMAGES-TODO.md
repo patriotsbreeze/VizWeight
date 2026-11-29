@@ -1,6 +1,8 @@
 # Images still to drop in
 
 Not linked from any page. Delete this file once every item is done.
+GitHub Pages serves everything in `docs/`, so this file is public at
+/VizWeight/IMAGES-TODO.md until it is deleted.
 
 ## Build 8 app screenshots (placeholders now)
 
@@ -32,7 +34,8 @@ After dropping them in:
 - Measure where the calories, the macro line and the first food row sit on
   `shot-answer` (as a % of its height) and set the `.y-NN` classes on the three
   callouts in index.html step 5 (add matching `.y-NN { top: NN%; }` rules in
-  css/site.css if needed). They use guesses now (14%, 30%, 46%).
+  css/site.css; only `.y-14`, `.y-30` and `.y-46` exist now). Those three are
+  guesses.
 - Measure the screenshot's corner radius on the real PNG; `.shot img` uses
   `border-radius: 14% / 6.45%`.
 
@@ -42,7 +45,8 @@ After dropping them in:
   Apple's Marketing Resources (self-hosted, not hotlinked).
 - `img/qr-app-store.svg` for https://apps.apple.com/app/id6811005278
   (CoreImage CIQRCodeGenerator, level M, 4-module quiet zone).
-- Then set `data-launch="live"` on `<html>` in all four pages. In index.html,
+- Then set `data-launch="live"` on `<html>` in all four pages. That also shows
+  the get box on phones and tablets (it is hidden below 1024px before launch). In index.html,
   uncomment the badge and QR block in the get box (marked `LIVE:`) and the
   `apple-itunes-app` meta in the head. They are commented out because browsers
   fetch hidden images too, which would 404 before the files exist.

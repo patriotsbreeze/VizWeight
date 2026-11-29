@@ -13,6 +13,7 @@
 <link rel="icon" href="img/icon-32.png" sizes="32x32" type="image/png">
 <link rel="apple-touch-icon" href="img/icon-180.png">
 <link rel="preload" href="fonts/archivo-wdth-wght-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/atkinson-hyperlegible-next-wght-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="css/site.css">
 <script src="js/site.js" defer></script>
 <meta property="og:type" content="website">
@@ -23,12 +24,12 @@
 <meta property="og:image" content="https://patriotsbreeze.github.io/VizWeight/img/og.jpg">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="A white plate with a banana and a red apple on a wooden table, seen from above.">
+<meta property="og:image:alt" content="A banana and a red apple on a white plate with a blue dotted rim, on a wooden table, seen from above.">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="VizWeight: scan your plate before and after you eat">
 <meta name="twitter:description" content="An iPhone app that scans your plate in 3D before and after you eat. Then it estimates the calories, protein, carbs and fat you ate.">
 <meta name="twitter:image" content="https://patriotsbreeze.github.io/VizWeight/img/og.jpg">
-<meta name="twitter:image:alt" content="A white plate with a banana and a red apple on a wooden table, seen from above.">
+<meta name="twitter:image:alt" content="A banana and a red apple on a white plate with a blue dotted rim, on a wooden table, seen from above.">
 <!-- After launch, add: <meta name="apple-itunes-app" content="app-id=6811005278"> -->
 </head>
 <body>
@@ -78,7 +79,7 @@
                srcset="img/plate-before-480.webp 480w, img/plate-before-700.webp 700w"
                sizes="(min-width: 1024px) 440px, (min-width: 600px) 38vw, calc(100vw - 32px)"
                width="700" height="875" decoding="async" fetchpriority="high"
-               alt="Top-down photo of a white plate with a red apple and a banana on a wooden table.">
+               alt="Top-down photo of a red apple and a banana on a white plate with a blue dotted rim, on a wooden table.">
           <!-- Mounds measured on this exact 700 x 875 crop, in viewBox units (x, y, rx, ry, rot in degrees, h = relative height). -->
           <svg viewBox="0 0 1000 1250" aria-hidden="true" focusable="false"
                data-mounds='[{"x":348,"y":541,"rx":148,"ry":118,"rot":32,"h":1},{"x":618,"y":423,"rx":74,"ry":39,"rot":42,"h":0.5},{"x":695,"y":509,"rx":84,"ry":74,"rot":-58,"h":0.5},{"x":706,"y":626,"rx":83,"ry":67,"rot":-20,"h":0.5},{"x":661,"y":732,"rx":76,"ry":66,"rot":32,"h":0.5},{"x":578,"y":806,"rx":72,"ry":65,"rot":-89,"h":0.5},{"x":476,"y":833,"rx":63,"ry":54,"rot":-5,"h":0.5}]'>
@@ -90,7 +91,7 @@
             <line class="scan-line" x1="0" y1="0" x2="1000" y2="0"/>
           </svg>
         </div>
-        <figcaption class="small muted">My test plate, from above: one banana and one apple. <span id="hero-dots-note" hidden>The blue dots are drawn to show the idea. Bigger dots mean taller food. A real scan measures many more spots.</span></figcaption>
+        <figcaption class="small muted">My test plate, from above: one banana and one apple. <span id="hero-dots-note" hidden>The blue dots on the fruit are drawn to show the idea. Bigger dots mean taller food. A real scan measures many more spots. The ring of dots is the plate's own pattern.</span></figcaption>
       </figure>
     </div>
   </section>
@@ -99,7 +100,7 @@
   <section id="check" class="section wrap" aria-labelledby="check-title">
     <div class="prose">
       <h2 id="check-title">Will it work on my iPhone?</h2>
-      <p>VizWeight needs a LiDAR sensor (say it “LIE-dar”). LiDAR is a tiny sensor on the back of some iPhones. It measures how far away things are.</p>
+      <p>VizWeight needs a LiDAR sensor (say it <span class="nowrap">"LIE-dar"</span>). LiDAR is a tiny sensor on the back of some iPhones. It measures how far away things are.</p>
       <p>Only Pro iPhones have one. The rule is easy: the name says Pro, and the number is 12 or higher.</p>
       <h3>Find your iPhone's name</h3>
       <ol>
@@ -131,7 +132,7 @@
         <legend>Which iPhone?</legend>
         <div class="chips chips-b"></div>
       </fieldset>
-      <output class="checker-result" aria-live="polite"></output>
+      <div class="checker-result" role="status" aria-live="polite"></div>
     </form>
 
     <details class="full-list">
@@ -148,7 +149,7 @@
       </ul>
       <p>Doesn't work:</p>
       <ul>
-        <li>iPhones without “Pro” in the name, like iPhone 16, 16e, 17, 17e, iPhone Air, iPhone Duo and iPhone SE</li>
+        <li>iPhones without "Pro" in the name, like iPhone 16, 16e, 17, 17e, iPhone Air, iPhone Duo and iPhone SE</li>
         <li>iPhone 11 Pro and older</li>
       </ul>
     </details>
@@ -161,7 +162,7 @@
     <div class="grid">
       <div class="get-main">
         <h2 id="get-title">Get VizWeight</h2>
-        <p class="get-lede">It's free. You need a Pro iPhone with iOS 17 or newer.</p>
+        <p class="get-lede">You need a Pro iPhone with iOS 17 or newer.</p>
         <ol class="steps">
           <li>
             <p class="step-lead">Check your iPhone.</p>
@@ -177,10 +178,10 @@
             <p>Your iPhone may ask for Face ID or your Apple Account password. That's to make sure it's you. You won't be charged.</p>
           </li>
           <li>
-            <p class="step-lead">Open VizWeight and answer two questions.</p>
-            <p>First, it asks to use your camera. Tap Allow. The camera does the scanning.</p>
-            <p>Before your first scan, it asks if it can send photos of your food to Gemini. Gemini is an AI from Google. It looks at a photo and says what food is in it.</p>
+            <p class="step-lead">Start your first scan and answer two questions.</p>
+            <p>On the Today screen, tap Photo&nbsp;+&nbsp;Weight or Photo Only. The app asks if it can send photos of your food to Gemini. Gemini is an AI from Google. It looks at a photo and says what food is in it.</p>
             <p>Tap Agree and continue if you're OK with that. You can change your answer later. Tap the i button on the Today screen, then turn off Send photos to Google Gemini.</p>
+            <p>Then your iPhone asks to use the camera. Tap Allow. The camera does the scanning.</p>
             <figure class="consent-fig">
               <a href="img/shot-consent-full.webp">
                 <img src="img/shot-consent-600.webp"
@@ -192,7 +193,6 @@
             </figure>
           </li>
         </ol>
-        <p class="small muted steps-after">No account. No ads.</p>
       </div>
 
       <aside class="get-box" aria-label="VizWeight in the App Store">
@@ -200,7 +200,6 @@
           <img src="img/icon-64.png" width="64" height="64" alt="">
           <span class="wordmark">VizWeight</span>
         </p>
-        <p class="if-soon">Not in the App Store yet. Check back soon.</p>
         <!-- LIVE: at launch, add the badge and QR files (see IMAGES-TODO.md), then remove these two comment lines.
         <p class="if-live">
           <a class="badge-link" href="https://apps.apple.com/app/id6811005278">
@@ -229,20 +228,20 @@
       <p>You pick one on the Today screen.</p>
     </div>
     <dl class="modes">
-      <dt>Photo + Weight</dt>
+      <dt>Photo&nbsp;+&nbsp;Weight</dt>
       <dd>You scan the plate and weigh it on a kitchen scale. The scale tells the app exactly how much food is gone, so the numbers come out closer.</dd>
       <dt>Photo Only (No Scale)</dt>
       <dd>You only scan. The app works out the weight from the size of the food. It's quicker, but the numbers can be further off.</dd>
     </dl>
-    <p class="modes-note">I used Photo + Weight for this plate.</p>
+    <p class="modes-note">I used Photo&nbsp;+&nbsp;Weight for this plate.</p>
 
-    <ol class="story">
+    <ol class="story" role="list">
       <li>
         <span class="step-num" aria-hidden="true">1</span>
         <div class="step-text">
           <h3>Hold your phone over the plate and tap Capture Top View.</h3>
           <p>Use a flat table with nothing else near the plate. Spread the foods out so one doesn't hide another. Wait until the Table bubble says Locked.</p>
-          <p>Hold the phone about a ruler's length above the food (30 cm, or 1 foot). Then tilt your phone, like you're looking at the plate from your chair. When it says Angle good, tap Capture 45° View &amp; Finish.</p>
+          <p>Hold the phone above the plate so the whole plate and some table show on screen. Then tilt your phone, like you're looking at the plate from your chair. When it says Angle good, tap Capture 45° View &amp; Finish.</p>
           <figure class="pose-fig">
             <img src="img/overhead-pose-600.webp"
                  srcset="img/overhead-pose-600.webp 600w, img/overhead-pose-900.webp 900w"
@@ -284,9 +283,9 @@
       <li>
         <span class="step-num" aria-hidden="true">3</span>
         <div class="step-text">
-          <p class="step-tag">Photo + Weight only</p>
           <h3>Put the whole plate on a kitchen scale.</h3>
-          <p>Type the number of grams. This plate weighed 359 grams, food and plate together.</p>
+          <p>Skip this step if you use Photo Only.</p>
+          <p>Type the number of grams. This plate weighed 359&nbsp;grams, food and plate together.</p>
         </div>
         <div class="shot">
           <a href="img/shot-weigh-full.webp">
@@ -304,7 +303,7 @@
         <div class="step-text">
           <h3>Eat. Then scan what's left.</h3>
           <p>Use the same plate and take the same two photos. With a scale, weigh it again.</p>
-          <p>Ate everything? Tap I ate everything and skip the scan. I ate both foods, so that's what I did. The empty plate weighed 149 grams.</p>
+          <p>Ate everything? Tap I ate everything and skip the scan. I ate both foods, so that's what I did. The empty plate weighed 149&nbsp;grams.</p>
         </div>
         <div class="shot">
           <a href="img/shot-leftovers-full.webp">
@@ -321,8 +320,8 @@
         <span class="step-num" aria-hidden="true">5</span>
         <div class="step-text">
           <h3>See what you ate.</h3>
-          <p class="answer"><mark class="eaten"><span class="kcal">116</span> calories</mark> <span class="macros">0.7 g protein, 27.5 g carbs, 0.3 g fat</span></p>
-          <p>Each food gets its own line. Mine showed 58 calories for the banana and 58 for the apple. If a portion looks wrong, drag its slider. Tap Save Meal to keep it in History.</p>
+          <p class="answer"><mark class="eaten"><span class="kcal">116</span>&nbsp;calories</mark> <span class="macros">0.7&nbsp;g&nbsp;protein, 27.5&nbsp;g&nbsp;carbs, 0.3&nbsp;g&nbsp;fat</span></p>
+          <p>Each food gets its own line. Mine showed 58&nbsp;calories for the banana and 58 for the apple. If a portion looks wrong, drag its slider. Tap Save Meal to keep it in History.</p>
           <p class="muted">These numbers are estimates. Treat them as a good guess, not an exact count.</p>
         </div>
         <figure class="answer-fig">
@@ -399,7 +398,7 @@
     <div class="sci-row grid">
       <div class="prose">
         <p>The app does all of this before you eat and again after. The difference is what you ate.</p>
-        <p>With a kitchen scale, the app doesn't have to guess the total. The scale gives the exact grams that are gone. The 3D scan only has to split those grams between the foods. On my plate, it split 210 grams into 106 g of banana and 104 g of apple.</p>
+        <p>With a kitchen scale, the app doesn't have to guess the total. The scale gives the exact grams that are gone. The 3D scan only has to split those grams between the foods. On my plate, it split 210&nbsp;grams into 106&nbsp;g of banana and 104&nbsp;g of apple. That 210&nbsp;g includes the banana peel and the apple core. The app knows that and leaves them out of the calories.</p>
       </div>
       <figure class="diff-fig">
         <div class="diff">
@@ -411,7 +410,7 @@
               <path d="M22 64 C15 50 20 32 34 32 C38 32 40 34 41 34 C42 34 44 32 48 32 C62 32 66 50 60 64 Z" class="ln dots thin"/>
               <path d="M62 64 C64 56 72 51 84 51 C96 51 102 56 104 64 Z" class="ln dots thin"/>
             </svg>
-            <figcaption>Plate before: 359 g</figcaption>
+            <figcaption>Plate before: 359&nbsp;g</figcaption>
           </figure>
           <span class="op" aria-hidden="true">−</span>
           <figure>
@@ -420,21 +419,21 @@
               <desc id="dc2-desc">The same plate, now empty.</desc>
               <path d="M8 72 C11 66 18 64 28 64 H92 C102 64 109 66 112 72 Z" class="ln surf thin"/>
             </svg>
-            <figcaption>Plate after: 149 g</figcaption>
+            <figcaption>Plate after: 149&nbsp;g</figcaption>
           </figure>
           <span class="op" aria-hidden="true">=</span>
           <figure>
             <svg viewBox="0 24 120 52" width="120" height="52" role="img" aria-labelledby="dc3-title dc3-desc">
-              <title id="dc3-title">What you ate</title>
+              <title id="dc3-title">What left the plate</title>
               <desc id="dc3-desc">The apple and the banana, filled in orange, with no plate.</desc>
               <path d="M8 64 H112" class="ln thin"/>
               <path d="M22 64 C15 50 20 32 34 32 C38 32 40 34 41 34 C42 34 44 32 48 32 C62 32 66 50 60 64 Z" class="ln eaten-fill thin"/>
               <path d="M62 64 C64 56 72 51 84 51 C96 51 102 56 104 64 Z" class="ln eaten-fill thin"/>
             </svg>
-            <figcaption>You ate: 210 g</figcaption>
+            <figcaption>Gone from the plate: 210&nbsp;g</figcaption>
           </figure>
         </div>
-        <figcaption class="small muted diff-legend">Orange: the part you ate. I ate it all, so the plate was empty after.</figcaption>
+        <figcaption class="small muted diff-legend">Orange: what left the plate. I ate both foods, so the plate was empty after.</figcaption>
       </figure>
     </div>
 
@@ -475,7 +474,7 @@
           </ul>
           <h3>Good to know</h3>
           <ul>
-            <li>Apps you build with a free Apple Account stop opening after 7 days. Plug your phone back in and press Run in Xcode to fix it.</li>
+            <li>Apps you build with a free Apple Account stop opening after 7&nbsp;days. Plug your phone back in and press Run in Xcode to fix it.</li>
             <li>You can try it in practice mode with no sign-ups. Practice mode uses a sample food list, so it won't name your real food.</li>
             <li>To name real food, you need a free Gemini API key from Google. That's a secret code that lets the app talk to Gemini. You must be 18 or older to get one.</li>
           </ul>
@@ -492,7 +491,7 @@
     <div>
       <p>VizWeight gives estimates, not medical advice. Talk to a doctor or a registered dietitian before you change how you eat.</p>
       <p>Nutrition data: U.S. Department of Agriculture, Agricultural Research Service, FoodData Central.</p>
-      <p class="if-live">Apple, the Apple logo, iPhone and App Store are trademarks of Apple Inc., registered in the U.S. and other countries. Google and Gemini are trademarks of Google LLC.</p>
+      <p class="if-live">iPhone and App Store are trademarks of Apple Inc., registered in the U.S. and other countries. Google and Gemini are trademarks of Google LLC.</p>
       <p>© 2026 Brendan Lo</p>
       <p>Page updated November 29, 2026</p>
     </div>

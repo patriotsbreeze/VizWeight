@@ -13,6 +13,7 @@
 <link rel="icon" href="img/icon-32.png" sizes="32x32" type="image/png">
 <link rel="apple-touch-icon" href="img/icon-180.png">
 <link rel="preload" href="fonts/archivo-wdth-wght-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/atkinson-hyperlegible-next-wght-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="css/site.css">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="VizWeight">
@@ -22,11 +23,12 @@
 <meta property="og:image" content="https://patriotsbreeze.github.io/VizWeight/img/og.jpg">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="A white plate with a banana and a red apple on a wooden table, seen from above.">
+<meta property="og:image:alt" content="A banana and a red apple on a white plate with a blue dotted rim, on a wooden table, seen from above.">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Privacy policy for VizWeight">
 <meta name="twitter:description" content="What the VizWeight app sends, who gets it and why. Your meals stay on your iPhone.">
 <meta name="twitter:image" content="https://patriotsbreeze.github.io/VizWeight/img/og.jpg">
+<meta name="twitter:image:alt" content="A banana and a red apple on a white plate with a blue dotted rim, on a wooden table, seen from above.">
 </head>
 <body>
 <a class="skip-link" href="#main">Skip to main content</a>
@@ -61,45 +63,45 @@
   </ul>
 
   <h2 id="sent">What leaves your phone</h2>
-  <table class="data-table">
-    <thead>
-      <tr>
-        <th scope="col">What is sent</th>
-        <th scope="col">Who gets it</th>
-        <th scope="col">Why</th>
-        <th scope="col">When</th>
+  <table class="data-table" role="table" aria-labelledby="sent">
+    <thead role="rowgroup">
+      <tr role="row">
+        <th scope="col" role="columnheader">What is sent</th>
+        <th scope="col" role="columnheader">Who gets it</th>
+        <th scope="col" role="columnheader">Why</th>
+        <th scope="col" role="columnheader">When</th>
       </tr>
     </thead>
-    <tbody>
-      <tr>
-        <td data-label="What is sent">Camera photos from the scan. This is the whole picture, so anything else in view goes too. Also where each food sits in the photo.</td>
-        <td data-label="Who gets it">Google (Gemini API)</td>
-        <td data-label="Why">Name foods, estimate portions, count pieces</td>
-        <td data-label="When">Each scan, before and after, once you allow it</td>
+    <tbody role="rowgroup">
+      <tr role="row">
+        <td role="cell" data-label="What is sent">Camera photos from the scan. This is the whole picture, so anything else in view goes too. Also where each food sits in the photo.</td>
+        <td role="cell" data-label="Who gets it">Google (Gemini API)</td>
+        <td role="cell" data-label="Why">Name foods, estimate portions, count pieces</td>
+        <td role="cell" data-label="When">Each scan, before and after, once you allow it</td>
       </tr>
-      <tr>
-        <td data-label="What is sent">Photos of Nutrition Facts labels you take or pick</td>
-        <td data-label="Who gets it">Google (Gemini API)</td>
-        <td data-label="Why">Read the label</td>
-        <td data-label="When">Only when you scan or pick one</td>
+      <tr role="row">
+        <td role="cell" data-label="What is sent">Photos of Nutrition Facts labels you take or pick</td>
+        <td role="cell" data-label="Who gets it">Google (Gemini API)</td>
+        <td role="cell" data-label="Why">Read the label</td>
+        <td role="cell" data-label="When">Only when you scan or pick one</td>
       </tr>
-      <tr>
-        <td data-label="What is sent">Food and brand names</td>
-        <td data-label="Who gets it">Google (Gemini API), sometimes with Google Search</td>
-        <td data-label="Why">Pick the best match, or find a food the lists don't have</td>
-        <td data-label="When">During nutrition lookup</td>
+      <tr role="row">
+        <td role="cell" data-label="What is sent">Food and brand names</td>
+        <td role="cell" data-label="Who gets it">Google (Gemini API), sometimes with Google Search</td>
+        <td role="cell" data-label="Why">Pick the best match, or find a food the lists don't have</td>
+        <td role="cell" data-label="When">During nutrition lookup</td>
       </tr>
-      <tr>
-        <td data-label="What is sent">Food names, what you type in food search, barcode numbers</td>
-        <td data-label="Who gets it">USDA FoodData Central (through api.data.gov)</td>
-        <td data-label="Why">Nutrition, and how heavy a food is for its size</td>
-        <td data-label="When">While you check foods and look up nutrition</td>
+      <tr role="row">
+        <td role="cell" data-label="What is sent">Food names, what you type in food search, barcode numbers</td>
+        <td role="cell" data-label="Who gets it">USDA FoodData Central (through api.data.gov)</td>
+        <td role="cell" data-label="Why">Nutrition, and how heavy a food is for its size</td>
+        <td role="cell" data-label="When">While you check foods and look up nutrition</td>
       </tr>
-      <tr>
-        <td data-label="What is sent">Food names</td>
-        <td data-label="Who gets it">Aqua-Calc (through RapidAPI)</td>
-        <td data-label="Why">How heavy a food is for its size</td>
-        <td data-label="When">Some lookups</td>
+      <tr role="row">
+        <td role="cell" data-label="What is sent">Food names</td>
+        <td role="cell" data-label="Who gets it">Aqua-Calc (through RapidAPI)</td>
+        <td role="cell" data-label="Why">How heavy a food is for its size</td>
+        <td role="cell" data-label="When">Some lookups</td>
       </tr>
     </tbody>
   </table>
@@ -108,7 +110,7 @@
   <figure class="diagram-p">
     <svg viewBox="0 0 360 680" width="360" height="680" role="img" aria-labelledby="dp-title dp-desc">
       <title id="dp-title">What leaves your iPhone</title>
-      <desc id="dp-desc">Your iPhone keeps your meals. Three lines go out from it. One goes to Google Gemini with photos of food and labels, and food names. One goes to USDA FoodData Central with food names and barcode numbers. One goes to Aqua-Calc through RapidAPI with food names.</desc>
+      <desc id="dp-desc">Your iPhone keeps your meals. Three lines go out from it. One goes to Google Gemini with photos of food and labels, and food and brand names. One goes to USDA FoodData Central with food names, searches and barcode numbers. One goes to Aqua-Calc through RapidAPI with food names.</desc>
       <defs>
         <marker id="arrowhead" viewBox="0 0 8 8" refX="8" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
           <path d="M0 0 L8 4 L0 8 Z" class="ink-fill"/>
@@ -126,16 +128,16 @@
       <rect x="40" y="260" width="310" height="120" rx="6" class="ln bgf"/>
       <text x="56" y="300" class="svg-text bold">Google Gemini</text>
       <text x="56" y="330" class="svg-text">photos of food and labels,</text>
-      <text x="56" y="358" class="svg-text">food names</text>
+      <text x="56" y="358" class="svg-text">food and brand names</text>
       <rect x="40" y="400" width="310" height="120" rx="6" class="ln bgf"/>
       <text x="56" y="440" class="svg-text bold">USDA FoodData Central</text>
-      <text x="56" y="470" class="svg-text">food names,</text>
+      <text x="56" y="470" class="svg-text">food names, searches,</text>
       <text x="56" y="498" class="svg-text">barcode numbers</text>
       <rect x="40" y="540" width="310" height="120" rx="6" class="ln bgf"/>
       <text x="56" y="580" class="svg-text bold">Aqua-Calc (via RapidAPI)</text>
       <text x="56" y="610" class="svg-text">food names</text>
     </svg>
-    <figcaption class="small muted">What leaves your iPhone, and who gets it. Your meal history never leaves the phone. Nothing comes to me, because I don't run a server.</figcaption>
+    <figcaption class="small muted">What leaves your iPhone, and who gets it. The table above has the full list. Your meal history never leaves the phone.</figcaption>
   </figure>
 
   <h2 id="stays">What stays on your phone</h2>
@@ -147,13 +149,13 @@
 
   <h2 id="mine">What I get</h2>
   <ul>
-    <li>Nothing. There's no server.</li>
+    <li>No photos, meals or food names. There's no server.</li>
     <li>You may have turned on Share With App Developers. It's in Settings, Privacy &amp; Security, Analytics &amp; Improvements. If so, Apple may send me crash reports. They don't include photos or meals.</li>
   </ul>
 
   <h2 id="keep">How long others keep it</h2>
   <p>The app uses Google's paid Gemini API. Google keeps what the app sends for a limited time to catch abuse. Google doesn't use it to improve its products, and that includes training its AI.</p>
-  <p>Sometimes the app asks Gemini to search Google for a food. Google keeps those search requests for 30 days.</p>
+  <p>Sometimes the app asks Gemini to search Google for a food. Google keeps those search requests for 30&nbsp;days.</p>
   <!-- OWNER: approve this sentence before launch (App Store guideline 5.1.1(i), "same or equal protection"). -->
   <p>I only use services that protect this data at least as well as this policy does.</p>
   <p>Each service follows its own policy:</p>
@@ -166,7 +168,7 @@
 
   <h2 id="choices">Your choices</h2>
   <ul>
-    <li>Say no to the AI, or change your answer later. Tap the i button on the Today screen, then turn off Send photos to Google Gemini. Without it, the app can't name foods.</li>
+    <li>Say no to the AI, or change your answer later. Tap the i button on the Today screen, then turn off Send photos to Google Gemini. Without it, you can't scan.</li>
     <li>Delete a meal: tap History, tap the meal, then tap Delete Meal.</li>
     <li>Delete everything: delete the app.</li>
     <li>Camera: open Settings, then VizWeight, then Camera.</li>
@@ -205,7 +207,7 @@
     <div>
       <p>VizWeight gives estimates, not medical advice. Talk to a doctor or a registered dietitian before you change how you eat.</p>
       <p>Nutrition data: U.S. Department of Agriculture, Agricultural Research Service, FoodData Central.</p>
-      <p class="if-live">Apple, the Apple logo, iPhone and App Store are trademarks of Apple Inc., registered in the U.S. and other countries. Google and Gemini are trademarks of Google LLC.</p>
+      <p class="if-live">iPhone and App Store are trademarks of Apple Inc., registered in the U.S. and other countries. Google and Gemini are trademarks of Google LLC.</p>
       <p>© 2026 Brendan Lo</p>
       <p>Page updated November 29, 2026</p>
     </div>

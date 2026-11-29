@@ -13,6 +13,7 @@
 <link rel="icon" href="img/icon-32.png" sizes="32x32" type="image/png">
 <link rel="apple-touch-icon" href="img/icon-180.png">
 <link rel="preload" href="fonts/archivo-wdth-wght-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/atkinson-hyperlegible-next-wght-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="css/site.css">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="VizWeight">
@@ -22,11 +23,12 @@
 <meta property="og:image" content="https://patriotsbreeze.github.io/VizWeight/img/og.jpg">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="A white plate with a banana and a red apple on a wooden table, seen from above.">
+<meta property="og:image:alt" content="A banana and a red apple on a white plate with a blue dotted rim, on a wooden table, seen from above.">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Help and contact for VizWeight">
 <meta name="twitter:description" content="Answers for the VizWeight iPhone app, and how to email for help.">
 <meta name="twitter:image" content="https://patriotsbreeze.github.io/VizWeight/img/og.jpg">
+<meta name="twitter:image:alt" content="A banana and a red apple on a white plate with a blue dotted rim, on a wooden table, seen from above.">
 </head>
 <body>
 <a class="skip-link" href="#main">Skip to main content</a>
@@ -92,7 +94,7 @@
 
   <h2 id="scanning">Scanning</h2>
 
-  <h3 id="no-lidar">The app says “This iPhone can't scan food.”</h3>
+  <h3 id="no-lidar">The app says "This iPhone can't scan food."</h3>
   <p>Your iPhone doesn't have LiDAR, so it can't measure food in 3D. Only Pro iPhones from the 12 Pro on have it.</p>
   <figure class="consent-fig">
     <a href="img/shot-nolidar-full.webp">
@@ -104,34 +106,43 @@
     <figcaption class="small muted">What the app shows on an iPhone without LiDAR.</figcaption>
   </figure>
 
-  <h3 id="finding-table">It's stuck on “Finding table…”</h3>
+  <h3 id="finding-table">It's stuck on "Finding table…"</h3>
   <p>Use a flat, plain table and more light. Hold the phone a little higher, so some bare table shows around the plate. Move slowly.</p>
 
   <h3 id="gray-button">The capture button is gray.</h3>
   <p>For the first photo, point the phone straight down. Wait until the Table bubble says Locked. For the second photo, tilt to about 45° and wait for Angle good.</p>
 
   <h3 id="camera">I tapped Don't Allow for the camera.</h3>
-  <p>Open Settings, scroll down to VizWeight, and turn on Camera.</p>
+  <p>The scan screen will say "VizWeight can't use the camera." Tap Open Settings there, then turn on Camera.</p>
 
   <h3 id="ai">I said no to the AI question.</h3>
-  <p>Tap the i button on the Today screen, then turn on Send photos to Google Gemini. Without it, the app can't name your food.</p>
+  <p>Start a scan again, and the app asks again. Tap Agree and continue. Or tap the i button on the Today screen and turn on Send photos to Google Gemini. Without it, you can't scan.</p>
 
   <h3 id="wrong-name">It named my food wrong.</h3>
   <p>On Confirm each item, tap the name and pick the right food. Or tap Something else… and type it. For packaged food, tap Scan barcode or Scan label.</p>
 
-  <h3 id="busy">It shows an error while naming or looking up food.</h3>
-  <p>Check your Wi-Fi or mobile data. Wait a minute and try again.</p>
+  <h3 id="offline">It says "No internet connection."</h3>
+  <p>Check your Wi-Fi or mobile data. Then tap Try Again.</p>
+
+  <h3 id="busy">It says "The food-recognition service is busy."</h3>
+  <p>Wait a minute, then tap Try Again.</p>
+
+  <h3 id="no-names">It says "Couldn't name the foods."</h3>
+  <p>Tap Try Again. If it keeps happening, email me.</p>
+
+  <h3 id="stopped">It says "Scanning stopped."</h3>
+  <p>Close the scan screen and start the scan again.</p>
 
   <h2 id="results">Results</h2>
 
   <h3 id="numbers">The numbers look wrong.</h3>
-  <p>Check the food names first. If a name is wrong, the numbers will be too. Then drag that food's slider. Photo + Weight gives closer numbers.</p>
+  <p>Check the food names first. If a name is wrong, the numbers will be too. Then drag that food's slider. Photo&nbsp;+&nbsp;Weight gives closer numbers.</p>
 
   <h3 id="medical">Is this medical advice?</h3>
   <p>No. The numbers are estimates. Ask a doctor or a dietitian about what you eat. If tracking food starts to feel stressful, take a break and talk to someone you trust.</p>
 
   <h3 id="source">Where do the calories come from?</h3>
-  <p>From USDA FoodData Central. For packaged food, they can come from the label or barcode instead.</p>
+  <p>Mostly from USDA FoodData Central. If USDA doesn't have a food, the app asks Gemini to search Google. It can also use a UK food list that's built into the app. For packaged food, the label or barcode can be used instead.</p>
 
   <h3 id="internet">Does it need the internet?</h3>
   <p>Yes, to name foods and look up nutrition. Saved meals open without it.</p>
@@ -149,7 +160,7 @@
 
   <div class="if-public">
     <h2 id="built-it">If you built it yourself</h2>
-    <h3 id="seven-days">I built it myself and it stopped opening after 7 days.</h3>
+    <h3 id="seven-days">I built it myself and it stopped opening after 7&nbsp;days.</h3>
     <p>That's the limit for apps built with a free Apple Account. Plug in your iPhone and press Run in Xcode again. <a href="https://github.com/patriotsbreeze/VizWeight#readme">The guide is on GitHub.</a></p>
   </div>
 
@@ -164,7 +175,7 @@
     <div>
       <p>VizWeight gives estimates, not medical advice. Talk to a doctor or a registered dietitian before you change how you eat.</p>
       <p>Nutrition data: U.S. Department of Agriculture, Agricultural Research Service, FoodData Central.</p>
-      <p class="if-live">Apple, the Apple logo, iPhone and App Store are trademarks of Apple Inc., registered in the U.S. and other countries. Google and Gemini are trademarks of Google LLC.</p>
+      <p class="if-live">iPhone and App Store are trademarks of Apple Inc., registered in the U.S. and other countries. Google and Gemini are trademarks of Google LLC.</p>
       <p>© 2026 Brendan Lo</p>
       <p>Page updated November 29, 2026</p>
     </div>

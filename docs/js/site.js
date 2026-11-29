@@ -69,7 +69,7 @@
        iPhone Duo (no LiDAR): https://www.apple.com/iphone-duo/specs/
        iPhone 16e (no LiDAR): https://www.apple.com/iphone-16e/specs/
        Line-up, no plain "iPhone 18" yet: https://www.apple.com/iphone/compare/
-     iPhone 12 Pro through 16 Pro Max (Pro and Pro Max only) have LiDAR; no
+     iPhone 12 Pro through 18 Pro Max (Pro and Pro Max only) have LiDAR; no
      other iPhone does. Only verified models are listed. 1 = has LiDAR. */
   var PHONES = {
     "12": [["iPhone 12 mini", 0], ["iPhone 12", 0], ["iPhone 12 Pro", 1], ["iPhone 12 Pro Max", 1]],
@@ -81,11 +81,13 @@
     "18": [["iPhone 18 Pro", 1], ["iPhone 18 Pro Max", 1]]
   };
 
-  /* Chips in the first group that answer straight away. */
+  /* Chips in the first group that answer straight away. VizWeight needs iOS 17,
+     which iPhone X, iPhone 8 and the first iPhone SE can't run, so those two
+     chips (mayNotInstall) don't promise the app's own message. */
   var DIRECT = {
-    "old": { result: "no", name: "iPhone 11 and older models", plural: true },
+    "old": { result: "no", name: "iPhone 11 and older models", plural: true, mayNotInstall: true },
     "air": { result: "no", name: "iPhone Air" },
-    "se": { result: "no", name: "iPhone SE" },
+    "se": { result: "no", name: "iPhone SE", mayNotInstall: true },
     "duo": { result: "no", name: "iPhone Duo" },
     "unsure": { result: "unknown" }
   };
@@ -159,14 +161,17 @@
     ]);
   }
 
-  function noResult(output, name, plural) {
+  function noResult(output, name, plural, mayNotInstall) {
     var first = plural
       ? " " + name + " don't have LiDAR, so VizWeight can't measure food on them."
       : " The " + name + " doesn't have LiDAR, so VizWeight can't measure food on it.";
-    var where = plural ? "one of them" : "it";
+    var message = "\"This iPhone can't scan food.\"";
+    var second = mayNotInstall
+      ? "If you can install VizWeight, the app will say " + message
+      : "If you open the app on " + (plural ? "one of them" : "it") + ", the app will say " + message;
     show(output, "no", [
       para([strong("Not this phone."), first]),
-      para(["If you open the app on " + where + ", the app will say “This iPhone can't scan food.”"])
+      para([second])
     ]);
   }
 
@@ -193,7 +198,7 @@
     var groupB = form.querySelector("[data-group='b']");
     var legendB = groupB.querySelector("legend");
     var chipsB = groupB.querySelector(".chips");
-    var output = form.querySelector("output");
+    var output = form.querySelector(".checker-result");
 
     form.addEventListener("submit", function (e) { e.preventDefault(); });
 
@@ -224,7 +229,7 @@
       var direct = DIRECT[value];
       if (!direct) return;
       if (direct.result === "unknown") unsureResult(output);
-      else noResult(output, direct.name, direct.plural);
+      else noResult(output, direct.name, direct.plural, direct.mayNotInstall);
     });
 
     groupB.addEventListener("change", function (e) {
