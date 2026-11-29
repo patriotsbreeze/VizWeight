@@ -386,7 +386,7 @@ struct MealRowView: View {
             Spacer()
 
             VStack(alignment: .trailing, spacing: 2) {
-                Text(meal.totalCalories.tenthText)
+                Text(meal.totalCalories.wholeKcalText)
                     .font(.system(size: 17, weight: .bold, design: .monospaced))
                     .foregroundColor(.vizAmber)
                 Text("kcal")

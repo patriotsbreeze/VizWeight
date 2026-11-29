@@ -31,7 +31,7 @@ struct MacroRingView: View {
             }
 
             VStack(spacing: 4) {
-                Text(macros.calories.tenthText)
+                Text(macros.calories.wholeKcalText)
                     .font(.system(size: 34, weight: .bold, design: .monospaced))
                     .foregroundColor(.vizText)
                 Text("kcal")
@@ -85,7 +85,7 @@ struct MacroLegendRow: View {
                 .foregroundColor(.vizText)
             Text("·")
                 .foregroundColor(.secondary)
-            Text("\(calories.tenthText) kcal")
+            Text("\(calories.wholeKcalText) kcal")
                 .font(.system(size: 12, design: .monospaced))
                 .foregroundColor(.secondary)
         }

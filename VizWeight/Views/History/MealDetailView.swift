@@ -78,7 +78,7 @@ struct MealDetailView: View {
         HStack {
             MacroRingView(macros: mealMacros, diameter: 120)
             VStack(alignment: .leading, spacing: 8) {
-                MetricRow(label: isConsumed ? "Consumed" : "Calories", value: "\(meal.totalCalories.tenthText) kcal", color: .vizAmber)
+                MetricRow(label: isConsumed ? "Consumed" : "Calories", value: "\(meal.totalCalories.wholeKcalText) kcal", color: .vizAmber)
                 if isConsumed {
                     MetricRow(label: "Eaten", value: "\(String(format: "%.0f", meal.consumedWeightGrams))g", color: .vizText)
                     MetricRow(label: "Before → After", value: "\(String(format: "%.0f", meal.grossWeightBefore)) → \(String(format: "%.0f", meal.grossWeightAfter))g", color: .secondary)
@@ -237,7 +237,7 @@ struct DetailIngredientRow: View {
             Spacer()
 
             VStack(alignment: .trailing, spacing: 2) {
-                Text("\(component.calories.tenthText) kcal")
+                Text("\(component.calories.wholeKcalText) kcal")
                     .font(.system(size: 13, weight: .bold, design: .monospaced))
                     .foregroundColor(.vizAmber)
                 Text("\(component.protein.tenthText)P \(component.carbs.tenthText)C \(component.fat.tenthText)F")
