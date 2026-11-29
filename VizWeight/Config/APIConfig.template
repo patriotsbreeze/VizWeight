@@ -1,0 +1,30 @@
+// Copy this file to APIConfig.swift in this same folder (VizWeight/Config/).
+// APIConfig.swift is gitignored, so your keys stay on your computer.
+// This template is not part of the Xcode project and is never compiled.
+//
+// Left exactly as it is, the app runs in practice mode: sample foods,
+// no sign-ups. To name real foods, an adult (18+) gets a Gemini key from
+// Google AI Studio (https://aistudio.google.com/apikey), and you get a USDA
+// FoodData Central key (https://fdc.nal.usda.gov/api-key-signup/).
+// Paste each key between the quotes in APIConfig.swift.
+
+import Foundation
+
+enum APIConfig {
+    // The literal "YOUR_GEMINI_KEY_HERE" is a sentinel: leaving it verbatim
+    // makes the app use a mock food list / mock portion estimates / a mock
+    // piece count (the label's own serving count), skip LLM row adjudication,
+    // turn the web-search nutrition tier into a no-op, and refuse to read a
+    // nutrition label (a scanned barcode still resolves).
+    // Any other placeholder string fires real requests.
+    static let geminiAPIKey = "YOUR_GEMINI_KEY_HERE"
+    static let geminiBaseURL = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.6-flash:generateContent"
+
+    static let usdaAPIKey = "YOUR_USDA_API_KEY"
+    static let usdaBaseURL = "https://api.nal.usda.gov/fdc/v1"
+
+    // Aqua-Calc Foods (RapidAPI) — optional measured-density tier.
+    static let aquaCalcHost = "aqua-calc-foods.p.rapidapi.com"
+    static let aquaCalcKey = "YOUR_RAPIDAPI_KEY"             // optional
+    static let aquaCalcBaseURL = "https://aqua-calc-foods.p.rapidapi.com"
+}
