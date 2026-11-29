@@ -3,9 +3,9 @@
 // This template is not part of the Xcode project and is never compiled.
 //
 // Left exactly as it is, the app runs in practice mode: sample foods,
-// no sign-ups. To name real foods, an adult (18+) gets a Gemini key from
-// Google AI Studio (https://aistudio.google.com/apikey), and you get a USDA
-// FoodData Central key (https://fdc.nal.usda.gov/api-key-signup/).
+// no sign-ups. To name real foods, get a Gemini key from Google AI Studio
+// (https://aistudio.google.com/apikey) and a USDA FoodData Central key
+// (https://fdc.nal.usda.gov/api-key-signup/).
 // Paste each key between the quotes in APIConfig.swift.
 
 import Foundation

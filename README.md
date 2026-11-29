@@ -109,8 +109,6 @@ A key is a long code that lets the app use an online service.
 
 - A Gemini key from [Google AI Studio](https://aistudio.google.com/apikey).
   Gemini is the Google AI that names the foods in your photo.
-  Google only gives these keys to people who are 18 or older.
-  So an adult must get this key.
 - A USDA FoodData Central key from the [sign-up page](https://fdc.nal.usda.gov/api-key-signup/).
   FoodData Central is the U.S. food list that gives the nutrition numbers.
 
