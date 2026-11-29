@@ -874,6 +874,13 @@ a:hover { text-decoration-thickness: 2.5px; }
 .page ul, .page ol { padding-left: 1.2em; }
 .page li + li { margin-top: 0.4em; }
 .page figure { margin-top: 24px; }
+/* A line quoted word for word from the app. */
+.app-quote {
+  margin-top: 1em;
+  padding-left: 16px;
+  border-left: 3px solid var(--hairline);
+}
+.app-quote + p { margin-top: 1em; }
 .page figcaption { margin-top: 8px; }
 .on-this-page { margin-top: 32px; }
 .on-this-page h2 { margin-top: 0; font-size: 1.375rem; }

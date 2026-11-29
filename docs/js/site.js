@@ -165,7 +165,7 @@
     var first = plural
       ? " " + name + " don't have LiDAR, so VizWeight can't measure food on them."
       : " The " + name + " doesn't have LiDAR, so VizWeight can't measure food on it.";
-    var message = "\"This iPhone can't scan food.\"";
+    var message = "\"This device can't scan food.\"";
     var second = mayNotInstall
       ? "If you can install VizWeight, the app will say " + message
       : "If you open the app on " + (plural ? "one of them" : "it") + ", the app will say " + message;
