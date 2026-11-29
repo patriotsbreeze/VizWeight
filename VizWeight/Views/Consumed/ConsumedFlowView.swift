@@ -148,6 +148,10 @@ struct AIConsentView: View {
                 Text("Google keeps this for a limited time to check for abuse and does not use it to train its AI. Nothing is sold or used for ads. There's no account, and your meals stay on this device.")
                     .foregroundColor(.vizText)
 
+                Text("You can turn this off later. Tap the i button on the Today screen.")
+                    .font(.subheadline)
+                    .foregroundColor(.secondary)
+
                 Link("Read the privacy policy", destination: AppLinks.privacy)
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundColor(.vizGreen)

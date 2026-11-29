@@ -8,6 +8,7 @@ struct HomeView: View {
     /// optional — an `isPresented` sheet could build with a stale quality on
     /// its first presentation, showing the wrong capture flow (no 45° step).
     @State private var activeConsumedQuality: ScanQuality? = nil
+    @State private var showAbout = false
 
     /// The only modes offered: before/after top + 45° with a scale, and the
     /// same capture without one. The other `ScanQuality` cases (and the
@@ -16,7 +17,7 @@ struct HomeView: View {
     private let offeredModes: [ScanQuality] = [.topOblique, .photoOnly]
 
     var body: some View {
-        NavigationView {
+        NavigationStack {
             ZStack {
                 Color.vizBackground.ignoresSafeArea()
 
@@ -33,8 +34,22 @@ struct HomeView: View {
             .navigationTitle("VizWeight")
             .navigationBarTitleDisplayMode(.large)
             .toolbarColorScheme(.light, for: .navigationBar)
+            .toolbar {
+                // The consent screen points here ("the i button on the
+                // Today screen") for turning Gemini sharing off.
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(action: { showAbout = true }) {
+                        Image(systemName: "info.circle")
+                    }
+                    .accessibilityLabel("About VizWeight")
+                }
+            }
             .sheet(item: $activeConsumedQuality) { quality in
                 ConsumedFlowView(quality: quality)
+                    .preferredColorScheme(.light)
+            }
+            .sheet(isPresented: $showAbout) {
+                AboutView()
                     .preferredColorScheme(.light)
             }
         }
@@ -200,6 +215,115 @@ struct HomeView: View {
 
     private var todayMeals: [MealEntry] {
         allMeals.filter { Calendar.current.isDateInToday($0.timestamp) }
+    }
+}
+
+/// Opened from the Today screen's info button. Holds the privacy policy link
+/// App Review needs inside the app (guideline 5.1.1(i)) and the switch that
+/// withdraws consent to send photos and food names to Gemini (5.1.1(ii)),
+/// plus the device requirement, the estimates note and the data credits.
+struct AboutView: View {
+    /// Same key as the consent screen: turning this off makes
+    /// `ConsumedFlowView` show `AIConsentView` again before the next scan.
+    /// The switch only turns sharing off. Turning it on happens only on
+    /// `AIConsentView`, so nobody agrees without reading what is sent.
+    @AppStorage(AIConsentView.storageKey) private var aiConsent = false
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    if aiConsent {
+                        Toggle("Share photos and food names with Google Gemini", isOn: $aiConsent)
+                    } else {
+                        Text("Off. VizWeight will ask before your next scan.")
+                            .foregroundColor(.secondary)
+                    }
+                } header: {
+                    sectionHeader("Food photos and Google's AI")
+                } footer: {
+                    Text(aiConsent
+                         ? "VizWeight needs this to name the foods on your plate. Turn it off and the app will ask again before your next scan."
+                         : "VizWeight needs this to name the foods on your plate.")
+                }
+
+                Section {
+                    Text("iPhone 12 Pro or any later iPhone Pro or Pro Max, and iPad Pro from 2020 or later. These have the LiDAR Scanner that measures food in 3D.")
+                } header: {
+                    sectionHeader("Works on")
+                }
+
+                Section {
+                    Text("VizWeight's numbers are estimates and can be off, more so without a kitchen scale. It isn't a medical device and doesn't give medical or diet advice. Talk to a doctor or registered dietitian before you change how you eat.")
+                } header: {
+                    sectionHeader("Estimates only")
+                }
+
+                Section {
+                    webLink("Privacy policy", AppLinks.privacy)
+                    webLink("Help and contact", AppLinks.support)
+                    webLink("Website", AppLinks.site)
+                } header: {
+                    sectionHeader("Help and privacy")
+                }
+
+                // Only what the app really uses: the live USDA and Aqua-Calc
+                // (RapidAPI) lookups and the bundled CoFIDNutrition, SRRefuse
+                // and FAODensityDatabase files. FoodDensityDatabase.json is
+                // our own curated list.
+                Section {
+                    credit("U.S. Department of Agriculture, Agricultural Research Service. FoodData Central (fdc.nal.usda.gov).")
+                    credit("USDA SR Legacy (SR28) refuse data, for peels, pits and bones.")
+                    credit("McCance and Widdowson's Composition of Foods Integrated Dataset 2021 (UK). Contains public sector information licensed under the Open Government Licence v3.0.")
+                    credit("FAO/INFOODS Density Database, version 2.0.")
+                    credit("Aqua-Calc food density data (aqua-calc.com), through RapidAPI.")
+                } header: {
+                    sectionHeader("Food data")
+                } footer: {
+                    Text(versionText)
+                }
+            }
+            .navigationTitle("About VizWeight")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+        }
+        .tint(.vizGreen)
+    }
+
+    /// Keeps headers in sentence case (grouped lists uppercase them).
+    private func sectionHeader(_ title: String) -> some View {
+        Text(title).textCase(nil)
+    }
+
+    private func credit(_ text: String) -> some View {
+        Text(text)
+            .font(.subheadline)
+            .foregroundColor(.vizText)
+    }
+
+    private func webLink(_ title: String, _ url: URL) -> some View {
+        Link(destination: url) {
+            HStack {
+                Text(title)
+                Spacer()
+                Image(systemName: "arrow.up.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundColor(.secondary)
+                    .accessibilityHidden(true)
+            }
+        }
+    }
+
+    private var versionText: String {
+        let info = Bundle.main.infoDictionary
+        let version = info?["CFBundleShortVersionString"] as? String ?? "?"
+        let build = info?["CFBundleVersion"] as? String ?? "?"
+        return "Version \(version) (\(build))"
     }
 }
 
