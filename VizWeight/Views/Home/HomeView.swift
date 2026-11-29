@@ -173,21 +173,24 @@ struct HomeView: View {
                         color: .vizGreen,
                         label: "Protein",
                         grams: todayMacros.protein,
-                        calories: todayMacros.protein * 4
+                        calories: todayMacros.protein * 4,
+                        stacked: true
                     )
                     Divider()
                     MacroLegendRow(
                         color: .vizAmber,
                         label: "Carbs",
                         grams: todayMacros.carbohydrates,
-                        calories: todayMacros.carbohydrates * 4
+                        calories: todayMacros.carbohydrates * 4,
+                        stacked: true
                     )
                     Divider()
                     MacroLegendRow(
                         color: Color(red: 0.3, green: 0.7, blue: 1.0),
                         label: "Fat",
                         grams: todayMacros.fat,
-                        calories: todayMacros.fat * 9
+                        calories: todayMacros.fat * 9,
+                        stacked: true
                     )
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)

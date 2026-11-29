@@ -126,7 +126,7 @@ enum ScanQuality: Equatable, CaseIterable {
         case .quick:      return "camera.viewfinder"
         case .topSide:    return "cube.transparent"
         case .topOblique: return "scalemass.fill"
-        case .photoOnly:  return "bolt.badge.camera"
+        case .photoOnly:  return "camera.fill"
         }
     }
 

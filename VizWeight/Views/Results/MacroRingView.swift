@@ -70,29 +70,40 @@ struct MacroLegendRow: View {
     let label: String
     let grams: Double
     let calories: Double
+    /// Always stack grams over kcal. Home sets this so its three rows match
+    /// even when a short label like "Fat" would fit on one line.
+    var stacked = false
 
     /// One line when the row is wide enough (meal detail); next to the ring
     /// on Home the column is narrow, so grams and kcal stack instead of
     /// breaking "Protein" or "kcal" across lines.
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack {
-                swatch
-                labelText
-                Spacer()
-                gramsText
-                Text("·")
-                    .foregroundColor(.secondary)
-                kcalText
-            }
-            HStack(spacing: 6) {
-                swatch
-                labelText
-                Spacer(minLength: 4)
-                VStack(alignment: .trailing, spacing: 1) {
+        if stacked {
+            stackedRow
+        } else {
+            ViewThatFits(in: .horizontal) {
+                HStack {
+                    swatch
+                    labelText
+                    Spacer()
                     gramsText
+                    Text("·")
+                        .foregroundColor(.secondary)
                     kcalText
                 }
+                stackedRow
+            }
+        }
+    }
+
+    private var stackedRow: some View {
+        HStack(spacing: 6) {
+            swatch
+            labelText
+            Spacer(minLength: 4)
+            VStack(alignment: .trailing, spacing: 1) {
+                gramsText
+                kcalText
             }
         }
     }
