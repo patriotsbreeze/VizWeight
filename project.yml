@@ -62,7 +62,7 @@ targets:
           UIApplicationSupportsMultipleScenes: false
         CFBundleDisplayName: VizWeight
         CFBundleName: VizWeight
-        CFBundleVersion: "1"
+        CFBundleVersion: "8"
         CFBundleShortVersionString: "1.0"
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
