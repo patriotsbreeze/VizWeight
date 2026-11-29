@@ -148,6 +148,8 @@ struct FoodMatchService {
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        // Lets the Google Cloud key be restricted to this iOS app.
+        request.setValue(Bundle.main.bundleIdentifier ?? "", forHTTPHeaderField: "X-Ios-Bundle-Identifier")
         request.httpBody = body
         request.timeoutInterval = 12   // never stall the results screen on this
 
