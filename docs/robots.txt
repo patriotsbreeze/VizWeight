@@ -1,0 +1,4 @@
+# This file only takes effect at a domain root, such as a custom domain.
+# On patriotsbreeze.github.io/VizWeight/ crawlers read the github.io root instead.
+User-agent: *
+Allow: /
