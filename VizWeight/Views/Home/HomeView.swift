@@ -41,18 +41,47 @@ struct HomeView: View {
     }
 
     /// The two mode buttons, straight on the page — with only two options a
-    /// dropdown was just an extra tap.
+    /// dropdown was just an extra tap. A device without LiDAR can't scan, so
+    /// it gets an explanation instead.
+    @ViewBuilder
     private var modeButtons: some View {
-        VStack(spacing: 12) {
-            ForEach(offeredModes, id: \.self) { quality in
-                modeButton(
-                    icon: quality.modeIcon,
-                    title: quality.displayName,
-                    subtitle: quality.consumedSubtitle,
-                    action: { activeConsumedQuality = quality }
-                )
+        if DeviceSupport.canScan {
+            VStack(spacing: 12) {
+                ForEach(offeredModes, id: \.self) { quality in
+                    modeButton(
+                        icon: quality.modeIcon,
+                        title: quality.displayName,
+                        subtitle: quality.consumedSubtitle,
+                        action: { activeConsumedQuality = quality }
+                    )
+                }
             }
+        } else {
+            noLiDARCard
         }
+    }
+
+    private var noLiDARCard: some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: NoLiDARView.icon)
+                .font(.system(size: 20, weight: .semibold))
+                .foregroundColor(.vizGreen)
+                .frame(width: 28)
+            VStack(alignment: .leading, spacing: 6) {
+                Text(NoLiDARView.title)
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundColor(.vizText)
+                Text(NoLiDARView.message)
+                    .font(.subheadline)
+                    .foregroundColor(.vizText)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .padding(16)
+        .background(Color.vizCard)
+        .cornerRadius(20)
+        .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.vizBorder, lineWidth: 1))
     }
 
     private func modeButton(icon: String, title: String, subtitle: String, action: @escaping () -> Void) -> some View {

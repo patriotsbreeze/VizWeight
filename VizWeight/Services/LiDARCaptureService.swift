@@ -17,6 +17,38 @@ extension LiDARCaptureDelegate {
     func didUpdateCameraForwardY(_ forwardY: Float) {}
 }
 
+/// Whether this device can run a scan. Apple has no device-capability key for
+/// LiDAR, so phones without it can install the app; Home and the scan screen
+/// check this and show an explanation instead of the capture flow.
+enum DeviceSupport {
+    /// Scene-reconstruction mesh support is the LiDAR Scanner check.
+    static var hasLiDAR: Bool {
+        ARWorldTrackingConfiguration.supportsSceneReconstruction(.mesh)
+    }
+
+    /// A Debug simulator build feeds a mock frame instead of a scan
+    /// (`SimulatorPlaceholderView`). Release builds never have it.
+    static var hasMockCapture: Bool {
+        #if DEBUG && targetEnvironment(simulator)
+        return true
+        #else
+        return false
+        #endif
+    }
+
+    /// Launch argument for testing the unsupported-device screens in the
+    /// simulator (or on a LiDAR phone).
+    static var simulatesNoLiDAR: Bool {
+        ProcessInfo.processInfo.arguments.contains("-simulateNoLiDAR")
+    }
+
+    /// A Debug simulator build counts as supported so development keeps its
+    /// mock capture.
+    static var canScan: Bool {
+        (hasLiDAR || hasMockCapture) && !simulatesNoLiDAR
+    }
+}
+
 final class LiDARCaptureService: NSObject {
     weak var delegate: LiDARCaptureDelegate?
 
@@ -68,7 +100,7 @@ final class LiDARCaptureService: NSObject {
     private let keyframeRefreshInterval = 20  // processed frames (~7 s at ~3 Hz)
 
     var isLiDARSupported: Bool {
-        ARWorldTrackingConfiguration.supportsSceneReconstruction(.mesh)
+        DeviceSupport.hasLiDAR
     }
 
     /// Pass an existing session (e.g. from ARSCNView) so the same session drives
