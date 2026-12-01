@@ -436,64 +436,82 @@
   </section>
 
   <!-- 4. How can a phone measure food? -->
-  <section id="science" class="section wrap" aria-labelledby="sci-title">
-    <h2 id="sci-title">How can a phone measure food?</h2>
-
-    <div class="sci-row grid">
-      <div class="prose">
-        <p>Pro iPhones have a LiDAR sensor next to the camera. It sends out tiny dots of light that your eyes can't see. Then it times how long each dot takes to bounce back. A fast bounce means that spot is close. A slow bounce means it's farther away.</p>
+  <section id="science" class="section band-scan science" aria-labelledby="sci-title">
+    <div class="wrap">
+      <div class="section-head">
+        <h2 id="sci-title">How can a phone measure food?</h2>
+        <p class="lede">The app does all of this before you eat and again after. The difference is what you ate.</p>
       </div>
-      <figure class="diagram-a">
-        <svg viewBox="0 0 360 320" width="360" height="320" role="img" aria-labelledby="da-title da-desc">
-          <title id="da-title">How LiDAR sees</title>
-          <desc id="da-desc">Dots of light go down from the phone. They bounce back sooner from the top of the food than from the table.</desc>
-          <rect x="150" y="20" width="60" height="10" rx="5" class="ink-fill"/>
-          <text x="222" y="32" class="svg-text muted">Your phone</text>
-          <path d="M8 270 H352" class="ln"/>
-          <path d="M60 270 C66 260 78 257 96 257 H264 C282 257 294 260 300 270 Z" class="ln surf"/>
-          <path d="M100 257 C112 190 150 160 190 160 C232 160 252 205 262 257 Z" class="ln dots"/>
-          <g class="scan-stroke" stroke-dasharray="3 4">
-            <path d="M180 30 L40 270"/>
-            <path d="M180 30 L117 207"/>
-            <path d="M180 30 L190 160"/>
-            <path d="M180 30 L238 189"/>
-            <path d="M180 30 L320 270"/>
-          </g>
-          <g class="scan-fill">
-            <circle cx="40" cy="270" r="4"/>
-            <circle cx="117" cy="207" r="4"/>
-            <circle cx="190" cy="160" r="4"/>
-            <circle cx="238" cy="189" r="4"/>
-            <circle cx="320" cy="270" r="4"/>
-          </g>
-          <text x="8" y="44" class="svg-text bold">Short trip =</text>
-          <text x="8" y="68" class="svg-text bold">high spot</text>
-          <path d="M96 74 Q150 110 186 154" class="ln thin"/>
-          <circle cx="190" cy="160" r="6" class="ln thin"/>
-          <text x="8" y="302" class="svg-text">Long trip = low spot</text>
-          <path d="M40 284 V276" class="ln thin"/>
-        </svg>
-        <figcaption class="small muted">Each blue dot is one spot the sensor measured.</figcaption>
-      </figure>
-    </div>
 
-    <div class="sci-row grid">
-      <div class="prose">
-        <p>LiDAR only sees the top of the food. The app fills in the shape down to the plate. That tells it how much space each food takes up.</p>
-        <p>Size isn't enough, though. A cup of rice and a cup of chicken weigh different amounts. So the app needs to know what each food is. Gemini names the foods, and you check the names. Then the app looks up how heavy that food is for its size.</p>
-        <p>Last, it finds each food in USDA FoodData Central. That's a free food list from the U.S. government. It says how many calories are in each gram. A barcode or a Nutrition Facts label works too.</p>
+      <div class="sci-row sci-measure">
+        <div class="sci-text">
+          <h3>It measures the shape.</h3>
+          <p>Pro iPhones have a LiDAR sensor next to the camera. It sends out tiny dots of light that your eyes can't see. Then it times how long each dot takes to bounce back. A fast bounce means that spot is close. A slow bounce means it's farther away.</p>
+          <p>LiDAR only sees the top of the food. The app fills in the shape down to the plate. That tells it how much space each food takes up.</p>
+        </div>
+        <figure class="diagram-a">
+          <svg viewBox="0 0 360 320" width="360" height="320" role="img" aria-labelledby="da-title da-desc">
+            <title id="da-title">How LiDAR sees</title>
+            <desc id="da-desc">Dots of light go down from the phone. They bounce back sooner from the top of the food than from the table.</desc>
+            <rect x="150" y="20" width="60" height="10" rx="5" class="ink-fill"/>
+            <text x="222" y="32" class="svg-text muted">Your phone</text>
+            <path d="M8 270 H352" class="ln"/>
+            <path d="M60 270 C66 260 78 257 96 257 H264 C282 257 294 260 300 270 Z" class="ln surf"/>
+            <path d="M100 257 C112 190 150 160 190 160 C232 160 252 205 262 257 Z" class="ln dots"/>
+            <g class="scan-stroke" stroke-dasharray="3 4">
+              <path d="M180 30 L40 270"/>
+              <path d="M180 30 L117 207"/>
+              <path d="M180 30 L190 160"/>
+              <path d="M180 30 L238 189"/>
+              <path d="M180 30 L320 270"/>
+            </g>
+            <g class="scan-fill">
+              <circle cx="40" cy="270" r="4"/>
+              <circle cx="117" cy="207" r="4"/>
+              <circle cx="190" cy="160" r="4"/>
+              <circle cx="238" cy="189" r="4"/>
+              <circle cx="320" cy="270" r="4"/>
+            </g>
+            <text x="8" y="44" class="svg-text bold">Short trip =</text>
+            <text x="8" y="68" class="svg-text bold">high spot</text>
+            <path d="M96 74 Q150 110 186 154" class="ln thin"/>
+            <circle cx="190" cy="160" r="6" class="ln thin"/>
+            <text x="8" y="302" class="svg-text">Long trip = low spot</text>
+            <path d="M40 284 V276" class="ln thin"/>
+          </svg>
+          <figcaption class="small muted">Each blue dot is one spot the sensor measured.</figcaption>
+        </figure>
       </div>
-    </div>
 
-    <div class="sci-row grid">
-      <div class="prose">
-        <p>The app does all of this before you eat and again after. The difference is what you ate.</p>
-        <p>With a kitchen scale, the app doesn't have to guess the total. The scale gives the exact grams that are gone. The 3D scan only has to split those grams between the foods. On my plate, it split 210&nbsp;grams into 106&nbsp;g of banana and 104&nbsp;g of apple. That 210&nbsp;g includes the banana peel and the apple core. The app knows that and leaves them out of the calories.</p>
+      <div class="sci-row sci-pair">
+        <div class="sci-text">
+          <h3>It names the food.</h3>
+          <p class="sci-pull">Size isn't enough, though. A cup of rice and a cup of chicken weigh different amounts.</p>
+          <p>So the app needs to know what each food is. Gemini names the foods, and you check the names. Then the app looks up how heavy that food is for its size.</p>
+        </div>
+        <div class="sci-text">
+          <h3>It looks up the nutrition.</h3>
+          <p>Last, it finds each food in USDA FoodData Central. That's a free food list from the U.S. government. It says how many calories are in each gram. A barcode or a Nutrition Facts label works too.</p>
+        </div>
       </div>
-    </div>
 
-    <div class="sci-row grid">
-      <div class="prose cant">
+      <div class="sci-row sci-scale">
+        <div class="sci-text">
+          <h3>A scale makes it closer.</h3>
+          <p>With a kitchen scale, the app doesn't have to guess the total. The scale gives the exact grams that are gone. The 3D scan only has to split those grams between the foods.</p>
+          <p>On my plate, it split 210&nbsp;grams into 106&nbsp;g of banana and 104&nbsp;g of apple. That 210&nbsp;g includes the banana peel and the apple core. The app knows that and leaves them out of the calories.</p>
+        </div>
+        <figure class="split-fig">
+          <p class="split-total" aria-hidden="true"><span class="num">210&nbsp;g</span> gone from my plate</p>
+          <div class="split" aria-hidden="true">
+            <span class="split-part split-banana"><span class="split-name">Banana</span> <span class="num">106&nbsp;g</span></span>
+            <span class="split-part split-apple"><span class="split-name">Apple</span> <span class="num">104&nbsp;g</span></span>
+          </div>
+          <figcaption class="small muted">The scale gave the total. The 3D scan split it between the two foods.</figcaption>
+        </figure>
+      </div>
+
+      <div class="sci-row sci-cant">
         <h3>What it can't do</h3>
         <ul>
           <li>It only works on Pro iPhones with LiDAR.</li>

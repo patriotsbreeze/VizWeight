@@ -1161,21 +1161,115 @@ a:hover { text-decoration-thickness: 2.5px; }
   .y-88 { top: 88%; }
 }
 
-/* ---------- Science ---------- */
+/* ---------- How can a phone measure food? (scanner band) ---------- */
 
-.sci-row + .sci-row { margin-top: 32px; }
-.sci-row > figure { margin-top: 24px; }
-.sci-row figcaption { margin-top: 8px; max-width: var(--measure); }
-@media (min-width: 1024px) {
-  .sci-row { align-items: start; }
-  .sci-row > .prose { grid-column: 1 / span 6; }
-  .sci-row > figure { grid-column: 7 / span 6; margin-top: 0; }
-  .sci-row + .sci-row { margin-top: 56px; }
+.science .section-head { margin-bottom: 64px; }
+.sci-row + .sci-row {
+  margin-top: 64px;
+  padding-top: 64px;
+  border-top: 1px solid var(--hairline);
 }
+.sci-text h3 { margin-top: 0; }
+.sci-text > p { max-width: var(--measure); }
+.sci-text + .sci-text { margin-top: 48px; }
+.sci-row > figure { margin-top: 36px; }
+.sci-row figcaption { margin-top: 12px; max-width: var(--measure); }
 
-.diagram-a { max-width: 480px; }
+.sci-pull {
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-stretch: 112%;
+  font-size: clamp(1.625rem, 1.2rem + 1.6vw, 2.5rem);
+  letter-spacing: -0.02em;
+  line-height: 1.1;
+  color: var(--text);
+}
+.sci-pull + p { margin-top: 1.1em; }
+
+.diagram-a { max-width: 500px; }
 .diagram-a svg { width: 100%; height: auto; display: block; }
 
+/* The 210 g split, drawn to scale. */
+.split-fig { max-width: 520px; }
+.split-total {
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-stretch: 112%;
+  font-size: 1.25rem;
+  color: var(--text-muted);
+}
+.split-total .num {
+  display: block;
+  color: var(--eaten);
+  font-weight: 900;
+  font-stretch: 125%;
+  font-size: clamp(3.5rem, 2.6rem + 3vw, 5rem);
+  letter-spacing: -0.04em;
+  line-height: 0.95;
+}
+.split {
+  display: flex;
+  gap: 4px;
+  margin-top: 18px;
+  height: 72px;
+  transform-origin: left center;
+}
+.split-part {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-width: 0;
+  padding: 0 16px;
+  border-radius: 12px;
+  color: #1A1204;
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-stretch: 112%;
+  font-size: 1.25rem;
+  line-height: 1.1;
+}
+.split-name { font-family: var(--font-body); font-weight: 700; font-stretch: 100%; font-size: 0.9375rem; }
+.split-banana { flex: 106 1 0; background: var(--eaten); }
+.split-apple { flex: 104 1 0; background: color-mix(in oklab, var(--eaten) 62%, #FFFFFF); }
+@media (forced-colors: active) {
+  .split-part { border: 2px solid CanvasText; }
+}
+
+.sci-cant ul {
+  margin-top: 8px;
+  padding-left: 1.2em;
+  max-width: var(--measure);
+}
+.sci-cant li + li { margin-top: 0.4em; }
+
+@media (min-width: 1024px) {
+  .sci-row {
+    display: grid;
+    grid-template-columns: repeat(12, minmax(0, 1fr));
+    column-gap: 32px;
+    align-items: center;
+  }
+  .sci-measure .sci-text { grid-column: 1 / span 6; }
+  .sci-measure .diagram-a { grid-column: 8 / span 5; margin-top: 0; }
+  .sci-pair { align-items: start; }
+  .sci-pair .sci-text { grid-column: 1 / span 6; }
+  .sci-pair .sci-text + .sci-text { grid-column: 8 / span 5; margin-top: 0; padding-top: 0.2em; }
+  .sci-scale .sci-text { grid-column: 1 / span 6; }
+  .sci-scale .split-fig { grid-column: 8 / span 5; margin-top: 0; }
+  .sci-cant h3 { grid-column: 1 / span 4; }
+  .sci-cant ul {
+    grid-column: 5 / span 8;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    column-gap: 40px;
+    row-gap: 0.6em;
+    margin-top: 0;
+  }
+  .sci-cant { align-items: baseline; }
+  .sci-cant li + li { margin-top: 0; }
+}
+
+/* Drawing classes shared by every diagram on the site. */
 .ln { fill: none; stroke: var(--text); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .surf { fill: var(--surface); }
 .bgf { fill: var(--bg); }
@@ -1192,9 +1286,6 @@ a:hover { text-decoration-thickness: 2.5px; }
 }
 .svg-text.bold { font-weight: 700; }
 .svg-text.muted { fill: var(--text-muted); }
-
-
-.cant ul { padding-left: 1.2em; max-width: var(--measure); }
 
 /* ---------- Build band (the only full-width colored band) ---------- */
 
@@ -1334,6 +1425,32 @@ a:hover { text-decoration-thickness: 2.5px; }
   .chip span { transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.15s ease; }
   .chip:hover span { transform: translateY(-1px); }
 
+  /* Science: the LiDAR rays reach out and the dots land as the diagram
+     scrolls in; the 210 g bar grows. Scroll-driven, so it only runs where
+     the browser supports it. Elsewhere the drawings are simply complete. */
+  @supports ((animation-timeline: view()) and (animation-range: entry)) {
+    .diagram-a { view-timeline: --lidar block; }
+    .diagram-a .scan-stroke {
+      transform-box: view-box;
+      transform-origin: 180px 30px;
+      animation: rays-out linear both;
+      animation-timeline: --lidar;
+      animation-range: entry 30% cover 45%;
+    }
+    .diagram-a .scan-fill circle {
+      transform-box: fill-box;
+      transform-origin: center;
+      animation: dot-land linear both;
+      animation-timeline: --lidar;
+      animation-range: cover 30% cover 48%;
+    }
+    .split {
+      animation: grow-x linear both;
+      animation-timeline: view();
+      animation-range: entry 40% cover 40%;
+    }
+  }
+
   .button { transition: background-color 0.15s ease, transform 0.15s ease; }
   .button:hover { transform: translateY(-1px); }
 }
@@ -1351,4 +1468,14 @@ a:hover { text-decoration-thickness: 2.5px; }
 }
 @keyframes tile-in {
   from { opacity: 0; transform: translateY(18px) scale(0.96); }
+}
+@keyframes rays-out {
+  from { transform: scale(0.15); opacity: 0.2; }
+}
+@keyframes dot-land {
+  from { transform: scale(0); }
+  70% { transform: scale(1.5); }
+}
+@keyframes grow-x {
+  from { transform: scaleX(0.12); }
 }
