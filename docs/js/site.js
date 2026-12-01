@@ -1,4 +1,4 @@
-/* VizWeight site: hero dots and the phone checker. No libraries.
+/* VizWeight site: hero dots, the phone checker and the how-it-works stage. No libraries.
    The pages work without this file. Everything it shows starts out `hidden`. */
 (function () {
   "use strict";
@@ -157,7 +157,7 @@
   function yesResult(output, name) {
     show(output, "yes", [
       para([strong("Yes."), " The " + name + " has LiDAR, so VizWeight works on it. It also needs iOS 17 or newer. You can check under Settings, General, About, iOS Version."]),
-      para([link("Next: get the app", "#get")])
+      para([link("Next: find it in the App Store", "#store")])
     ]);
   }
 
@@ -243,6 +243,79 @@
     form.hidden = false;
   }
 
+  /* ---------- 3. Sticky stage for the how-it-works steps ----------
+     From 1024px the CSS shows one sticky stage beside steps 1 to 4. This copies
+     each step's picture into it and shows the one for the step in the middle of
+     the screen. The copies are decoration: the stage is aria-hidden and inert,
+     and each step keeps its own picture for screen readers. */
+  function setUpStage() {
+    var wrap = document.querySelector(".story-wrap");
+    if (!wrap || !("IntersectionObserver" in window)) return;
+    var steps = Array.prototype.slice.call(wrap.querySelectorAll(".story > li[data-step]"));
+    if (!steps.length) return;
+
+    var stage = document.createElement("div");
+    stage.className = "stage";
+    stage.setAttribute("aria-hidden", "true");
+    stage.setAttribute("inert", "");
+    var frame = document.createElement("div");
+    frame.className = "stage-frame";
+    var count = document.createElement("p");
+    count.className = "stage-count";
+
+    var items = {};
+    steps.forEach(function (step) {
+      var media = step.querySelector(".step-media");
+      if (!media) return;
+      var copy = media.cloneNode(true);
+      copy.className = "stage-item";
+      Array.prototype.forEach.call(copy.querySelectorAll("[id]"), function (el) { el.removeAttribute("id"); });
+      Array.prototype.forEach.call(copy.querySelectorAll("[aria-labelledby]"), function (el) { el.removeAttribute("aria-labelledby"); });
+      Array.prototype.forEach.call(copy.querySelectorAll("img"), function (img) { img.alt = ""; });
+      Array.prototype.forEach.call(copy.querySelectorAll("a"), function (a) { a.tabIndex = -1; });
+      frame.appendChild(copy);
+      items[step.getAttribute("data-step")] = copy;
+    });
+
+    stage.appendChild(frame);
+    stage.appendChild(count);
+    wrap.appendChild(stage);
+    document.documentElement.classList.add("has-stage");
+
+    var current = null;
+    function activate(n) {
+      if (n === current) return;
+      current = n;
+      steps.forEach(function (step) {
+        step.classList.toggle("is-active", step.getAttribute("data-step") === n);
+      });
+      Object.keys(items).forEach(function (key) {
+        items[key].classList.toggle("is-active", key === n);
+      });
+      count.textContent = "Step " + n + " of " + steps.length;
+    }
+    activate(steps[0].getAttribute("data-step"));
+
+    /* A step becomes active as it crosses the middle of the screen. */
+    var io = new IntersectionObserver(function (entries) {
+      entries.forEach(function (entry) {
+        if (entry.isIntersecting) activate(entry.target.getAttribute("data-step"));
+      });
+    }, { rootMargin: "-45% 0px -45% 0px" });
+    steps.forEach(function (step) { io.observe(step); });
+  }
+
+  /* Building the stage makes steps 1 to 4 taller. When the page opens on a
+     link to a spot below them (like ./#get from the Help page), the browser's
+     jump lands in the wrong place, so jump again once the layout is final. */
+  function returnToHashTarget() {
+    if (!location.hash || location.hash.length < 2) return;
+    var target = document.getElementById(decodeURIComponent(location.hash.slice(1)));
+    if (target) target.scrollIntoView({ behavior: "instant", block: "start" });
+  }
+
   drawHeroDots();
   setUpChecker();
+  setUpStage();
+  returnToHashTarget();
 })();
