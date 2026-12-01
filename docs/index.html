@@ -107,7 +107,191 @@
     </div>
   </section>
 
-  <!-- 2. Will it work on my iPhone? -->
+  <!-- 2. One plate, from full to empty -->
+  <section id="how-to" class="section band-scan how" aria-labelledby="how-title">
+    <div class="wrap">
+      <div class="section-head">
+        <h2 id="how-title">One plate, from full to empty</h2>
+        <p class="lede">I scanned one banana and one apple with VizWeight. Every screen below comes from that one plate.</p>
+      </div>
+
+      <div class="modes">
+        <div class="modes-intro">
+          <h3>Two ways to scan</h3>
+          <p>You pick one on the Today screen. I used Photo&nbsp;+&nbsp;Weight for this plate.</p>
+        </div>
+        <dl class="modes-list">
+          <div>
+            <dt>Photo&nbsp;+&nbsp;Weight</dt>
+            <dd>You scan the plate and weigh it on a kitchen scale. The scale tells the app exactly how much food is gone, so the numbers come out closer.</dd>
+          </div>
+          <div>
+            <dt>Photo Only (No Scale)</dt>
+            <dd>You only scan. The app works out the weight from the size of the food. It's quicker, but the numbers can be further off.</dd>
+          </div>
+        </dl>
+      </div>
+
+      <!-- Steps 1 to 4. From 1024px, site.js copies each .step-media into one sticky
+           stage beside the steps. Without JS, or on smaller screens, each picture
+           stays under its own step. -->
+      <div class="story-wrap">
+        <ol class="story" role="list">
+          <li data-step="1">
+            <div class="step-text">
+              <span class="step-num" aria-hidden="true">1</span>
+              <h3>Scan the full plate.</h3>
+              <p>Hold your phone above the plate and tap Capture Top View. Then tilt it and tap Capture 45° View &amp; Finish.</p>
+              <details class="more">
+                <summary>Tips for a good scan</summary>
+                <p>Use a flat table with nothing else near the plate. Spread the foods out so one doesn't hide another. Wait until the Table bubble says Locked.</p>
+                <p>Hold the phone above the plate so the whole plate and some table show on screen. Then tilt your phone, like you're looking at the plate from your chair. When it says Angle good, tap Capture 45° View &amp; Finish.</p>
+              </details>
+            </div>
+            <!-- No screenshot here: the live scan screen needs a real LiDAR iPhone. This is a real photo of the first pose. -->
+            <div class="step-media">
+              <figure class="pose-fig">
+                <img src="img/overhead-pose-600.webp"
+                     srcset="img/overhead-pose-600.webp 600w, img/overhead-pose-900.webp 900w"
+                     sizes="(min-width: 1024px) 400px, min(calc(100vw - 40px), 340px)"
+                     width="600" height="873" loading="lazy" decoding="async"
+                     alt="Side view: a hand holds an iPhone flat, camera facing down, high above a wooden table. The plate with the banana and apple sits on the table below.">
+                <figcaption class="small muted">For the first photo, hold the phone flat with the camera facing down.</figcaption>
+              </figure>
+            </div>
+          </li>
+
+          <li data-step="2">
+            <div class="step-text">
+              <span class="step-num" aria-hidden="true">2</span>
+              <h3>Check the food names.</h3>
+              <p>Gemini got the banana right: Raw Banana. For the apple, its first guess was Raw Red Pear. So I tapped Raw Red Apple, the next name on its list.</p>
+              <details class="more">
+                <summary>Wrong name, or packaged food?</summary>
+                <p>If a name is wrong, tap a better one. Or tap Something else… and type it.</p>
+                <p>Packaged food? Tap Scan barcode or Scan label to use the numbers from the package. Then tap Looks Good.</p>
+              </details>
+            </div>
+            <div class="step-media">
+              <div class="shot">
+                <a href="img/shot-confirm-full.webp">
+                  <img src="img/shot-confirm-600.webp"
+                       srcset="img/shot-confirm-600.webp 600w, img/shot-confirm-900.webp 900w"
+                       sizes="(min-width: 1024px) 300px, min(72vw, 300px)"
+                       width="600" height="1304" loading="lazy" decoding="async"
+                       alt="The Confirm each item screen. Raw Banana is picked on the first card. On the second card, Raw Red Pear is listed first and Raw Red Apple is picked.">
+                </a>
+              </div>
+            </div>
+          </li>
+
+          <li data-step="3">
+            <div class="step-text">
+              <span class="step-num" aria-hidden="true">3</span>
+              <h3>Weigh the plate, if you have a scale.</h3>
+              <p>Put the whole plate on a kitchen scale. Type the number of grams. This plate weighed <span class="nowrap">359 grams</span>, food and plate together.</p>
+              <p class="muted">Skip this step if you use Photo Only.</p>
+            </div>
+            <div class="step-media">
+              <div class="shot">
+                <a href="img/shot-weigh-full.webp">
+                  <img src="img/shot-weigh-600.webp"
+                       srcset="img/shot-weigh-600.webp 600w, img/shot-weigh-900.webp 900w"
+                       sizes="(min-width: 1024px) 300px, min(72vw, 300px)"
+                       width="600" height="1304" loading="lazy" decoding="async"
+                       alt="The Before Eating screen: a Plate weight box with the grams typed in, and a Next button below.">
+                </a>
+              </div>
+            </div>
+          </li>
+
+          <li data-step="4">
+            <div class="step-text">
+              <span class="step-num" aria-hidden="true">4</span>
+              <h3>Eat. Then scan what's left.</h3>
+              <p>Use the same plate and take the same two photos. With a scale, weigh it again.</p>
+              <p>I ate both foods. The empty plate weighed <span class="nowrap">149 grams</span>.</p>
+              <details class="more">
+                <summary>Ate everything?</summary>
+                <p>Tap I ate everything at the bottom of the scan screen. It skips the scan. With a scale, you still weigh the empty plate.</p>
+              </details>
+            </div>
+            <div class="step-media">
+              <figure class="diff-fig">
+                <div class="diff">
+                  <div class="diff-row">
+                    <svg viewBox="0 24 120 52" width="120" height="52" aria-hidden="true" focusable="false">
+                      <path d="M8 72 C11 66 18 64 28 64 H92 C102 64 109 66 112 72 Z" class="ln surf thin"/>
+                      <path d="M22 64 C15 50 20 32 34 32 C38 32 40 34 41 34 C42 34 44 32 48 32 C62 32 66 50 60 64 Z" class="ln dots thin"/>
+                      <path d="M62 64 C64 56 72 51 84 51 C96 51 102 56 104 64 Z" class="ln dots thin"/>
+                    </svg>
+                    <p><span class="diff-label">Plate before</span><span class="vh">: </span> <span class="diff-g num">359&nbsp;g</span></p>
+                  </div>
+                  <span class="op" aria-hidden="true">−</span>
+                  <div class="diff-row">
+                    <svg viewBox="0 24 120 52" width="120" height="52" aria-hidden="true" focusable="false">
+                      <path d="M8 72 C11 66 18 64 28 64 H92 C102 64 109 66 112 72 Z" class="ln surf thin"/>
+                    </svg>
+                    <p><span class="diff-label">Plate after</span><span class="vh">: </span> <span class="diff-g num">149&nbsp;g</span></p>
+                  </div>
+                  <span class="op" aria-hidden="true">=</span>
+                  <div class="diff-row diff-gone">
+                    <svg viewBox="0 24 120 52" width="120" height="52" aria-hidden="true" focusable="false">
+                      <path d="M8 64 H112" class="ln thin"/>
+                      <path d="M22 64 C15 50 20 32 34 32 C38 32 40 34 41 34 C42 34 44 32 48 32 C62 32 66 50 60 64 Z" class="ln eaten-fill thin"/>
+                      <path d="M62 64 C64 56 72 51 84 51 C96 51 102 56 104 64 Z" class="ln eaten-fill thin"/>
+                    </svg>
+                    <p><span class="diff-label">Gone from the plate</span><span class="vh">: </span> <span class="diff-g num">210&nbsp;g</span></p>
+                  </div>
+                </div>
+                <figcaption class="small muted">Orange: what left the plate. I ate both foods, so the plate was empty after.</figcaption>
+              </figure>
+            </div>
+          </li>
+        </ol>
+      </div>
+
+      <!-- Step 5 gets the whole width: it is the answer. -->
+      <ol class="story-end" role="list" start="5">
+        <li class="step-answer" data-step="5">
+          <div class="answer-head">
+            <span class="step-num" aria-hidden="true">5</span>
+            <h3>See what you ate.</h3>
+            <p class="answer"><span class="kcal num">116</span> <span class="kcal-unit">calories</span></p>
+            <dl class="macros num">
+              <div><dt>Protein</dt><dd>0.7&nbsp;g</dd></div>
+              <div><dt>Carbs</dt><dd>27.5&nbsp;g</dd></div>
+              <div><dt>Fat</dt><dd>0.3&nbsp;g</dd></div>
+              <div><dt>Fiber</dt><dd>3.1&nbsp;g</dd></div>
+            </dl>
+            <p>Each food gets its own line. Mine showed 58&nbsp;calories for the banana and 58 for the apple. If a portion looks wrong, drag its slider. Tap Save Meal to keep it in History.</p>
+            <p class="muted">These numbers are estimates. Treat them as a good guess, not an exact count.</p>
+          </div>
+          <figure class="answer-fig">
+            <div class="shot">
+              <a href="img/shot-answer-full.webp">
+                <img src="img/shot-answer-600.webp"
+                     srcset="img/shot-answer-600.webp 600w, img/shot-answer-900.webp 900w"
+                     sizes="(min-width: 600px) 300px, min(72vw, 300px)"
+                     width="600" height="1304" loading="lazy" decoding="async"
+                     alt="The Consumed screen: 116 calories in a ring chart, then the macro row. Below that is the Raw Banana line with its Portion eaten slider.">
+              </a>
+            </div>
+            <!-- Vertical spots (.y-NN = NN% of the shot height), measured on the 1320 x 2868 build 8 screenshot:
+                 the "116" (21.7%), the macro row (55.3%) and the Raw Banana slider track (87.7-88.2%).
+                 The right dot lands on the track's right end (87.9% of the width), not on the "58 kcal" text. -->
+            <ul class="callouts">
+              <li class="co-l y-22"><span>Calories you ate</span></li>
+              <li class="co-l y-55"><span>Protein, carbs, fat and fiber</span></li>
+              <li class="co-r y-88"><span>One line per food. Drag the slider to fix a portion.</span></li>
+            </ul>
+          </figure>
+        </li>
+      </ol>
+    </div>
+  </section>
+
+  <!-- 3. Will it work on my iPhone? -->
   <section id="check" class="section wrap" aria-labelledby="check-title">
     <div class="prose">
       <h2 id="check-title">Will it work on my iPhone?</h2>
@@ -168,7 +352,7 @@
     <p class="prose-line">No Pro iPhone? Sorry. VizWeight can't measure food without that sensor.</p>
   </section>
 
-  <!-- 3. Get VizWeight -->
+  <!-- 4. Get VizWeight -->
   <section id="get" class="section wrap" aria-labelledby="get-title">
     <div class="grid">
       <div class="get-main">
@@ -231,120 +415,6 @@
     </div>
   </section>
 
-  <!-- 4. One plate, from full to empty -->
-  <section id="how-to" class="section wrap" aria-labelledby="how-title">
-    <div class="prose">
-      <h2 id="how-title">One plate, from full to empty</h2>
-      <p>I scanned one banana and one apple with VizWeight. Every screen below comes from that one plate.</p>
-      <h3>Two ways to scan</h3>
-      <p>You pick one on the Today screen.</p>
-    </div>
-    <dl class="modes">
-      <dt>Photo&nbsp;+&nbsp;Weight</dt>
-      <dd>You scan the plate and weigh it on a kitchen scale. The scale tells the app exactly how much food is gone, so the numbers come out closer.</dd>
-      <dt>Photo Only (No Scale)</dt>
-      <dd>You only scan. The app works out the weight from the size of the food. It's quicker, but the numbers can be further off.</dd>
-    </dl>
-    <p class="modes-note">I used Photo&nbsp;+&nbsp;Weight for this plate.</p>
-
-    <ol class="story" role="list">
-      <li>
-        <span class="step-num" aria-hidden="true">1</span>
-        <div class="step-text">
-          <h3>Hold your phone over the plate and tap Capture Top View.</h3>
-          <p>Use a flat table with nothing else near the plate. Spread the foods out so one doesn't hide another. Wait until the Table bubble says Locked.</p>
-          <p>Hold the phone above the plate so the whole plate and some table show on screen. Then tilt your phone, like you're looking at the plate from your chair. When it says Angle good, tap Capture 45° View &amp; Finish.</p>
-        </div>
-        <!-- No screenshot here: the live scan screen needs a real LiDAR iPhone. This is a real photo of the first pose. -->
-        <figure class="pose-fig">
-          <img src="img/overhead-pose-600.webp"
-               srcset="img/overhead-pose-600.webp 600w, img/overhead-pose-900.webp 900w"
-               sizes="(min-width: 1024px) 290px, (min-width: 600px) 38vw, min(calc(100vw - 32px), 300px)"
-               width="600" height="873" loading="lazy" decoding="async"
-               alt="Side view: a hand holds an iPhone flat, camera facing down, high above a wooden table. The plate with the banana and apple sits on the table below.">
-          <figcaption class="small muted">For the first photo, hold the phone flat with the camera facing down.</figcaption>
-        </figure>
-      </li>
-
-      <li>
-        <span class="step-num" aria-hidden="true">2</span>
-        <div class="step-text">
-          <h3>Check what the app thinks is on the plate.</h3>
-          <p>Gemini got the banana right: Raw Banana. For the apple, its first guess was Raw Red Pear. So I tapped Raw Red Apple, the next name on its list.</p>
-          <p>If a name is wrong, tap a better one. Or tap Something else… and type it.</p>
-          <p>Packaged food? Tap Scan barcode or Scan label to use the numbers from the package. Then tap Looks Good.</p>
-        </div>
-        <div class="shot">
-          <a href="img/shot-confirm-full.webp">
-            <img src="img/shot-confirm-600.webp"
-                 srcset="img/shot-confirm-600.webp 600w, img/shot-confirm-900.webp 900w"
-                 sizes="(min-width: 1024px) 290px, (min-width: 600px) 38vw, min(78vw, 280px)"
-                 width="600" height="1304" loading="lazy" decoding="async"
-                 alt="The Confirm each item screen. Raw Banana is picked on the first card. On the second card, Raw Red Pear is listed first and Raw Red Apple is picked.">
-          </a>
-        </div>
-      </li>
-
-      <li>
-        <span class="step-num" aria-hidden="true">3</span>
-        <div class="step-text">
-          <h3>Put the whole plate on a kitchen scale.</h3>
-          <p>Skip this step if you use Photo Only.</p>
-          <p>Type the number of grams. This plate weighed 359&nbsp;grams, food and plate together.</p>
-        </div>
-        <div class="shot">
-          <a href="img/shot-weigh-full.webp">
-            <img src="img/shot-weigh-600.webp"
-                 srcset="img/shot-weigh-600.webp 600w, img/shot-weigh-900.webp 900w"
-                 sizes="(min-width: 1024px) 290px, (min-width: 600px) 38vw, min(78vw, 280px)"
-                 width="600" height="1304" loading="lazy" decoding="async"
-                 alt="The Before Eating screen: a Plate weight box with the grams typed in, and a Next button below.">
-          </a>
-        </div>
-      </li>
-
-      <!-- Text only: the after-eating scan screen needs a real LiDAR iPhone. -->
-      <li class="step-plain">
-        <span class="step-num" aria-hidden="true">4</span>
-        <div class="step-text">
-          <h3>Eat. Then scan what's left.</h3>
-          <p>Use the same plate and take the same two photos. With a scale, weigh it again.</p>
-          <p>Ate everything? Tap I ate everything at the bottom of the scan screen. It skips the scan. With a scale, you still weigh the empty plate.</p>
-          <p>I ate both foods, so that's what I did. The empty plate weighed 149&nbsp;grams.</p>
-        </div>
-      </li>
-
-      <li class="step-answer">
-        <span class="step-num" aria-hidden="true">5</span>
-        <div class="step-text">
-          <h3>See what you ate.</h3>
-          <p class="answer"><mark class="eaten"><span class="kcal">116</span>&nbsp;calories</mark> <span class="macros">0.7&nbsp;g&nbsp;protein, 27.5&nbsp;g&nbsp;carbs, 0.3&nbsp;g&nbsp;fat, 3.1&nbsp;g&nbsp;fiber</span></p>
-          <p>Each food gets its own line. Mine showed 58&nbsp;calories for the banana and 58 for the apple. If a portion looks wrong, drag its slider. Tap Save Meal to keep it in History.</p>
-          <p class="muted">These numbers are estimates. Treat them as a good guess, not an exact count.</p>
-        </div>
-        <figure class="answer-fig">
-          <div class="shot">
-            <a href="img/shot-answer-full.webp">
-              <img src="img/shot-answer-600.webp"
-                   srcset="img/shot-answer-600.webp 600w, img/shot-answer-900.webp 900w"
-                   sizes="(min-width: 1024px) 290px, (min-width: 600px) 280px, min(78vw, 280px)"
-                   width="600" height="1304" loading="lazy" decoding="async"
-                   alt="The Consumed screen: 116 calories in a ring chart, then the macro row. Below that is the Raw Banana line with its Portion eaten slider.">
-            </a>
-          </div>
-          <!-- Vertical spots (.y-NN = NN% of the shot height), measured on the 1320 x 2868 build 8 screenshot:
-               the "116" (21.7%), the macro row (55.3%) and the Raw Banana slider track (87.7-88.2%).
-               The right dot lands on the track's right end (87.9% of the width), not on the "58 kcal" text. -->
-          <ul class="callouts">
-            <li class="co-l y-22"><span>Calories you ate</span></li>
-            <li class="co-l y-55"><span>Protein, carbs, fat and fiber</span></li>
-            <li class="co-r y-88"><span>One line per food. Drag the slider to fix a portion.</span></li>
-          </ul>
-        </figure>
-      </li>
-    </ol>
-  </section>
-
   <!-- 5. How can a phone measure food? -->
   <section id="science" class="section wrap" aria-labelledby="sci-title">
     <h2 id="sci-title">How can a phone measure food?</h2>
@@ -400,41 +470,6 @@
         <p>The app does all of this before you eat and again after. The difference is what you ate.</p>
         <p>With a kitchen scale, the app doesn't have to guess the total. The scale gives the exact grams that are gone. The 3D scan only has to split those grams between the foods. On my plate, it split 210&nbsp;grams into 106&nbsp;g of banana and 104&nbsp;g of apple. That 210&nbsp;g includes the banana peel and the apple core. The app knows that and leaves them out of the calories.</p>
       </div>
-      <figure class="diff-fig">
-        <div class="diff">
-          <figure>
-            <svg viewBox="0 24 120 52" width="120" height="52" role="img" aria-labelledby="dc1-title dc1-desc">
-              <title id="dc1-title">Plate before</title>
-              <desc id="dc1-desc">The plate with an apple and a banana on it.</desc>
-              <path d="M8 72 C11 66 18 64 28 64 H92 C102 64 109 66 112 72 Z" class="ln surf thin"/>
-              <path d="M22 64 C15 50 20 32 34 32 C38 32 40 34 41 34 C42 34 44 32 48 32 C62 32 66 50 60 64 Z" class="ln dots thin"/>
-              <path d="M62 64 C64 56 72 51 84 51 C96 51 102 56 104 64 Z" class="ln dots thin"/>
-            </svg>
-            <figcaption>Plate before: 359&nbsp;g</figcaption>
-          </figure>
-          <span class="op" aria-hidden="true">−</span>
-          <figure>
-            <svg viewBox="0 24 120 52" width="120" height="52" role="img" aria-labelledby="dc2-title dc2-desc">
-              <title id="dc2-title">Plate after</title>
-              <desc id="dc2-desc">The same plate, now empty.</desc>
-              <path d="M8 72 C11 66 18 64 28 64 H92 C102 64 109 66 112 72 Z" class="ln surf thin"/>
-            </svg>
-            <figcaption>Plate after: 149&nbsp;g</figcaption>
-          </figure>
-          <span class="op" aria-hidden="true">=</span>
-          <figure>
-            <svg viewBox="0 24 120 52" width="120" height="52" role="img" aria-labelledby="dc3-title dc3-desc">
-              <title id="dc3-title">What left the plate</title>
-              <desc id="dc3-desc">The apple and the banana, filled in orange, with no plate.</desc>
-              <path d="M8 64 H112" class="ln thin"/>
-              <path d="M22 64 C15 50 20 32 34 32 C38 32 40 34 41 34 C42 34 44 32 48 32 C62 32 66 50 60 64 Z" class="ln eaten-fill thin"/>
-              <path d="M62 64 C64 56 72 51 84 51 C96 51 102 56 104 64 Z" class="ln eaten-fill thin"/>
-            </svg>
-            <figcaption>Gone from the plate: 210&nbsp;g</figcaption>
-          </figure>
-        </div>
-        <figcaption class="small muted diff-legend">Orange: what left the plate. I ate both foods, so the plate was empty after.</figcaption>
-      </figure>
     </div>
 
     <div class="sci-row grid">
