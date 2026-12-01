@@ -1,14 +1,13 @@
 <!doctype html>
-<html lang="en" data-launch="soon" data-repo="public">
+<html lang="en" data-theme="light" data-launch="soon" data-repo="public">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; font-src 'self'; base-uri 'self'; form-action 'none'">
 <title>VizWeight: scan your plate before and after you eat</title>
 <meta name="description" content="VizWeight is an iPhone app. It uses the LiDAR sensor on Pro iPhones to scan your plate before and after you eat. Then it estimates the calories, protein, carbs and fat you ate.">
-<meta name="color-scheme" content="light dark">
-<meta name="theme-color" content="#FFFFFF" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#0B1628" media="(prefers-color-scheme: dark)">
+<meta name="color-scheme" content="light">
+<meta name="theme-color" content="#F8F4EC">
 <link rel="canonical" href="https://patriotsbreeze.github.io/VizWeight/">
 <link rel="icon" href="img/icon-32.png" sizes="32x32" type="image/png">
 <link rel="apple-touch-icon" href="img/icon-180.png">
@@ -66,7 +65,7 @@
   <section class="hero" aria-labelledby="hero-title">
     <div class="wrap hero-grid">
       <div class="hero-text">
-        <h1 id="hero-title">Scan your plate before you eat. Scan it again after.</h1>
+        <h1 id="hero-title">Scan your plate before you eat. <span class="mark">Scan it again after.</span></h1>
         <p class="lede">VizWeight measures your food in 3D with your iPhone. Then it shows what you ate: the calories, protein, carbs and fat.</p>
         <div class="hero-actions">
           <a class="button" href="#check">Check my iPhone</a>
@@ -93,6 +92,7 @@
               <line class="scan-line" x1="0" y1="0" x2="1000" y2="0"/>
             </svg>
           </div>
+          <p class="photo-pin"><span>Plate before</span> <strong class="num">359&nbsp;g</strong></p>
           <!-- A crop of the real build 8 result screen for this plate (shot-answer). -->
           <figure class="result-tile">
             <div class="result-crop">
@@ -643,6 +643,7 @@
       </ul>
     </nav>
   </div>
+  <p class="footer-mark" aria-hidden="true">VizWeight</p>
 </footer>
 </body>
 </html>

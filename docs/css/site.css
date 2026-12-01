@@ -1657,3 +1657,193 @@ main:has(> .build:last-child) + .site-footer { border-top: 0; }
 @keyframes header-line {
   from { opacity: 0; }
 }
+
+/* ==========================================================================
+   Light edition. Same page and structure as the main redesign, but always
+   light: the dark scanner bands become pale scan-blue, the answer gets its
+   own amber block, and the last call to action is a solid blue panel.
+   ========================================================================== */
+
+:root {
+  color-scheme: light;
+  --bg: #F8F4EC;
+  --surface: #F0E8DA;
+  --card: #FFFFFF;
+  --hairline: #E3D9C8;
+  --shadow: 0 1px 2px rgb(18 24 33 / 0.05), 0 24px 48px -24px rgb(18 24 33 / 0.3);
+  --scan-tint: #EAF1FC;
+  --scan-tint-2: #DCE7F8;
+  --scan-dots: rgb(10 108 255 / 0.2);
+}
+
+/* Scanner bands, light: pale blue with the dot field. */
+.band-scan {
+  --bg: var(--scan-tint);
+  --surface: var(--scan-tint-2);
+  --card: #FFFFFF;
+  --text: #101828;
+  --text-muted: #44526A;
+  --hairline: #C9D8EE;
+  --link: #0052B8;
+  --scan: #0A6CFF;
+  --eaten: #F29900;
+  --eaten-text: #8A5200;
+  --focus: #0052B8;
+  --shadow: 0 1px 2px rgb(16 40 90 / 0.06), 0 30px 60px -28px rgb(16 40 90 / 0.4);
+  --leader: #0A6CFF;
+  --button-hover: #26344A;
+  color-scheme: light;
+}
+.band-scan::before { background-image: radial-gradient(circle, var(--scan-dots) 1.1px, transparent 1.7px); }
+
+/* Hero: an amber underline on the second half of the promise, a field of
+   scan dots behind the photo, and the real plate weight pinned on it. */
+.hero { position: relative; isolation: isolate; }
+.hero::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-image: radial-gradient(circle, var(--scan-dots) 1.1px, transparent 1.7px);
+  background-size: 18px 18px;
+  -webkit-mask-image: radial-gradient(ellipse 55% 60% at 78% 45%, #000 15%, transparent 70%);
+  mask-image: radial-gradient(ellipse 55% 60% at 78% 45%, #000 15%, transparent 70%);
+}
+.hero h1 .mark {
+  text-decoration: underline;
+  text-decoration-color: var(--eaten);
+  text-decoration-thickness: 0.11em;
+  text-underline-offset: 0.06em;
+  text-decoration-skip-ink: none;
+}
+.photo-frame { border-radius: 32px; }
+.photo-pin {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  display: flex;
+  flex-direction: column;
+  padding: 8px 14px 10px;
+  border-radius: 16px;
+  background: rgb(255 255 255 / 0.94);
+  color: #101828;
+  box-shadow: 0 10px 24px -12px rgb(0 0 0 / 0.45);
+  line-height: 1.1;
+}
+.photo-pin span { font-size: 0.875rem; color: #44526A; }
+.photo-pin strong {
+  font-family: var(--font-display);
+  font-weight: 850;
+  font-stretch: 120%;
+  font-size: 1.5rem;
+  letter-spacing: -0.02em;
+}
+.result-tile { border-radius: 24px; }
+@media (min-width: 1024px) {
+  .photo-pin { top: 28px; right: -36px; padding: 12px 18px 14px; }
+  .photo-pin strong { font-size: 1.875rem; }
+}
+
+/* How it works: the sticky stage gets its own deeper-blue platform. */
+@media (min-width: 1024px) {
+  .stage-frame {
+    position: relative;
+    isolation: isolate;
+    border-radius: 40px;
+    background: var(--scan-tint-2);
+    box-shadow: inset 0 0 0 1px #C9D8EE;
+  }
+  .stage-frame::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    border-radius: inherit;
+    background-image: radial-gradient(circle, rgb(10 108 255 / 0.24) 1.1px, transparent 1.7px);
+    background-size: 16px 16px;
+    -webkit-mask-image: radial-gradient(ellipse at 50% 50%, transparent 25%, #000 80%);
+    mask-image: radial-gradient(ellipse at 50% 50%, transparent 25%, #000 80%);
+  }
+  .stage .shot img { height: min(calc(100svh - var(--header-h) - 6svh - 140px), 640px); }
+  .stage .pose-fig img { height: min(calc(100svh - var(--header-h) - 6svh - 210px), 520px); }
+  .stage .diff-fig { padding: 32px; border-radius: 28px; background: #FFFFFF; box-shadow: var(--shadow); }
+}
+
+/* Step 5, the answer: a solid amber block. Amber means what you ate. */
+.story-end > li {
+  --text: #1A1204;
+  --text-muted: #4D3A16;
+  --hairline: rgb(26 18 4 / 0.18);
+  --leader: #1A1204;
+  --scan: #1A1204;
+  --link: #1A1204;
+  --focus: #1A1204;
+  padding: 44px 22px 52px;
+  border-radius: 36px;
+  background: #F6AC2E;
+  color: var(--text);
+}
+.story-end .answer .kcal { color: #1A1204; }
+.story-end .step-num { color: #1A1204; }
+.story-end .shot img { box-shadow: 0 30px 60px -26px rgb(70 40 0 / 0.55); }
+@media (min-width: 1024px) {
+  .story-end > li { padding: 80px 48px 88px; border-radius: 48px; }
+}
+
+/* Get: the checker and the at-a-glance card sit on white. */
+.checker { box-shadow: 0 0 0 1px var(--hairline), 0 30px 60px -30px rgb(18 24 33 / 0.35); }
+.chip span { background: #FFFFFF; }
+.get-box { background: var(--card); box-shadow: 0 0 0 1px var(--hairline), var(--shadow); }
+
+/* Privacy: two white cards, one per side of the phone. */
+.flow-col {
+  padding: 26px 26px 10px;
+  border-radius: 24px;
+  background: var(--card);
+  box-shadow: 0 0 0 1px var(--hairline), var(--shadow);
+}
+.flow-col li:first-child { border-top: 0; }
+
+/* Last call to action: a solid scan-blue panel, inset from the edges. */
+.cta.band-scan {
+  --bg: #0A5FE0;
+  --text: #FFFFFF;
+  --text-muted: #D5E3FF;
+  --focus: #FFFFFF;
+  --button-hover: #E6EEFF;
+  margin: 0 auto;
+  width: min(100% - 2 * var(--gutter), 1180px);
+  border-radius: 40px;
+  color-scheme: dark;
+}
+.cta.band-scan::before {
+  border-radius: inherit;
+  background-image: radial-gradient(circle, rgb(255 255 255 / 0.22) 1.1px, transparent 1.7px);
+}
+.cta .button { color: #0A2A66; }
+.privacy + .cta { margin-top: 8px; }
+.cta + .build { margin-top: 96px; }
+@media (min-width: 600px) {
+  .cta.band-scan { width: min(100% - 64px, 1180px); }
+}
+
+/* Build band: a rounded surface too, so the page ends on soft shapes. */
+.build.band-surface { background: var(--surface); }
+
+/* Footer: the name, very large and very faint, as a sign-off. */
+.footer-mark {
+  margin: 40px 0 -0.12em;
+  overflow: hidden;
+  color: color-mix(in oklab, var(--text) 7%, var(--bg));
+  font-family: var(--font-display);
+  font-weight: 900;
+  font-stretch: 125%;
+  font-size: min(15.5vw, 15rem);
+  letter-spacing: -0.06em;
+  line-height: 0.8;
+  text-align: center;
+  white-space: nowrap;
+  user-select: none;
+}
+.site-footer { padding-bottom: 0; overflow: clip; }
