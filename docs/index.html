@@ -291,111 +291,131 @@
     </div>
   </section>
 
-  <!-- 3. Will it work on my iPhone? -->
-  <section id="check" class="section wrap" aria-labelledby="check-title">
-    <div class="prose">
-      <h2 id="check-title">Will it work on my iPhone?</h2>
-      <p>VizWeight needs a LiDAR sensor (say it <span class="nowrap">"LIE-dar"</span>). LiDAR is a tiny sensor on the back of some iPhones. It measures how far away things are.</p>
-      <p>Only Pro iPhones have one. The rule is easy: the name says Pro, and the number is 12 or higher.</p>
-      <h3>Find your iPhone's name</h3>
-      <ol>
-        <li>Open Settings.</li>
-        <li>Tap General, then tap About.</li>
-        <li>Look at Model Name.</li>
-      </ol>
-    </div>
-
-    <form id="checker" class="checker" hidden>
-      <fieldset data-group="a">
-        <legend>Which iPhone do you have?</legend>
-        <div class="chips">
-          <label class="chip"><input type="radio" name="family" value="old"><span>11 or older</span></label>
-          <label class="chip"><input type="radio" name="family" value="12"><span>12</span></label>
-          <label class="chip"><input type="radio" name="family" value="13"><span>13</span></label>
-          <label class="chip"><input type="radio" name="family" value="14"><span>14</span></label>
-          <label class="chip"><input type="radio" name="family" value="15"><span>15</span></label>
-          <label class="chip"><input type="radio" name="family" value="16"><span>16</span></label>
-          <label class="chip"><input type="radio" name="family" value="17"><span>17</span></label>
-          <label class="chip"><input type="radio" name="family" value="18"><span>18</span></label>
-          <label class="chip"><input type="radio" name="family" value="air"><span>Air</span></label>
-          <label class="chip"><input type="radio" name="family" value="se"><span>SE</span></label>
-          <label class="chip"><input type="radio" name="family" value="duo"><span>Duo</span></label>
-          <label class="chip"><input type="radio" name="family" value="unsure"><span>Not sure</span></label>
-        </div>
-      </fieldset>
-      <fieldset data-group="b" hidden>
-        <legend>Which iPhone?</legend>
-        <div class="chips chips-b"></div>
-      </fieldset>
-      <div class="checker-result" role="status" aria-live="polite"></div>
-    </form>
-
-    <details class="full-list">
-      <summary>See the full list</summary>
-      <p>Works:</p>
-      <ul>
-        <li>iPhone 12 Pro and 12 Pro Max</li>
-        <li>iPhone 13 Pro and 13 Pro Max</li>
-        <li>iPhone 14 Pro and 14 Pro Max</li>
-        <li>iPhone 15 Pro and 15 Pro Max</li>
-        <li>iPhone 16 Pro and 16 Pro Max</li>
-        <li>iPhone 17 Pro and 17 Pro Max</li>
-        <li>iPhone 18 Pro and 18 Pro Max</li>
-      </ul>
-      <p>Doesn't work:</p>
-      <ul>
-        <li>iPhones without "Pro" in the name, like iPhone 16, 16e, 17, 17e, iPhone Air, iPhone Duo and iPhone SE</li>
-        <li>iPhone 11 Pro and older</li>
-      </ul>
-    </details>
-
-    <p class="prose-line">No Pro iPhone? Sorry. VizWeight can't measure food without that sensor.</p>
-  </section>
-
-  <!-- 4. Get VizWeight -->
-  <section id="get" class="section wrap" aria-labelledby="get-title">
-    <div class="grid">
+  <!-- 3. Get VizWeight. Step 1 is the phone check (#check). -->
+  <section id="get" class="section get" aria-labelledby="get-title">
+    <div class="wrap get-grid">
       <div class="get-main">
-        <h2 id="get-title">Get VizWeight</h2>
-        <p class="get-lede">You need a Pro iPhone with iOS 17 or newer.</p>
-        <ol class="steps">
-          <li>
-            <p class="step-lead">Check your iPhone.</p>
-            <p>Use the check above. If it says yes, you're ready.</p>
+        <div class="section-head">
+          <h2 id="get-title">Get VizWeight</h2>
+          <p class="lede">It's free. You need a Pro iPhone with iOS 17 or newer.</p>
+        </div>
+
+        <ol class="get-steps" role="list">
+          <li id="check" aria-labelledby="check-title">
+            <span class="get-num" aria-hidden="true">1</span>
+            <div class="get-body">
+              <h3 id="check-title">Will it work on my iPhone?</h3>
+              <p>VizWeight needs a LiDAR sensor (say it <span class="nowrap">"LIE-dar"</span>). LiDAR is a tiny sensor on the back of some iPhones. It measures how far away things are.</p>
+              <p>Only Pro iPhones have one. The rule is easy: the name says Pro, and the number is 12 or higher.</p>
+
+              <form id="checker" class="checker" hidden>
+                <fieldset data-group="a">
+                  <legend>Which iPhone do you have?</legend>
+                  <div class="chips">
+                    <label class="chip"><input type="radio" name="family" value="old"><span>11 or older</span></label>
+                    <label class="chip"><input type="radio" name="family" value="12"><span>12</span></label>
+                    <label class="chip"><input type="radio" name="family" value="13"><span>13</span></label>
+                    <label class="chip"><input type="radio" name="family" value="14"><span>14</span></label>
+                    <label class="chip"><input type="radio" name="family" value="15"><span>15</span></label>
+                    <label class="chip"><input type="radio" name="family" value="16"><span>16</span></label>
+                    <label class="chip"><input type="radio" name="family" value="17"><span>17</span></label>
+                    <label class="chip"><input type="radio" name="family" value="18"><span>18</span></label>
+                    <label class="chip"><input type="radio" name="family" value="air"><span>Air</span></label>
+                    <label class="chip"><input type="radio" name="family" value="se"><span>SE</span></label>
+                    <label class="chip"><input type="radio" name="family" value="duo"><span>Duo</span></label>
+                    <label class="chip"><input type="radio" name="family" value="unsure"><span>Not sure</span></label>
+                  </div>
+                </fieldset>
+                <fieldset data-group="b" hidden>
+                  <legend>Which iPhone?</legend>
+                  <div class="chips chips-b"></div>
+                </fieldset>
+                <div class="checker-result" role="status" aria-live="polite"></div>
+              </form>
+              <details class="more">
+                <summary>Find your iPhone's name</summary>
+                <ol>
+                  <li>Open Settings.</li>
+                  <li>Tap General, then tap About.</li>
+                  <li>Look at Model Name.</li>
+                </ol>
+              </details>
+              <details class="full-list more">
+                <summary>See the full list</summary>
+                <p>Works:</p>
+                <ul>
+                  <li>iPhone 12 Pro and 12 Pro Max</li>
+                  <li>iPhone 13 Pro and 13 Pro Max</li>
+                  <li>iPhone 14 Pro and 14 Pro Max</li>
+                  <li>iPhone 15 Pro and 15 Pro Max</li>
+                  <li>iPhone 16 Pro and 16 Pro Max</li>
+                  <li>iPhone 17 Pro and 17 Pro Max</li>
+                  <li>iPhone 18 Pro and 18 Pro Max</li>
+                </ul>
+                <p>Doesn't work:</p>
+                <ul>
+                  <li>iPhones without "Pro" in the name, like iPhone 16, 16e, 17, 17e, iPhone Air, iPhone Duo and iPhone SE</li>
+                  <li>iPhone 11 Pro and older</li>
+                </ul>
+              </details>
+
+              <p class="no-pro">No Pro iPhone? Sorry. VizWeight can't measure food without that sensor.</p>
+            </div>
           </li>
-          <li>
-            <p class="step-lead">Find VizWeight in the App Store.</p>
-            <p class="if-live">On your iPhone, tap the App Store button on this page. Or open the App Store, tap Search and type VizWeight. Look for this icon: <img class="icon-inline" src="img/icon-64.png" width="64" height="64" loading="lazy" decoding="async" alt="VizWeight app icon: a burger on a kitchen scale"></p>
-            <p class="if-soon">VizWeight isn't in the App Store yet. Apple checks every new app first. Check back soon.</p>
+
+          <li id="store">
+            <span class="get-num" aria-hidden="true">2</span>
+            <div class="get-body">
+              <h3>Find VizWeight in the App Store.</h3>
+              <p class="if-live">On your iPhone, tap the App Store button on this page. Or open the App Store, tap Search and type VizWeight. Look for this icon: <img class="icon-inline" src="img/icon-64.png" width="64" height="64" loading="lazy" decoding="async" alt="VizWeight app icon: a burger on a kitchen scale"></p>
+              <p class="if-soon">VizWeight isn't in the App Store yet. Apple checks every new app first. Check back soon.</p>
+            </div>
           </li>
+
           <li>
-            <p class="step-lead">Tap Get.</p>
-            <p>Your iPhone may ask for Face ID or your Apple Account password. That's to make sure it's you. You won't be charged.</p>
+            <span class="get-num" aria-hidden="true">3</span>
+            <div class="get-body">
+              <h3>Tap Get.</h3>
+              <p>Your iPhone may ask for Face ID or your Apple Account password. That's to make sure it's you. You won't be charged.</p>
+            </div>
           </li>
+
           <li>
-            <p class="step-lead">Start your first scan and answer two questions.</p>
-            <p>On the Today screen, tap Photo&nbsp;+&nbsp;Weight or Photo Only. The app asks if it can send your food photos and food names to Gemini. Gemini is an AI from Google. It looks at a photo and says what food is in it.</p>
-            <p>Tap Agree and continue if you're OK with that. Not now closes the scan, and the app asks again next time. You can't scan without Gemini.</p>
-            <figure class="consent-fig">
-              <a href="img/shot-consent-full.webp">
-                <img src="img/shot-consent-600.webp"
-                     srcset="img/shot-consent-600.webp 600w, img/shot-consent-900.webp 900w"
-                     sizes="200px" width="600" height="1304" loading="lazy" decoding="async"
-                     alt="The Before your first scan screen. It lists what goes to Google's Gemini AI: the photos from each scan, label photos and food names. At the bottom are two buttons: Agree and continue, and Not now.">
-              </a>
-              <figcaption class="small muted">The question about Google's AI.</figcaption>
-            </figure>
-            <p>Then your iPhone asks to use the camera. Tap Allow. The camera does the scanning.</p>
-            <p>Change your mind about Gemini later? Tap the i button on the Today screen. Then turn off Share photos and food names with Google Gemini.</p>
+            <span class="get-num" aria-hidden="true">4</span>
+            <div class="get-body">
+              <h3>Start your first scan and answer two questions.</h3>
+              <p>On the Today screen, tap Photo&nbsp;+&nbsp;Weight or Photo Only. The app asks if it can send your food photos and food names to Gemini. Gemini is an AI from Google. It looks at a photo and says what food is in it.</p>
+              <p>Tap Agree and continue if you're OK with that. Not now closes the scan, and the app asks again next time. You can't scan without Gemini.</p>
+                <figure class="consent-fig">
+                  <a href="img/shot-consent-full.webp">
+                    <img src="img/shot-consent-600.webp"
+                         srcset="img/shot-consent-600.webp 600w, img/shot-consent-900.webp 900w"
+                         sizes="200px" width="600" height="1304" loading="lazy" decoding="async"
+                         alt="The Before your first scan screen. It lists what goes to Google's Gemini AI: the photos from each scan, label photos and food names. At the bottom are two buttons: Agree and continue, and Not now.">
+                  </a>
+                  <figcaption class="small muted">The question about Google's AI.</figcaption>
+                </figure>
+              <p>Then your iPhone asks to use the camera. Tap Allow. The camera does the scanning.</p>
+              <details class="more">
+                <summary>Change your mind about Gemini later?</summary>
+                <p>Tap the i button on the Today screen. Then turn off Share photos and food names with Google Gemini.</p>
+              </details>
+            </div>
           </li>
         </ol>
       </div>
 
-      <aside class="get-box" aria-label="VizWeight in the App Store">
+      <aside class="get-box" aria-label="VizWeight at a glance">
         <p class="get-name">
           <img src="img/icon-64.png" width="64" height="64" alt="">
           <span class="wordmark">VizWeight</span>
         </p>
+        <ul class="get-facts">
+          <li>Free, with no account</li>
+          <li>iPhone 12 Pro or a newer Pro</li>
+          <li>iOS 17 or newer</li>
+        </ul>
+        <p class="if-soon get-soon">Not in the App Store yet. Check back soon.</p>
         <!-- LIVE: at launch, add the App Store badge and QR files to img/, then remove these two comment lines.
         <p class="if-live">
           <a class="badge-link" href="https://apps.apple.com/app/id6811005278">
@@ -415,7 +435,7 @@
     </div>
   </section>
 
-  <!-- 5. How can a phone measure food? -->
+  <!-- 4. How can a phone measure food? -->
   <section id="science" class="section wrap" aria-labelledby="sci-title">
     <h2 id="sci-title">How can a phone measure food?</h2>
 
@@ -485,7 +505,7 @@
     </div>
   </section>
 
-  <!-- 6. Where your photos go -->
+  <!-- 5. Where your photos go -->
   <section id="privacy" class="section wrap prose" aria-labelledby="priv-title">
     <h2 id="priv-title">Where your photos go</h2>
     <p>Your meals stay on your iPhone. There's no account, and I don't run a server, so I never see them.</p>
@@ -493,7 +513,7 @@
     <p><a href="privacy.html">Read the privacy policy</a></p>
   </section>
 
-  <!-- 7. Build it yourself (the page's only full-width band) -->
+  <!-- 6. Build it yourself -->
   <section id="build" class="section band if-public" aria-labelledby="build-title">
     <div class="wrap">
       <div class="grid">

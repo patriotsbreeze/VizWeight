@@ -157,7 +157,7 @@
   function yesResult(output, name) {
     show(output, "yes", [
       para([strong("Yes."), " The " + name + " has LiDAR, so VizWeight works on it. It also needs iOS 17 or newer. You can check under Settings, General, About, iOS Version."]),
-      para([link("Next: get the app", "#get")])
+      para([link("Next: find it in the App Store", "#store")])
     ]);
   }
 
