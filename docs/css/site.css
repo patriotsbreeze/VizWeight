@@ -1437,25 +1437,59 @@ main:has(> .build:last-child) + .site-footer { border-top: 0; }
 
 /* ---------- Inner pages (privacy, help, 404) ---------- */
 
-.page { padding-top: 32px; }
-.page h1 { font-size: clamp(2.25rem, 1.6rem + 3vw, 3.5rem); }
-.page .lead { margin-top: 20px; }
-.page h2 { margin-top: 56px; }
-.page h3 { font-size: 1.375rem; margin-top: 1.6em; }
+.page { padding-block: 48px 112px; }
+.page h1 {
+  font-size: clamp(2.75rem, 1.6rem + 4.4vw, 5rem);
+  margin-bottom: 0.3em;
+}
+.page .lead { margin-top: 20px; font-size: 1.25rem; line-height: 1.5; }
+.page > h2 {
+  margin-top: 80px;
+  padding-top: 28px;
+  border-top: 1px solid var(--hairline);
+  font-size: clamp(1.875rem, 1.3rem + 2vw, 2.75rem);
+}
+.page h3 { font-size: 1.375rem; margin-top: 1.8em; }
 .page ul, .page ol { padding-left: 1.2em; }
 .page li + li { margin-top: 0.4em; }
 .page figure { margin-top: 24px; }
 /* A line quoted word for word from the app. */
 .app-quote {
   margin-top: 1em;
-  padding-left: 16px;
-  border-left: 3px solid var(--hairline);
+  padding: 14px 18px;
+  border-radius: 14px;
+  background: var(--surface);
 }
 .app-quote + p { margin-top: 1em; }
-.page figcaption { margin-top: 8px; }
-.on-this-page { margin-top: 32px; }
-.on-this-page h2 { margin-top: 0; font-size: 1.375rem; }
-.contact { margin-top: 24px; }
+.page figcaption { margin-top: 10px; }
+.on-this-page {
+  margin-top: 40px;
+  padding: 22px 26px 18px;
+  border-radius: 20px;
+  background: var(--surface);
+}
+.page .on-this-page h2 { margin: 0 0 0.3em; font-size: 1.25rem; }
+.page .on-this-page ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 22px;
+  list-style: none;
+  padding: 0;
+}
+.page .on-this-page li + li { margin-top: 0; }
+.on-this-page a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  font-weight: 700;
+}
+.contact {
+  margin-top: 28px;
+  padding: 24px 26px 26px;
+  border-radius: 20px;
+  background: var(--card);
+  box-shadow: 0 0 0 1px var(--hairline), var(--shadow);
+}
 .contact .button { margin-top: 20px; }
 .page-meta { margin-top: 56px; }
 
@@ -1553,9 +1587,42 @@ main:has(> .build:last-child) + .site-footer { border-top: 0; }
     }
   }
 
+  /* Section openers and a few big blocks rise in as they enter.
+     They start at 15% opacity, never 0, so nothing is ever blank. */
+  @supports ((animation-timeline: view()) and (animation-range: entry)) {
+    .section-head,
+    .cta-inner {
+      animation: rise linear both;
+      animation-timeline: view();
+      animation-range: entry 0% entry 65%;
+    }
+    .modes,
+    .flow,
+    .sci-row,
+    .answer-head,
+    .answer-fig,
+    .build-grid {
+      animation: rise-soft linear both;
+      animation-timeline: view();
+      animation-range: entry 10% entry 80%;
+    }
+    /* The header line fades in once the page leaves the top. */
+    .site-header::after {
+      animation: header-line linear both;
+      animation-timeline: scroll(root);
+      animation-range: 0 72px;
+    }
+  }
+
   .button { transition: background-color 0.15s ease, transform 0.15s ease; }
   .button:hover { transform: translateY(-1px); }
 }
+
+/* Pages crossfade when you move between them (Safari 18.2+, Chrome 126+). */
+@media (prefers-reduced-motion: no-preference) {
+  @view-transition { navigation: auto; }
+}
+.site-header { view-transition-name: site-header; }
 
 @keyframes dot-in {
   from { opacity: 0; transform: scale(0.4); }
@@ -1580,4 +1647,13 @@ main:has(> .build:last-child) + .site-footer { border-top: 0; }
 }
 @keyframes grow-x {
   from { transform: scaleX(0.12); }
+}
+@keyframes rise {
+  from { opacity: 0.15; translate: 0 2rem; }
+}
+@keyframes rise-soft {
+  from { opacity: 0.3; translate: 0 1.25rem; }
+}
+@keyframes header-line {
+  from { opacity: 0; }
 }
