@@ -63,36 +63,46 @@
 <main id="main">
 
   <!-- 1. Hero -->
-  <section class="hero wrap" aria-labelledby="hero-title">
-    <div class="hero-grid grid">
+  <section class="hero" aria-labelledby="hero-title">
+    <div class="wrap hero-grid">
       <div class="hero-text">
         <h1 id="hero-title">Scan your plate before you eat. Scan it again after.</h1>
         <p class="lede">VizWeight measures your food in 3D with your iPhone. Then it shows what you ate: the calories, protein, carbs and fat.</p>
-        <p class="small muted">It's free. No account. Works on iPhone 12 Pro and newer Pro models.</p>
         <div class="hero-actions">
           <a class="button" href="#check">Check my iPhone</a>
-          <p><a href="#get">Go to the download steps</a></p>
+          <a class="text-link" href="#how-to">See how it works</a>
         </div>
+        <p class="hero-facts">Free. No account. Needs an iPhone 12 Pro or a newer Pro.</p>
       </div>
       <figure class="hero-figure">
-        <div class="photo-frame">
-          <img src="img/plate-before-700.webp"
-               srcset="img/plate-before-480.webp 480w, img/plate-before-700.webp 700w"
-               sizes="(min-width: 1024px) 440px, (min-width: 600px) 38vw, calc(100vw - 32px)"
-               width="700" height="875" decoding="async" fetchpriority="high"
-               alt="Top-down photo of a red apple and a banana on a white plate with a blue dotted rim, on a wooden table.">
-          <!-- Mounds measured on this exact 700 x 875 crop, in viewBox units (x, y, rx, ry, rot in degrees, h = relative height). -->
-          <svg viewBox="0 0 1000 1250" aria-hidden="true" focusable="false"
-               data-mounds='[{"x":348,"y":541,"rx":148,"ry":118,"rot":32,"h":1},{"x":618,"y":423,"rx":74,"ry":39,"rot":42,"h":0.5},{"x":695,"y":509,"rx":84,"ry":74,"rot":-58,"h":0.5},{"x":706,"y":626,"rx":83,"ry":67,"rot":-20,"h":0.5},{"x":661,"y":732,"rx":76,"ry":66,"rot":32,"h":0.5},{"x":578,"y":806,"rx":72,"ry":65,"rot":-89,"h":0.5},{"x":476,"y":833,"rx":63,"ry":54,"rot":-5,"h":0.5}]'>
-            <path class="vf-corner" d="M40 130 V80 Q40 40 80 40 H130"/>
-            <path class="vf-corner" d="M870 40 H920 Q960 40 960 80 V130"/>
-            <path class="vf-corner" d="M40 1120 V1170 Q40 1210 80 1210 H130"/>
-            <path class="vf-corner" d="M870 1210 H920 Q960 1210 960 1170 V1120"/>
-            <g class="hero-dots"></g>
-            <line class="scan-line" x1="0" y1="0" x2="1000" y2="0"/>
-          </svg>
+        <div class="hero-media">
+          <div class="photo-frame">
+            <img src="img/plate-before-700.webp"
+                 srcset="img/plate-before-480.webp 480w, img/plate-before-700.webp 700w"
+                 sizes="(min-width: 1024px) 480px, (min-width: 600px) 40vw, calc(100vw - 40px)"
+                 width="700" height="875" decoding="async" fetchpriority="high"
+                 alt="Top-down photo of a red apple and a banana on a white plate with a blue dotted rim, on a wooden table.">
+            <!-- Mounds measured on this exact 700 x 875 crop, in viewBox units (x, y, rx, ry, rot in degrees, h = relative height). -->
+            <svg viewBox="0 0 1000 1250" aria-hidden="true" focusable="false"
+                 data-mounds='[{"x":348,"y":541,"rx":148,"ry":118,"rot":32,"h":1},{"x":618,"y":423,"rx":74,"ry":39,"rot":42,"h":0.5},{"x":695,"y":509,"rx":84,"ry":74,"rot":-58,"h":0.5},{"x":706,"y":626,"rx":83,"ry":67,"rot":-20,"h":0.5},{"x":661,"y":732,"rx":76,"ry":66,"rot":32,"h":0.5},{"x":578,"y":806,"rx":72,"ry":65,"rot":-89,"h":0.5},{"x":476,"y":833,"rx":63,"ry":54,"rot":-5,"h":0.5}]'>
+              <path class="vf-corner" d="M40 130 V80 Q40 40 80 40 H130"/>
+              <path class="vf-corner" d="M870 40 H920 Q960 40 960 80 V130"/>
+              <path class="vf-corner" d="M40 1120 V1170 Q40 1210 80 1210 H130"/>
+              <path class="vf-corner" d="M870 1210 H920 Q960 1210 960 1170 V1120"/>
+              <g class="hero-dots"></g>
+              <line class="scan-line" x1="0" y1="0" x2="1000" y2="0"/>
+            </svg>
+          </div>
+          <!-- A crop of the real build 8 result screen for this plate (shot-answer). -->
+          <figure class="result-tile">
+            <div class="result-crop">
+              <img src="img/shot-answer-600.webp" width="600" height="1304" decoding="async"
+                   alt="The app's result for this plate: 116 calories consumed, with a ring chart.">
+            </div>
+            <figcaption>What the app said I ate</figcaption>
+          </figure>
         </div>
-        <figcaption class="small muted">My test plate, from above: one banana and one apple. <span id="hero-dots-note" hidden>The blue dots on the fruit are drawn to show the idea. Bigger dots mean taller food. A real scan measures many more spots. The ring of dots is the plate's own pattern.</span></figcaption>
+        <figcaption class="hero-cap small muted">My test plate before I ate: one banana and one apple. <span id="hero-dots-note" hidden>The blue dots on the fruit are drawn to show the idea. Bigger dots mean taller food. A real scan measures many more spots. The ring of dots is the plate's own pattern.</span></figcaption>
       </figure>
     </div>
   </section>

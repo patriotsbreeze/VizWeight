@@ -422,7 +422,6 @@ a:hover { text-decoration-thickness: 2.5px; }
   font-size: 1.125rem;
   line-height: 1.2;
   text-decoration: none;
-  transition: background-color 0.15s ease, transform 0.15s ease;
 }
 .button:hover { background: var(--button-hover); text-decoration: none; }
 .button-sm { min-height: 44px; padding: 0 18px; font-size: 1rem; }
@@ -446,30 +445,40 @@ a:hover { text-decoration-thickness: 2.5px; }
 
 /* ---------- Hero ---------- */
 
-.hero { padding-top: 24px; }
+.hero { padding-block: 28px 72px; }
 .hero-text .lede {
-  margin-top: 20px;
+  margin-top: 24px;
   font-size: 1.25rem;
-  max-width: var(--measure);
+  line-height: 1.5;
+  max-width: 34rem;
 }
-.hero-text .small { margin-top: 12px; max-width: var(--measure); }
-.hero-actions { margin-top: 24px; }
-.hero-actions p { margin-top: 16px; }
+.hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 28px;
+  margin-top: 32px;
+}
+.hero-actions .button { width: 100%; }
+.hero-facts {
+  margin-top: 18px;
+  font-size: 1rem;
+  color: var(--text-muted);
+}
+@media (min-width: 600px) {
+  .hero-text .lede { font-size: 1.375rem; }
+  .hero-actions .button { width: auto; }
+}
 
-.hero-figure {
-  margin-top: 40px;
-  max-width: 440px; /* the photo is 700 px wide: 440 CSS px is about 1.25x on a 2x screen */
-}
-/* On 3x screens (every Pro iPhone) 292 CSS px is 876 device px, again 1.25x. */
-@media (min-resolution: 2.5dppx) {
-  .hero-figure { max-width: 292px; }
-}
-.hero-figure figcaption { margin-top: 12px; }
+.hero-figure { margin-top: 48px; }
+.hero-media { position: relative; }
+.hero-cap { margin-top: 16px; max-width: 30rem; }
 
 .photo-frame {
   position: relative;
-  border-radius: 24px;
+  border-radius: 28px;
   overflow: hidden;
+  box-shadow: var(--shadow);
 }
 .photo-frame img { width: 100%; height: auto; }
 .photo-frame svg {
@@ -496,25 +505,47 @@ a:hover { text-decoration-thickness: 2.5px; }
   opacity: 0;
 }
 
-/* The site's only animation. Gone under reduced motion (JS never adds .is-sweeping). */
-.is-sweeping .hero-dot {
-  animation: dot-in 0.28s ease-out var(--d, 0ms) both;
-  transform-box: fill-box;
-  transform-origin: center;
+/* The real result, pinned to the photo's lower corner. */
+.result-tile {
+  position: absolute;
+  left: 14px;
+  bottom: 14px;
+  width: min(46%, 210px);
+  padding: 8px 8px 12px;
+  border-radius: 22px;
+  background: var(--card);
+  box-shadow: var(--shadow);
 }
-.is-sweeping .scan-line {
-  animation: scan-line 1.6s ease-in-out both, scan-fade 0.3s linear 1.6s forwards;
+.result-crop {
+  aspect-ratio: 600 / 470;
+  overflow: hidden;
+  border-radius: 15px;
 }
-@keyframes dot-in {
-  from { opacity: 0; transform: scale(0.4); }
+/* Rows 16% to 52% of the 1320 x 2868 screen: the big 116 and the ring. */
+.result-crop img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 50% 25%;
 }
-@keyframes scan-line {
-  from { opacity: 1; transform: translateY(0); }
-  to { opacity: 1; transform: translateY(1250px); }
+.result-tile figcaption {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  padding-inline: 6px;
+  font-family: var(--font-display);
+  font-weight: 750;
+  font-stretch: 108%;
+  font-size: 0.9375rem;
+  line-height: 1.15;
 }
-@keyframes scan-fade {
-  from { opacity: 1; transform: translateY(1250px); }
-  to { opacity: 0; transform: translateY(1250px); }
+.result-tile figcaption::before {
+  content: "";
+  flex: 0 0 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--eaten);
 }
 
 @media (min-width: 600px) and (max-width: 1023px) {
@@ -522,20 +553,29 @@ a:hover { text-decoration-thickness: 2.5px; }
     display: grid;
     grid-template-columns: repeat(12, minmax(0, 1fr));
     column-gap: 24px;
-    align-items: start;
+    align-items: center;
   }
   .hero-text { grid-column: 1 / span 7; }
-  .hero-figure { grid-column: 8 / span 5; margin-top: 0.5rem; }
+  .hero-figure { grid-column: 8 / span 5; margin-top: 0; }
+  .result-tile { left: -28px; width: min(62%, 190px); }
 }
 @media (min-width: 1024px) {
-  .hero { padding-top: 48px; }
-  .hero-text { grid-column: 1 / span 6; }
+  .hero { padding-block: 56px 120px; }
+  .hero-grid {
+    display: grid;
+    grid-template-columns: repeat(12, minmax(0, 1fr));
+    column-gap: 32px;
+    align-items: center;
+  }
+  .hero-text { grid-column: 1 / span 7; }
   .hero-figure {
-    grid-column: 7 / span 6;
+    grid-column: 8 / span 5;
+    margin-top: 0;
+    max-width: 480px;
     justify-self: end;
     width: 100%;
-    margin-top: 40px;
   }
+  .result-tile { left: -64px; bottom: 48px; }
 }
 
 /* ---------- Phone checker ---------- */
@@ -1084,3 +1124,43 @@ a:hover { text-decoration-thickness: 2.5px; }
 }
 .prose > .data-table { max-width: 56rem; }
 .data-table + p { margin-top: 20px; }
+
+/* ---------- Motion ----------
+   Everything that moves lives here, behind prefers-reduced-motion.
+   Nothing starts hidden: if a browser skips an animation, the content
+   is simply there. */
+
+@media (prefers-reduced-motion: no-preference) {
+
+  /* Hero: dots build in as a scan line sweeps down (JS adds .is-sweeping),
+     then the result tile arrives. */
+  .is-sweeping .hero-dot {
+    animation: dot-in 0.28s ease-out var(--d, 0ms) both;
+    transform-box: fill-box;
+    transform-origin: center;
+  }
+  .is-sweeping .scan-line {
+    animation: scan-line 1.6s ease-in-out both, scan-fade 0.3s linear 1.6s forwards;
+  }
+  .result-tile {
+    animation: tile-in 0.7s cubic-bezier(0.2, 0.75, 0.2, 1) 1.4s both;
+  }
+
+  .button { transition: background-color 0.15s ease, transform 0.15s ease; }
+  .button:hover { transform: translateY(-1px); }
+}
+
+@keyframes dot-in {
+  from { opacity: 0; transform: scale(0.4); }
+}
+@keyframes scan-line {
+  from { opacity: 1; transform: translateY(0); }
+  to { opacity: 1; transform: translateY(1250px); }
+}
+@keyframes scan-fade {
+  from { opacity: 1; transform: translateY(1250px); }
+  to { opacity: 0; transform: translateY(1250px); }
+}
+@keyframes tile-in {
+  from { opacity: 0; transform: translateY(18px) scale(0.96); }
+}
