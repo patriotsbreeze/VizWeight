@@ -1287,18 +1287,120 @@ a:hover { text-decoration-thickness: 2.5px; }
 .svg-text.bold { font-weight: 700; }
 .svg-text.muted { fill: var(--text-muted); }
 
-/* ---------- Build band (the only full-width colored band) ---------- */
+/* ---------- Where your photos go, and questions (paper) ---------- */
 
-.band {
-  background: var(--surface);
-  padding-block: 64px;
+.privacy .section-head { margin-bottom: 48px; }
+.flow-col h3 { margin: 0 0 0.6em; font-size: 1.375rem; }
+.flow-col ul { list-style: none; margin: 0; padding: 0; }
+.flow-col li {
+  position: relative;
+  padding: 14px 0 14px 28px;
+  border-top: 1px solid var(--hairline);
+}
+.flow-col li::before {
+  content: "";
+  position: absolute;
+  left: 2px;
+  top: 1.3em;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--text);
+}
+.flow-leave li::before { background: transparent; box-shadow: inset 0 0 0 2px var(--text); }
+.flow-col + .flow-col { margin-top: 40px; }
+.flow-note { margin-top: 32px; }
+@media (min-width: 768px) {
+  .flow {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    column-gap: 48px;
+  }
+  .flow-col + .flow-col { margin-top: 0; }
+}
+
+.faq {
+  margin-top: 96px;
+  padding-top: 56px;
+  border-top: 1px solid var(--hairline);
+}
+.faq-list { max-width: 44rem; }
+.faq-list .more { margin-top: 0; max-width: none; border-bottom: 1px solid var(--hairline); }
+.faq-list .more summary {
+  display: flex;
+  width: 100%;
+  min-height: 60px;
+  color: var(--text);
+  font-family: var(--font-display);
+  font-weight: 750;
+  font-stretch: 104%;
+  font-size: 1.25rem;
+}
+.faq-list .more summary::before { color: var(--scan); flex: 0 0 26px; }
+.faq-list .more > p { margin: 0 0 18px; color: var(--text); }
+.faq-more { margin-top: 24px; }
+@media (min-width: 1024px) {
+  .faq {
+    display: grid;
+    grid-template-columns: repeat(12, minmax(0, 1fr));
+    column-gap: 32px;
+    align-items: start;
+  }
+  .faq h2 { grid-column: 1 / span 4; }
+  .faq-list { grid-column: 5 / span 8; }
+}
+
+/* ---------- Last call to action (scanner band) ---------- */
+
+.cta { padding-block: 96px; text-align: center; }
+.cta::before {
+  -webkit-mask-image: radial-gradient(ellipse at 50% 40%, #000 30%, transparent 75%);
+  mask-image: radial-gradient(ellipse at 50% 40%, #000 30%, transparent 75%);
+}
+.cta-inner { max-width: 52rem; }
+.cta h2 {
+  margin: 0 auto 0.35em;
+  font-size: clamp(2.5rem, 1.4rem + 4.4vw, 5rem);
+  font-stretch: 118%;
+  letter-spacing: -0.035em;
+  line-height: 0.96;
+}
+.cta .lede { font-size: 1.25rem; color: var(--text-muted); }
+.cta-soon { margin-top: 0.4em; color: var(--text-muted); }
+.cta-action { margin-top: 32px; }
+@media (min-width: 1024px) {
+  .cta { padding-block: 152px; }
+}
+
+/* ---------- Build it yourself (surface band) ---------- */
+
+.build h3 { margin: 0 0 0.5em; font-size: 1.375rem; }
+.build ul { padding-left: 1.2em; }
+.build li + li { margin-top: 0.4em; }
+.build-intro > p { max-width: 30rem; }
+.build-lists { margin-top: 40px; }
+.build-lists > div + div { margin-top: 32px; }
+@media (min-width: 768px) {
+  .build-lists {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    column-gap: 40px;
+  }
+  .build-lists > div + div { margin-top: 0; }
 }
 @media (min-width: 1024px) {
-  .band { padding-block: 96px; }
-  .band-inner { grid-column: 1 / span 8; }
+  .build-grid {
+    display: grid;
+    grid-template-columns: repeat(12, minmax(0, 1fr));
+    column-gap: 32px;
+  }
+  .build-intro { grid-column: 1 / span 5; }
+  .build-lists { grid-column: 6 / span 7; margin-top: 0.5em; }
 }
-.band ul { padding-left: 1.2em; }
-.band h3 { font-size: 1.375rem; }
+
+/* The footer follows a colored band, so it doesn't need its own line. */
+.build + .site-footer,
+main:has(> .build:last-child) + .site-footer { border-top: 0; }
 
 /* ---------- Footer ---------- */
 

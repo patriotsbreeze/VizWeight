@@ -523,21 +523,82 @@
     </div>
   </section>
 
-  <!-- 5. Where your photos go -->
-  <section id="privacy" class="section wrap prose" aria-labelledby="priv-title">
-    <h2 id="priv-title">Where your photos go</h2>
-    <p>Your meals stay on your iPhone. There's no account, and I don't run a server, so I never see them.</p>
-    <p>To name your food, the app sends a photo of your plate to Google's Gemini AI. It asks you first. Food names go to food lists to look up nutrition. Nothing is sold or used for ads.</p>
-    <p><a href="privacy.html">Read the privacy policy</a></p>
+  <!-- 5. Where your photos go, and questions -->
+  <section id="privacy" class="section privacy" aria-labelledby="priv-title">
+    <div class="wrap">
+      <div class="section-head">
+        <h2 id="priv-title">Where your photos go</h2>
+        <p class="lede">Your meals stay on your iPhone. There's no account, and I don't run a server, so I never see them.</p>
+      </div>
+
+      <div class="flow">
+        <div class="flow-col flow-stay">
+          <h3>Stays on your iPhone</h3>
+          <ul>
+            <li>Your meal history: before and after photos, food names, weights and results.</li>
+            <li>All the 3D measurements from LiDAR.</li>
+          </ul>
+        </div>
+        <div class="flow-col flow-leave">
+          <h3>Leaves your iPhone</h3>
+          <ul>
+            <li>Photos of your plate go to Google's Gemini AI, to name your food. It asks you first.</li>
+            <li>Food names and barcode numbers go to food lists, to look up nutrition.</li>
+          </ul>
+        </div>
+      </div>
+      <p class="flow-note">Nothing is sold or used for ads. <a href="privacy.html">Read the privacy policy</a></p>
+
+      <section id="faq" class="faq" aria-labelledby="faq-title">
+        <h2 id="faq-title">Questions</h2>
+        <div class="faq-list">
+          <details class="more">
+            <summary>Does it cost anything?</summary>
+            <p>It's free.</p>
+          </details>
+          <details class="more">
+            <summary>Do I need an account?</summary>
+            <p>No.</p>
+          </details>
+          <details class="more">
+            <summary>Do I need a kitchen scale?</summary>
+            <p>No. Photo Only works without one. A scale makes the numbers closer.</p>
+          </details>
+          <details class="more">
+            <summary>Does it need the internet?</summary>
+            <p>Yes, to name foods and look up nutrition. Saved meals open without it.</p>
+          </details>
+          <details class="more">
+            <summary>Is this medical advice?</summary>
+            <p>No. The numbers are estimates. Ask a doctor or a dietitian about what you eat. If tracking food starts to feel stressful, take a break and talk to someone you trust.</p>
+          </details>
+          <p class="faq-more"><a href="support.html">More answers on the Help page</a></p>
+        </div>
+      </section>
+    </div>
   </section>
 
-  <!-- 6. Build it yourself -->
-  <section id="build" class="section band if-public" aria-labelledby="build-title">
-    <div class="wrap">
-      <div class="grid">
-        <div class="band-inner prose">
-          <h2 id="build-title">Build it yourself</h2>
-          <p>All of VizWeight's code is on GitHub. If you have a Mac, you can put the app on your own iPhone with Xcode. Xcode is Apple's free app for making apps.</p>
+  <!-- 6. Last call to action -->
+  <section class="cta band-scan" aria-labelledby="cta-title">
+    <div class="wrap cta-inner">
+      <h2 id="cta-title">Scan your next plate before you eat.</h2>
+      <p class="lede">Free. For iPhone 12 Pro and newer Pro models.</p>
+      <p class="if-soon cta-soon">It isn't in the App Store yet. Apple checks every new app first.</p>
+      <p class="cta-action if-soon"><a class="button" href="#check">Check my iPhone</a></p>
+      <p class="cta-action if-live"><a class="button" href="https://apps.apple.com/app/id6811005278">Get VizWeight in the App Store</a></p>
+    </div>
+  </section>
+
+  <!-- 7. Build it yourself -->
+  <section id="build" class="section band-surface build if-public" aria-labelledby="build-title">
+    <div class="wrap build-grid">
+      <div class="build-intro">
+        <h2 id="build-title">Build it yourself</h2>
+        <p>All of VizWeight's code is on GitHub. If you have a Mac, you can put the app on your own iPhone with Xcode. Xcode is Apple's free app for making apps.</p>
+        <p><a class="text-link" href="https://github.com/patriotsbreeze/VizWeight#readme">Read the step-by-step guide</a></p>
+      </div>
+      <div class="build-lists">
+        <div>
           <h3>You'll need</h3>
           <ul>
             <li>A Mac.</li>
@@ -545,13 +606,14 @@
             <li>A free Apple Account.</li>
             <li>About an hour. Most of it is waiting for Xcode to download.</li>
           </ul>
+        </div>
+        <div>
           <h3>Good to know</h3>
           <ul>
             <li>Apps you build with a free Apple Account stop opening after 7&nbsp;days. Plug your phone back in and press Run in Xcode to fix it.</li>
             <li>You can try it in practice mode with no sign-ups. Practice mode uses a sample food list, so it won't name your real food.</li>
             <li>To name real food, you need a free Gemini API key from Google. That's a secret code that lets the app talk to Gemini.</li>
           </ul>
-          <p><a href="https://github.com/patriotsbreeze/VizWeight#readme">Read the step-by-step guide</a></p>
         </div>
       </div>
     </div>
