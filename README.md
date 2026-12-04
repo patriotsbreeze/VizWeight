@@ -11,9 +11,11 @@ Estimates only, not medical advice.
 ## Get it from the App Store
 
 This is the easiest way to get VizWeight.
-The app is coming soon to the App Store.
-Once Apple approves it, you can get it here:
+Apple said yes, so VizWeight is in the App Store now.
+It's free. Get it here:
 <https://apps.apple.com/app/id6811005278>
+
+Or open the App Store on your iPhone and search for **VizWeight**.
 
 The VizWeight website has help and the privacy policy:
 <https://patriotsbreeze.github.io/VizWeight/>
