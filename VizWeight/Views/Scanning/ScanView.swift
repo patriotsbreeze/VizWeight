@@ -19,6 +19,19 @@ struct ScanView: View {
     /// Live camera pitch signal (−1 = straight down) for the stepwise buttons'
     /// pose gates.
     @State private var currentForwardY: Float = 0
+    /// Flashlight mode (off / on / auto). Remembered across scans, so the
+    /// before and after scans of a meal use the same mode unless the user
+    /// changes it. (Auto still judges each scan's light on its own.)
+    @AppStorage("scanFlashlightMode") private var flashlightMode: TorchMode = .off
+    /// The capture service's flashlight report: whether the torch is lit and
+    /// whether Auto has settled this scan's lighting.
+    @State private var torchState = TorchState()
+
+    /// Capture waits while Auto is still judging the light, so no keyframe is
+    /// shot before the scan's lighting is fixed.
+    private var lightReady: Bool {
+        flashlightMode != .auto || torchState.autoReady
+    }
 
     var quality: ScanQuality = .quick
     var onFrameCaptured: ((CapturedFrame) -> Void)?
@@ -65,6 +78,8 @@ struct ScanView: View {
             if showsLiveScan {
                 ARViewContainer(
                     quality: quality,
+                    torchMode: flashlightMode,
+                    onTorchStateChange: { torchState = $0 },
                     onCapture: { frame in
                         onFrameCaptured?(frame)
                         viewModel.scanState = .captured
@@ -131,6 +146,7 @@ struct ScanView: View {
                         scanState: viewModel.scanState,
                         depthQuality: viewModel.depthQuality,
                         tableDetected: viewModel.tableY != nil,
+                        lightReady: lightReady,
                         quality: quality,
                         sawTop: sawTop,
                         sawSide: sawSide,
@@ -160,6 +176,15 @@ struct ScanView: View {
         .navigationBarTitleDisplayMode(.inline)
         // Light screens (no LiDAR, no camera) need dark bar text.
         .toolbarColorScheme(showsLiveScan ? .dark : .light, for: .navigationBar)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                // Only over the live AR feed: the no-LiDAR, camera-blocked and
+                // simulator screens have no torch to drive.
+                if showsLiveScan && LiDARCaptureService.isTorchSupported {
+                    FlashlightControls(mode: $flashlightMode, autoLit: torchState.lit)
+                }
+            }
+        }
         .onAppear {
             viewModel.scanState = .scanning
             cameraBlocked = Self.cameraIsBlocked()
@@ -194,6 +219,8 @@ struct ScanView: View {
 
 struct ARViewContainer: UIViewControllerRepresentable {
     var quality: ScanQuality = .quick
+    var torchMode: TorchMode = .off
+    var onTorchStateChange: (TorchState) -> Void = { _ in }
     var onCapture: (CapturedFrame) -> Void
     var onCloudUpdate: (PointCloud) -> Void
     var onTableDetected: (Float) -> Void
@@ -203,6 +230,8 @@ struct ARViewContainer: UIViewControllerRepresentable {
     func makeUIViewController(context: Context) -> ARScanViewController {
         let vc = ARScanViewController()
         vc.scanQuality = quality
+        vc.torchMode = torchMode
+        vc.onTorchStateChange = onTorchStateChange
         vc.onCapture = onCapture
         vc.onPointCloudUpdate = onCloudUpdate
         vc.onTableDetected = onTableDetected
@@ -211,13 +240,87 @@ struct ARViewContainer: UIViewControllerRepresentable {
         return vc
     }
 
-    func updateUIViewController(_ uiViewController: ARScanViewController, context: Context) {}
+    func updateUIViewController(_ uiViewController: ARScanViewController, context: Context) {
+        uiViewController.setTorchMode(torchMode)
+    }
+}
+
+/// Nav-bar flashlight controls for the scan screen: an AUTO switch and a
+/// flashlight on/off button. Yellow means active; dark backings keep both
+/// legible over any camera feed.
+struct FlashlightControls: View {
+    @Binding var mode: TorchMode
+    /// The capture service's report that the torch is lit. Only consulted in
+    /// auto mode, where it says whether auto has turned the light on yet.
+    let autoLit: Bool
+
+    /// What the flashlight button shows. Manual On reads from the mode itself
+    /// so the button flips the instant it is tapped.
+    private var lit: Bool {
+        switch mode {
+        case .on: return true
+        case .off: return false
+        case .auto: return autoLit
+        }
+    }
+
+    /// VoiceOver hints matching what a tap will do.
+    private var autoHint: String {
+        switch mode {
+        case .auto: return lit ? "Turns off Auto and the flashlight" : "Turns off automatic flashlight"
+        case .on: return "Keeps the flashlight on for this scan; later scans turn it on only when too dark"
+        case .off: return "Turns the flashlight on by itself when the scene is too dark"
+        }
+    }
+
+    private var flashlightHint: String {
+        let action = lit ? "Turns the flashlight off" : "Keeps the flashlight on for the whole scan"
+        return mode == .auto ? action + " and turns off Auto" : action
+    }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Button {
+                mode = mode == .auto ? .off : .auto
+            } label: {
+                Text("AUTO")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundColor(mode == .auto ? .black : .white)
+                    .padding(.horizontal, 9)
+                    .frame(height: 28)
+                    .background(Capsule().fill(mode == .auto ? Color.yellow : Color.black.opacity(0.5)))
+            }
+            .accessibilityLabel("Auto flashlight")
+            .accessibilityValue(mode == .auto ? "On" : "Off")
+            .accessibilityHint(autoHint)
+            .accessibilityAddTraits(.isToggle)
+
+            // Toggles the light the user sees — even one auto turned on — and
+            // takes the flashlight back to manual either way.
+            Button {
+                mode = lit ? .off : .on
+            } label: {
+                Image(systemName: lit ? "flashlight.on.fill" : "flashlight.off.fill")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(lit ? .yellow : .white)
+                    .frame(width: 34, height: 34)
+                    .background(Circle().fill(Color.black.opacity(lit ? 0.75 : 0.5)))
+            }
+            .accessibilityLabel("Flashlight")
+            .accessibilityValue(lit ? "On" : "Off")
+            .accessibilityHint(flashlightHint)
+            .accessibilityAddTraits(.isToggle)
+        }
+    }
 }
 
 struct ScanControlsView: View {
     let scanState: ScanState
     let depthQuality: Float
     let tableDetected: Bool
+    /// False while flashlight Auto is still judging the light (see
+    /// `TorchState.autoReady`); capture waits for it.
+    var lightReady: Bool = true
     var quality: ScanQuality = .quick
     var sawTop: Bool = false
     var sawSide: Bool = false
@@ -243,7 +346,7 @@ struct ScanControlsView: View {
     }
 
     private var isReady: Bool {
-        guard scanState == .scanning && tableDetected else { return false }
+        guard scanState == .scanning && tableDetected && lightReady else { return false }
         if quality.stepwiseCapture {
             // Step 1: only the pose matters (coverage accumulates while the
             // user finds the angle). Step 2 is the finish: needs coverage too.
@@ -257,6 +360,7 @@ struct ScanControlsView: View {
     private var buttonTitle: String {
         if scanState == .processing { return "Processing…" }
         if !tableDetected { return "Finding table…" }
+        if !lightReady { return "Checking light…" }
         if quality.stepwiseCapture {
             if !sawTop {
                 return topPoseOK ? "① Capture Top View" : quality.stepOnePrompt

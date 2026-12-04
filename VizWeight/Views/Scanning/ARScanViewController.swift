@@ -9,6 +9,10 @@ final class ARScanViewController: UIViewController {
     var onCameraForwardY: ((Float) -> Void)?
     /// Set before the view loads; selects the keyframe viewpoint bands.
     var scanQuality: ScanQuality = .quick
+    var onTorchStateChange: ((TorchState) -> Void)?
+    /// Flashlight mode. Seed it before the view loads; change it afterwards
+    /// through `setTorchMode(_:)`.
+    var torchMode: TorchMode = .off
 
     private var arView: ARSCNView!
     private var overlayView: UIView!
@@ -123,6 +127,16 @@ final class ARScanViewController: UIViewController {
         lidarService = LiDARCaptureService()
         lidarService.delegate = self
         lidarService.viewpointBands = scanQuality.keyframeBands
+        lidarService.setTorchMode(torchMode)
+    }
+
+    /// Flashlight mode change. SwiftUI calls this on every view update, so it
+    /// only forwards real changes. Safe before `viewDidLoad`: `setupLiDAR`
+    /// applies the stored value when the service is created.
+    func setTorchMode(_ mode: TorchMode) {
+        guard mode != torchMode else { return }
+        torchMode = mode
+        lidarService?.setTorchMode(mode)
     }
 
     func captureNow() {
@@ -206,6 +220,10 @@ extension ARScanViewController: LiDARCaptureDelegate {
 
     func didUpdateCameraForwardY(_ forwardY: Float) {
         onCameraForwardY?(forwardY)
+    }
+
+    func didUpdateTorchState(_ state: TorchState) {
+        onTorchStateChange?(state)
     }
 
     func didFailWithError(_ error: Error) {

@@ -1,4 +1,5 @@
 import ARKit
+import AVFoundation
 import UIKit
 import simd
 
@@ -11,10 +12,37 @@ protocol LiDARCaptureDelegate: AnyObject {
     /// ≈ -1 looking straight down, ≈ 0 looking horizontally. Drives the two-phase
     /// top/side capture guidance.
     func didUpdateCameraForwardY(_ forwardY: Float)
+    /// Flashlight state for the scan screen. Called on main, on change only.
+    func didUpdateTorchState(_ state: TorchState)
 }
 
 extension LiDARCaptureDelegate {
     func didUpdateCameraForwardY(_ forwardY: Float) {}
+    func didUpdateTorchState(_ state: TorchState) {}
+}
+
+/// Flashlight setting for a scan. Persisted by raw value (`@AppStorage`).
+enum TorchMode: String {
+    /// Torch stays dark.
+    case off
+    /// Torch lit for the whole scan.
+    case on
+    /// The first ~1.3 s of each scan measures the light. If it averages below
+    /// `LiDARCaptureService.autoTorchThreshold` the torch lights; either way
+    /// the decision then holds for the rest of that scan.
+    case auto
+}
+
+/// What the scan screen shows for the flashlight.
+struct TorchState: Equatable {
+    /// The torch is wanted lit right now: manual On, or Auto judged the scene
+    /// dark.
+    var lit = false
+    /// Auto mode has made its decision for this scan and, if it lit the torch,
+    /// given the light and auto-exposure time to settle. In Auto the capture
+    /// button waits for this, so no keyframe is taken before the scan's
+    /// lighting is fixed.
+    var autoReady = false
 }
 
 /// Whether this device can run a scan. Apple has no device-capability key for
@@ -99,6 +127,53 @@ final class LiDARCaptureService: NSObject {
     private var lastSideKeyframeAt = -1000
     private let keyframeRefreshInterval = 20  // processed frames (~7 s at ~3 Hz)
 
+    /// Flashlight mode. The torch is one LED shared by the back cameras, so it
+    /// is driven through the capture device ARKit itself runs. All torch state
+    /// lives on `torchQueue`; the torch is lit only while a scan session is
+    /// running, so it can never outlive the scan screen.
+    private let torchQueue = DispatchQueue(label: "com.vizweight.torch", qos: .userInitiated)
+    private var torchMode: TorchMode = .off
+    private var torchSessionLive = false
+    /// Auto mode's decision for this scan: nil while still measuring, true =
+    /// too dark, torch on. Made once and held until the next scan (or a switch
+    /// back into Auto): once lit, the torch's own light reads as a bright
+    /// scene, so re-judging would flicker — and a scan whose lighting changes
+    /// halfway gives keyframes that disagree in colour.
+    private var autoDark: Bool?
+    /// The decision is made and, if it lit the torch, the light has settled.
+    private var autoReady = false
+    /// Auto-mode brightness samples this judgement: all of them (warm-up
+    /// included), and the sum/count of the valid post-warm-up readings.
+    private var ambientSamples = 0
+    private var ambientSum: Float = 0
+    private var ambientCount = 0
+    /// Bumped on every reset so a pending settle timer from an older
+    /// judgement cannot mark a newer one ready.
+    private var autoGeneration = 0
+    /// Last value sent through `didUpdateTorchState`.
+    private var reportedState = TorchState()
+    /// Delegate-queue frame counter that paces torch re-checks and auto-mode
+    /// brightness samples.
+    private var torchFrameCounter = 0
+    /// Delegate queue: set by `startSession`, consumed by the first frame of
+    /// the scan, which is the first moment ARKit's capture is running.
+    private var torchKickPending = false
+
+    /// ARKit light-estimate ambient intensity (lumens; ~1000 is neutral indoor
+    /// light) below which auto mode lights the torch. Starting value — tune it
+    /// on device: each auto decision logs "[Torch] auto: ambient …".
+    static let autoTorchThreshold: Float = 300
+    /// Brightness samples run at ~10 Hz (every 6th ARKit frame at ~60 fps).
+    /// The first few are skipped while auto-exposure settles; the decision is
+    /// the mean of the next ~0.8 s, so a passing shadow (a hand over the lens)
+    /// cannot decide it alone. Whole judgement ≈ 1.3 s.
+    private static let autoSampleEveryFrames = 6
+    private static let autoWarmupSamples = 5
+    private static let autoMeasureSamples = 8
+    /// After Auto lights the torch, how long the LED ramp and auto-exposure
+    /// get before the scan counts as ready to capture.
+    private static let autoLightSettle: TimeInterval = 0.5
+
     var isLiDARSupported: Bool {
         DeviceSupport.hasLiDAR
     }
@@ -112,12 +187,26 @@ final class LiDARCaptureService: NSObject {
         config.sceneReconstruction = .mesh
         config.frameSemantics = [.sceneDepth, .smoothedSceneDepth]
         config.planeDetection = [.horizontal]
+        // Already the default; explicit because flashlight auto mode reads
+        // `frame.lightEstimate` and silently never fires without it.
+        config.isLightEstimationEnabled = true
 
         let targetSession = externalSession ?? ARSession()
         targetSession.delegate = self
         targetSession.run(config, options: [.resetTracking, .removeExistingAnchors])
         self.session = targetSession
         isCapturing = true
+        // The torch is NOT lit here: run() returns before ARKit's capture
+        // session is up, and starting that session turns off a torch lit
+        // beforehand — the LED would blink on, off, then on again. The first
+        // delivered frame lights it instead (`torchKickPending`). Each scan
+        // judges its own lighting in auto mode.
+        torchQueue.async {
+            self.torchSessionLive = true
+            self.resetAutoTorch()
+        }
+        torchKickPending = true
+        torchFrameCounter = 0
         print("[Mesh] startSession: external=\(externalSession != nil), config.sceneReconstruction=\(config.sceneReconstruction == .mesh ? "mesh" : "none"), supportsMesh=\(ARWorldTrackingConfiguration.supportsSceneReconstruction(.mesh))")
 
         // Fresh scan: discard any cloud accumulated from a previous session.
@@ -136,8 +225,132 @@ final class LiDARCaptureService: NSObject {
     }
 
     func stopSession() {
+        // Synchronous so the torch is dark before the scan screen goes away.
+        // torchQueue never waits on the main thread, so this cannot deadlock.
+        // The Auto reset drops this scan's decision (and any pending settle
+        // timer), so a restarted scan — e.g. a cancelled sheet swipe — never
+        // shows the old scan's "ready".
+        torchQueue.sync {
+            self.torchSessionLive = false
+            self.resetAutoTorch()
+            self.syncTorch()
+        }
         session?.pause()
         isCapturing = false
+    }
+
+    // MARK: - Flashlight
+
+    /// The capture device ARKit runs for its primary (wide) camera, which owns
+    /// the torch. Falls back to the default back wide camera — the same LED —
+    /// if ARKit does not expose its device.
+    private static var torchDevice: AVCaptureDevice? {
+        ARWorldTrackingConfiguration.configurableCaptureDeviceForPrimaryCamera
+            ?? AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back)
+    }
+
+    /// Whether this device has a torch at all. Fixed hardware, so read once.
+    static let isTorchSupported: Bool = torchDevice?.hasTorch ?? false
+
+    /// Sets the flashlight mode. Takes effect immediately while a scan is
+    /// running, otherwise when the next one starts.
+    func setTorchMode(_ mode: TorchMode) {
+        torchQueue.async {
+            guard mode != self.torchMode else { return }
+            let wasLitMidScan = self.torchSessionLive && self.torchMode == .on
+            self.torchMode = mode
+            if mode == .auto {
+                self.resetAutoTorch()
+                // On → Auto mid-scan keeps the light: the user already judged
+                // this scan dark, a lit torch makes the room unmeasurable, and
+                // going dark halfway is the mixed lighting Auto avoids. Off →
+                // Auto (or Auto before a scan) starts a fresh judgement.
+                if wasLitMidScan {
+                    self.autoDark = true
+                    self.autoReady = true
+                }
+            }
+            self.syncTorch()
+        }
+    }
+
+    private func resetAutoTorch() {
+        dispatchPrecondition(condition: .onQueue(torchQueue))
+        autoDark = nil
+        autoReady = false
+        ambientSamples = 0
+        ambientSum = 0
+        ambientCount = 0
+        autoGeneration += 1
+    }
+
+    /// Auto mode: one brightness sample (ARKit ambient intensity, lumens; nil
+    /// when the frame carried no light estimate).
+    private func feedAmbient(_ lumens: Float?) {
+        dispatchPrecondition(condition: .onQueue(torchQueue))
+        guard torchMode == .auto, torchSessionLive, autoDark == nil else { return }
+        ambientSamples += 1
+        guard ambientSamples > Self.autoWarmupSamples else { return }
+        if let lumens {
+            ambientSum += lumens
+            ambientCount += 1
+        }
+        guard ambientSamples >= Self.autoWarmupSamples + Self.autoMeasureSamples else { return }
+
+        // No readings at all (light estimation unavailable): decide "not
+        // dark" rather than hold the capture button forever.
+        let mean = ambientCount > 0 ? ambientSum / Float(ambientCount) : .infinity
+        let dark = mean < Self.autoTorchThreshold
+        autoDark = dark
+        print("[Torch] auto: ambient \(ambientCount > 0 ? "\(Int(mean)) lm" : "unavailable") (lights below \(Int(Self.autoTorchThreshold))) — torch \(dark ? "on" : "off") for this scan")
+        guard dark else {
+            autoReady = true
+            syncTorch()
+            return
+        }
+        syncTorch()
+        let generation = autoGeneration
+        torchQueue.asyncAfter(deadline: .now() + Self.autoLightSettle) {
+            guard generation == self.autoGeneration else { return }
+            self.autoReady = true
+            self.syncTorch()
+        }
+    }
+
+    /// Brings the torch in line with the mode, the auto decision and whether
+    /// a scan is running, and reports the result to the scan screen. Called on
+    /// every change and re-called ~2×/s while scanning, because the torch can
+    /// drop out mid-scan without our asking: ARKit reconfiguring its device, a
+    /// session interruption (call, Control Center, backgrounding), or a
+    /// thermal shutoff. While the system holds it off `isTorchAvailable` is
+    /// false and we wait; it relights once the device allows it again.
+    private func syncTorch() {
+        dispatchPrecondition(condition: .onQueue(torchQueue))
+        let wantOn = torchSessionLive && (torchMode == .on || (torchMode == .auto && autoDark == true))
+        let state = TorchState(lit: wantOn, autoReady: torchSessionLive && torchMode == .auto && autoReady)
+        if state != reportedState {
+            reportedState = state
+            DispatchQueue.main.async { self.delegate?.didUpdateTorchState(state) }
+        }
+        guard let device = Self.torchDevice, device.hasTorch else { return }
+        if wantOn {
+            guard device.isTorchAvailable,
+                  device.torchMode != .on || !device.isTorchActive else { return }
+        } else {
+            guard device.torchMode != .off else { return }
+        }
+        do {
+            try device.lockForConfiguration()
+            defer { device.unlockForConfiguration() }
+            if wantOn {
+                try device.setTorchModeOn(level: AVCaptureDevice.maxAvailableTorchLevel)
+            } else {
+                device.torchMode = .off
+            }
+            print("[Torch] \(wantOn ? "on" : "off")")
+        } catch {
+            print("[Torch] turning \(wantOn ? "on" : "off") failed: \(error.localizedDescription)")
+        }
     }
 
     /// Manually stores the CURRENT frame as the top or secondary carve keyframe.
@@ -436,6 +649,20 @@ private struct VoxelKey: Hashable {
 extension LiDARCaptureService: ARSessionDelegate {
     func session(_ session: ARSession, didUpdate frame: ARFrame) {
         guard isCapturing else { return }
+        // Flashlight upkeep, before the tracking gate so the torch lights
+        // during initialization too — when low-light tracking needs it most.
+        // ARKit delivers ~60 fps: auto-mode brightness samples at ~10 Hz,
+        // torch re-assert at ~2 Hz. Only a Float crosses the queue hop, never
+        // the ARFrame.
+        torchFrameCounter += 1
+        if torchFrameCounter % Self.autoSampleEveryFrames == 0 {
+            let lumens = frame.lightEstimate.map { Float($0.ambientIntensity) }
+            torchQueue.async { self.feedAmbient(lumens) }
+        }
+        if torchKickPending || torchFrameCounter % 30 == 0 {
+            torchKickPending = false
+            torchQueue.async { self.syncTorch() }
+        }
         // Only accumulate while world tracking is nominal. Before VIO
         // initializes (and during relocalization) ARKit's world frame drifts, so
         // points from those frames land in wrong world coordinates — merging
