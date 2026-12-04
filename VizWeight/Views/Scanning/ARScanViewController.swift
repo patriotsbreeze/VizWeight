@@ -9,7 +9,6 @@ final class ARScanViewController: UIViewController {
     var onCameraForwardY: ((Float) -> Void)?
     /// Set before the view loads; selects the keyframe viewpoint bands.
     var scanQuality: ScanQuality = .quick
-    var onTorchStateChange: ((TorchState) -> Void)?
     /// Flashlight mode. Seed it before the view loads; change it afterwards
     /// through `setTorchMode(_:)`.
     var torchMode: TorchMode = .off
@@ -220,10 +219,6 @@ extension ARScanViewController: LiDARCaptureDelegate {
 
     func didUpdateCameraForwardY(_ forwardY: Float) {
         onCameraForwardY?(forwardY)
-    }
-
-    func didUpdateTorchState(_ state: TorchState) {
-        onTorchStateChange?(state)
     }
 
     func didFailWithError(_ error: Error) {
