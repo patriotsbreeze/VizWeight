@@ -115,6 +115,17 @@ struct ConsumedFlowView: View {
             }
             .onAppear { vm.quality = quality }
         }
+        // A cancelled swipe-down calls viewWillDisappear then viewWillAppear on
+        // ARScanViewController, which stops and restarts the AR session and
+        // clears its point cloud, while ScanView keeps its old table and
+        // coverage state. The capture button could then fire on an empty
+        // cloud. The scan steps leave only through Cancel.
+        .interactiveDismissDisabled(isScanning)
+    }
+
+    /// The camera is live: consent given and on a scan step.
+    private var isScanning: Bool {
+        hasConsent && (vm.step == .scanBefore || vm.step == .scanAfter)
     }
 
     private var stepTitle: String {
