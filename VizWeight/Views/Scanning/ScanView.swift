@@ -22,6 +22,14 @@ struct ScanView: View {
     /// Flashlight on/off. Remembered across scans, so the before and after
     /// scans of a meal use the same setting unless the user changes it.
     @AppStorage("scanFlashlightMode") private var flashlightMode: TorchMode = .off
+    /// Set once the first-scan flashlight tip is answered (flashlight turned
+    /// on, or "Not Now"). It never shows again after that.
+    @AppStorage(FlashlightTipView.seenKey) private var flashlightTipSeen = false
+    /// The first-scan flashlight tip is on screen.
+    @State private var showFlashlightTip = false
+    /// Window x of the nav-bar flashlight button's center. The tip's arrow
+    /// points here.
+    @State private var flashlightButtonMidX: CGFloat?
 
     var quality: ScanQuality = .quick
     var onFrameCaptured: ((CapturedFrame) -> Void)?
@@ -59,6 +67,38 @@ struct ScanView: View {
     private static func cameraIsBlocked() -> Bool {
         let status = AVCaptureDevice.authorizationStatus(for: .video)
         return status == .denied || status == .restricted
+    }
+
+    /// The first-scan flashlight tip has something to point at: the live feed
+    /// and its flashlight button are up, and the flashlight is still off.
+    /// It also waits out the first-run camera prompt, so it never sits
+    /// behind the system alert; `didBecomeActive` offers it again after.
+    private var flashlightTipDue: Bool {
+        !flashlightTipSeen && showsLiveScan && LiDARCaptureService.isTorchSupported
+            && flashlightMode == .off
+            && AVCaptureDevice.authorizationStatus(for: .video) == .authorized
+    }
+
+    /// Shows the flashlight tip once, before the first capture.
+    private func offerFlashlightTipIfDue() {
+        // Someone who already scans with the flashlight on knows the button.
+        if !flashlightTipSeen && flashlightMode == .on {
+            flashlightTipSeen = true
+            return
+        }
+        guard flashlightTipDue, !showFlashlightTip else { return }
+        // Let the sheet finish sliding up, so the arrow finds the button.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+            guard flashlightTipDue, viewModel.scanState == .scanning else { return }
+            withAnimation(.easeOut(duration: 0.25)) { showFlashlightTip = true }
+        }
+    }
+
+    /// Closes the flashlight tip for good.
+    private func answerFlashlightTip(turnOn: Bool) {
+        if turnOn { flashlightMode = .on }
+        flashlightTipSeen = true
+        withAnimation(.easeOut(duration: 0.2)) { showFlashlightTip = false }
     }
 
     var body: some View {
@@ -159,6 +199,19 @@ struct ScanView: View {
                     .padding(.bottom, 40)
                 }
             }
+
+            // First scan only: point at the flashlight button before the
+            // first capture. Its scrim holds the capture button until the
+            // user answers; the nav bar stays lit above it.
+            if showFlashlightTip && showsLiveScan {
+                FlashlightTipView(
+                    buttonMidX: flashlightButtonMidX,
+                    onTurnOn: { answerFlashlightTip(turnOn: true) },
+                    onNotNow: { answerFlashlightTip(turnOn: false) }
+                )
+                .transition(.opacity)
+                .zIndex(1)
+            }
         }
         .navigationTitle("Scan Meal")
         .navigationBarTitleDisplayMode(.inline)
@@ -169,18 +222,32 @@ struct ScanView: View {
                 // Only over the live AR feed: the no-LiDAR, camera-blocked and
                 // simulator screens have no torch to drive.
                 if showsLiveScan && LiDARCaptureService.isTorchSupported {
-                    FlashlightButton(mode: $flashlightMode)
+                    FlashlightButton(mode: $flashlightMode, highlighted: showFlashlightTip)
+                        .onGeometryChange(for: CGFloat.self) { proxy in
+                            proxy.frame(in: .global).midX
+                        } action: { midX in
+                            flashlightButtonMidX = midX
+                        }
                 }
             }
         }
         .onAppear {
             viewModel.scanState = .scanning
             cameraBlocked = Self.cameraIsBlocked()
+            offerFlashlightTipIfDue()
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
             // Re-check after the system camera prompt closes or the user
             // comes back from Settings.
             cameraBlocked = Self.cameraIsBlocked()
+            offerFlashlightTipIfDue()
+        }
+        .onChange(of: flashlightMode) { _, mode in
+            // Turning the flashlight on with the nav-bar button answers the
+            // tip, even before it has faded in.
+            if mode == .on && !flashlightTipSeen {
+                answerFlashlightTip(turnOn: false)
+            }
         }
         .onDisappear {
             viewModel.scanState = .idle
@@ -235,6 +302,10 @@ struct ARViewContainer: UIViewControllerRepresentable {
 /// dark backing keeps it legible over any camera feed.
 struct FlashlightButton: View {
     @Binding var mode: TorchMode
+    /// The first-scan tip is pointing here: a yellow ring pulses around the
+    /// button.
+    var highlighted: Bool = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var lit: Bool { mode == .on }
 
@@ -247,11 +318,155 @@ struct FlashlightButton: View {
                 .foregroundColor(lit ? .yellow : .white)
                 .frame(width: 34, height: 34)
                 .background(Circle().fill(Color.black.opacity(lit ? 0.75 : 0.5)))
+                .overlay {
+                    if highlighted {
+                        ring
+                    }
+                }
         }
         .accessibilityLabel("Flashlight")
         .accessibilityValue(lit ? "On" : "Off")
         .accessibilityHint(lit ? "Turns the flashlight off" : "Keeps the flashlight on for the whole scan")
         .accessibilityAddTraits(.isToggle)
+    }
+
+    @ViewBuilder
+    private var ring: some View {
+        let circle = Circle().strokeBorder(Color.yellow, lineWidth: 2)
+        if reduceMotion {
+            circle
+        } else {
+            circle.phaseAnimator([0.3, 1.0]) { content, opacity in
+                content.opacity(opacity)
+            } animation: { _ in
+                .easeInOut(duration: 0.8)
+            }
+        }
+    }
+}
+
+/// First-scan tip that points up at the nav-bar flashlight button. Its scrim
+/// dims the scan and holds the capture button until the user answers; the
+/// nav bar, drawn above the scan, stays lit.
+struct FlashlightTipView: View {
+    /// `@AppStorage` key: true once the tip has been answered.
+    static let seenKey = "scanFlashlightTipSeen"
+    static let title = "Use the flashlight"
+    static let message = "For much more accurate results, please hit this button to turn on the flashlight. Be careful of your neighbors at the table."
+
+    /// Window x of the flashlight button's center. Nil until measured.
+    let buttonMidX: CGFloat?
+    let onTurnOn: () -> Void
+    let onNotNow: () -> Void
+
+    @AccessibilityFocusState private var titleFocused: Bool
+
+    private let edgePadding: CGFloat = 12
+    private let cornerRadius: CGFloat = 16
+    private let arrowSize = CGSize(width: 20, height: 10)
+
+    var body: some View {
+        GeometryReader { proxy in
+            ZStack(alignment: .topTrailing) {
+                Color.black.opacity(0.55)
+                    .ignoresSafeArea()
+                    // Swallows taps: the scan waits for an answer.
+                    .contentShape(Rectangle())
+                    .onTapGesture {}
+                    .accessibilityHidden(true)
+
+                VStack(alignment: .trailing, spacing: 0) {
+                    TipArrow()
+                        .fill(Color.vizBackground)
+                        .frame(width: arrowSize.width, height: arrowSize.height)
+                        .padding(.trailing, arrowCenterInset(in: proxy) - arrowSize.width / 2)
+                        // Tucks into the card so no seam shows.
+                        .padding(.bottom, -1)
+                        .accessibilityHidden(true)
+                    card
+                        .frame(maxWidth: 360)
+                        .padding(.horizontal, edgePadding)
+                }
+            }
+            .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topTrailing)
+        }
+        .accessibilityAddTraits(.isModal)
+        .onAppear {
+            // Move VoiceOver to the tip once it has faded in.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { titleFocused = true }
+        }
+    }
+
+    /// Distance from the trailing edge to the arrow's center: under the
+    /// button when measured, else where a lone trailing bar button sits.
+    /// Kept clear of the card's rounded corner.
+    private func arrowCenterInset(in proxy: GeometryProxy) -> CGFloat {
+        let wanted = buttonMidX.map { proxy.frame(in: .global).maxX - $0 } ?? 36
+        let lowest = edgePadding + cornerRadius + arrowSize.width / 2
+        return min(max(wanted, lowest), 160)
+    }
+
+    private var card: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                Image(systemName: "flashlight.on.fill")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(.black)
+                    .frame(width: 30, height: 30)
+                    .background(Circle().fill(Color.yellow))
+                    .accessibilityHidden(true)
+                Text(Self.title)
+                    .font(.headline)
+                    .foregroundColor(.vizText)
+                    .accessibilityAddTraits(.isHeader)
+                    .accessibilityFocused($titleFocused)
+            }
+
+            Text(Self.message)
+                .font(.subheadline)
+                .foregroundColor(.vizText)
+                .fixedSize(horizontal: false, vertical: true)
+
+            HStack(spacing: 10) {
+                Button(action: onNotNow) {
+                    Text("Not Now")
+                        .font(.system(size: 16, weight: .semibold))
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .background(Color.vizCard)
+                        .foregroundColor(.vizText)
+                        .cornerRadius(12)
+                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.vizBorder, lineWidth: 1))
+                }
+                Button(action: onTurnOn) {
+                    Label("Turn On", systemImage: "flashlight.on.fill")
+                        .font(.system(size: 16, weight: .semibold))
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .background(Color.vizGreen)
+                        .foregroundColor(.white)
+                        .cornerRadius(12)
+                }
+                .accessibilityLabel("Turn on the flashlight")
+            }
+        }
+        .padding(16)
+        .background(Color.vizBackground)
+        .cornerRadius(cornerRadius)
+        .shadow(color: .black.opacity(0.25), radius: 12, y: 4)
+        // Larger text would push the buttons off a phone screen, and the
+        // scrim leaves no other way past the tip.
+        .dynamicTypeSize(...DynamicTypeSize.accessibility3)
+    }
+}
+
+/// Upward-pointing callout arrow.
+private struct TipArrow: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        path.move(to: CGPoint(x: rect.midX, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+        path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
+        path.closeSubpath()
+        return path
     }
 }
 
