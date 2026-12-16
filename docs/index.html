@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; font-src 'self'; base-uri 'self'; form-action 'none'">
 <title>VizWeight: scan your plate before and after you eat</title>
-<meta name="description" content="VizWeight is an iPhone app. It uses the LiDAR sensor on Pro iPhones to scan your plate before and after you eat. Then it estimates the calories, protein, carbs and fat you ate.">
+<meta name="description" content="VizWeight scans your plate in 3D with the LiDAR sensor on Pro iPhones, then estimates what you ate. In our 34-meal test with a kitchen scale, its calorie error was half of Cal AI's.">
 <meta name="color-scheme" content="light">
 <meta name="theme-color" content="#F8F4EC">
 <link rel="canonical" href="https://patriotsbreeze.github.io/VizWeight/">
@@ -18,7 +18,7 @@
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="VizWeight">
 <meta property="og:title" content="VizWeight: scan your plate before and after you eat">
-<meta property="og:description" content="An iPhone app that scans your plate in 3D before and after you eat. Then it estimates the calories, protein, carbs and fat you ate.">
+<meta property="og:description" content="An iPhone app that scans your plate in 3D before and after you eat. In our 34-meal test with a kitchen scale, its calorie error was half of Cal AI's.">
 <meta property="og:url" content="https://patriotsbreeze.github.io/VizWeight/">
 <meta property="og:image" content="https://patriotsbreeze.github.io/VizWeight/img/og.jpg">
 <meta property="og:image:width" content="1200">
@@ -26,7 +26,7 @@
 <meta property="og:image:alt" content="A banana and a red apple on a white plate with a blue dotted rim, on a wooden table, seen from above.">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="VizWeight: scan your plate before and after you eat">
-<meta name="twitter:description" content="An iPhone app that scans your plate in 3D before and after you eat. Then it estimates the calories, protein, carbs and fat you ate.">
+<meta name="twitter:description" content="An iPhone app that scans your plate in 3D before and after you eat. In our 34-meal test with a kitchen scale, its calorie error was half of Cal AI's.">
 <meta name="twitter:image" content="https://patriotsbreeze.github.io/VizWeight/img/og.jpg">
 <meta name="twitter:image:alt" content="A banana and a red apple on a white plate with a blue dotted rim, on a wooden table, seen from above.">
 <meta name="apple-itunes-app" content="app-id=6811005278">
@@ -50,6 +50,7 @@
     </a>
     <nav class="site-nav" aria-label="Main">
       <ul>
+        <li class="nav-wide"><a href="#accuracy">Accuracy</a></li>
         <li class="nav-wide"><a href="#how-to">How it works</a></li>
         <li class="nav-wide"><a href="#check">Check my iPhone</a></li>
         <li><a href="support.html">Help</a></li>
@@ -67,6 +68,7 @@
       <div class="hero-text">
         <h1 id="hero-title">Scan your plate before you eat. <span class="mark">Scan it again after.</span></h1>
         <p class="lede">VizWeight measures your food in 3D with your iPhone. Then it shows what you ate: the calories, protein, carbs and fat.</p>
+        <p class="hero-proof"><a href="#accuracy">Half the calorie error of Cal&nbsp;AI</a>, in our <span class="nowrap">34-meal</span> test with a kitchen scale.</p>
         <div class="hero-actions">
           <a class="button" href="#check">Check my iPhone</a>
           <a class="text-link" href="#how-to">See how it works</a>
@@ -107,7 +109,70 @@
     </div>
   </section>
 
-  <!-- 2. One plate, from full to empty -->
+  <!-- 2. Accuracy. Head-to-head test from the VizWeight research paper,
+       Table tab:calai-ape-mae (34 paired meals, VizWeight = Photo + Weight).
+       Ruler: mean absolute calorie error per meal (Panel B), 98.87 vs
+       198.37 kcal, drawn on a 0 to 250 scale. Label: aggregate absolute
+       percentage error (Panel A), each app's summed miss over the true
+       total, rounded to whole percents. -->
+  <section id="accuracy" class="section accuracy" aria-labelledby="acc-title">
+    <div class="wrap">
+      <div class="section-head">
+        <h2 id="acc-title">Half the calorie error of Cal&nbsp;AI.</h2>
+        <p class="lede">We scanned the same 34 meals with VizWeight and with Cal AI. With a kitchen scale, VizWeight's calorie counts were off half as much.</p>
+      </div>
+
+      <div class="acc-grid">
+        <figure class="miss" aria-labelledby="miss-title">
+          <h3 id="miss-title" class="miss-title">Per meal, Cal&nbsp;AI was off by <span class="num num-them">198</span>&nbsp;calories. VizWeight was off by <span class="num num-us">99</span>.</h3>
+          <div class="miss-chart" aria-hidden="true">
+            <p class="miss-name">VizWeight</p>
+            <div class="miss-row miss-row-us"><span class="miss-bar miss-us"></span><span class="miss-val num">99</span></div>
+            <p class="miss-name miss-name-them">Cal AI</p>
+            <div class="miss-row"><span class="miss-bar miss-them"></span><span class="miss-val num">198</span></div>
+            <div class="ruler">
+              <span class="r0">0</span><span class="r50">50</span><span class="r100">100</span><span class="r150">150</span><span class="r200">200</span><span class="r250">250</span>
+            </div>
+          </div>
+          <figcaption class="small muted">Calories off per meal, on average. Zero means spot on.</figcaption>
+        </figure>
+
+        <div class="facts-wrap">
+          <table class="facts">
+            <caption>How far off, all 34&nbsp;meals</caption>
+            <thead>
+              <tr><th scope="col">Nutrient</th><th scope="col"><span class="key key-us" aria-hidden="true"></span>VizWeight</th><th scope="col"><span class="key key-them" aria-hidden="true"></span>Cal&nbsp;AI</th></tr>
+            </thead>
+            <tbody>
+              <tr class="facts-lead"><th scope="row">Calories</th><td class="win">38%</td><td>75%</td></tr>
+              <tr><th scope="row">Fat</th><td class="win">16%</td><td>102%</td></tr>
+              <tr><th scope="row">Protein</th><td class="win">41%</td><td>84%</td></tr>
+              <tr><th scope="row">Carbs</th><td>57%</td><td>55%</td></tr>
+            </tbody>
+          </table>
+          <p class="facts-note">Each percent is that app's total miss over the true total. Lower is better. Carbs were about even.</p>
+        </div>
+      </div>
+
+      <div class="acc-notes">
+        <p>These numbers are for Photo&nbsp;+&nbsp;Weight, with a kitchen scale. In our tests, Photo Only (no scale) was much further off.</p>
+        <p>In dim restaurant light, VizWeight did worse than Cal&nbsp;AI, even with a scale. That was a separate test of 20 meals. Extra light helped VizWeight in a small follow-up test. So in a dim room, turn on the flashlight.</p>
+        <details class="more">
+          <summary>How we tested</summary>
+          <p>My research team ran this test in fall 2026. We make VizWeight, so this isn't an independent test.</p>
+          <p>We used a test version of VizWeight from before it was in the App Store. We downloaded Cal&nbsp;AI from the App Store in fall 2026.</p>
+          <p>Each meal had three foods. They came from fried chicken, fries, mac and cheese, cookies, bread, pizza puffs and packaged biscuits.</p>
+          <p>For packaged foods, the true amounts came from the label. For other foods, we weighed each food alone and used USDA numbers.</p>
+          <p>VizWeight looks up the same sources, and we confirmed its food names. That gives VizWeight an edge in this test.</p>
+          <p>For each app, we added up how far off it was on every meal. Then we divided by the true total. That's the percent in the table.</p>
+          <p>We checked every gap with a statistics test. The carbs gap was too small to count. The other gaps are very unlikely to be chance.</p>
+          <p>The full method is in our research paper, which isn't published yet.</p>
+        </details>
+      </div>
+    </div>
+  </section>
+
+  <!-- 3. One plate, from full to empty -->
   <section id="how-to" class="section band-scan how" aria-labelledby="how-title">
     <div class="wrap">
       <div class="section-head">
@@ -292,7 +357,7 @@
     </div>
   </section>
 
-  <!-- 3. Get VizWeight. Step 1 is the phone check (#check). -->
+  <!-- 4. Get VizWeight. Step 1 is the phone check (#check). -->
   <section id="get" class="section get" aria-labelledby="get-title">
     <div class="wrap get-grid">
       <div class="get-main">
@@ -427,7 +492,7 @@
     </div>
   </section>
 
-  <!-- 4. How can a phone measure food? -->
+  <!-- 5. How can a phone measure food? -->
   <section id="science" class="section band-scan science" aria-labelledby="sci-title">
     <div class="wrap">
       <div class="section-head">
@@ -515,7 +580,7 @@
     </div>
   </section>
 
-  <!-- 5. Where your photos go, and questions -->
+  <!-- 6. Where your photos go, and questions -->
   <section id="privacy" class="section privacy" aria-labelledby="priv-title">
     <div class="wrap">
       <div class="section-head">
@@ -557,6 +622,10 @@
             <p>No. Photo Only works without one. A scale makes the numbers closer.</p>
           </details>
           <details class="more">
+            <summary>How close are the numbers?</summary>
+            <p>In our 34-meal test with a kitchen scale, VizWeight's calorie error was half of Cal&nbsp;AI's. <a href="#accuracy">See the test.</a></p>
+          </details>
+          <details class="more">
             <summary>Can I scan in a dark room?</summary>
             <p>Yes. Tap the flashlight button on the scan screen. More light helps the numbers come out closer.</p>
           </details>
@@ -574,7 +643,7 @@
     </div>
   </section>
 
-  <!-- 6. Last call to action -->
+  <!-- 7. Last call to action -->
   <section class="cta band-scan" aria-labelledby="cta-title">
     <div class="wrap cta-inner">
       <h2 id="cta-title">Scan your next plate before you eat.</h2>
@@ -585,7 +654,7 @@
     </div>
   </section>
 
-  <!-- 7. Build it yourself -->
+  <!-- 8. Build it yourself -->
   <section id="build" class="section band-surface build if-public" aria-labelledby="build-title">
     <div class="wrap build-grid">
       <div class="build-intro">
@@ -627,8 +696,9 @@
       <p>VizWeight gives estimates, not medical advice. Talk to a doctor or a registered dietitian before you change how you eat.</p>
       <p>Nutrition data: U.S. Department of Agriculture, Agricultural Research Service, FoodData Central.</p>
       <p class="if-live">iPhone and App Store are trademarks of Apple Inc., registered in the U.S. and other countries. Google and Gemini are trademarks of Google LLC.</p>
+      <p>Cal AI is a trademark of its owner. VizWeight isn't connected to Cal AI.</p>
       <p>© 2026 Brendan Lo</p>
-      <p>Page updated December 4, 2026</p>
+      <p>Page updated December 16, 2026</p>
     </div>
     <nav aria-label="Footer">
       <ul class="footer-links">
