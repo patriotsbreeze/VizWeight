@@ -1847,3 +1847,223 @@ main:has(> .build:last-child) + .site-footer { border-top: 0; }
   user-select: none;
 }
 .site-footer { padding-bottom: 0; overflow: clip; }
+
+/* ==========================================================================
+   Accuracy: the head-to-head test against Cal AI. Two pictures, both in
+   the site's own language. A ruler measures each app's calorie miss, the
+   way a scale measures food. A Nutrition Facts style label holds the rest.
+   Blue is VizWeight (what the sensor measured). Warm grey is Cal AI.
+   ========================================================================== */
+
+.accuracy {
+  --us: var(--scan);
+  --them: #857E70;
+}
+
+/* Hero: one plain line that links to the test. */
+.hero-proof {
+  margin-top: 18px;
+  max-width: 34rem;
+  font-size: 1.0625rem;
+  line-height: 1.5;
+}
+.hero-proof a {
+  color: var(--text);
+  font-weight: 700;
+  text-decoration-thickness: 2px;
+  text-decoration-color: var(--scan);
+  text-underline-offset: 0.25em;
+}
+.hero-proof a:hover { text-decoration-color: currentColor; }
+@media (min-width: 600px) {
+  .hero-proof { font-size: 1.1875rem; }
+}
+
+.hero + .accuracy { padding-top: 24px; }
+@media (min-width: 1024px) {
+  .hero + .accuracy { padding-top: 40px; }
+}
+
+.acc-grid {
+  display: grid;
+  gap: 56px;
+  margin-top: 48px;
+}
+@media (min-width: 1024px) {
+  .acc-grid {
+    grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+    column-gap: 72px;
+    align-items: end;
+    margin-top: 64px;
+  }
+}
+
+/* The ruler. Bars start at zero (spot on) and run to each app's average
+   miss. The scale runs 0 to 250 calories, so 99 is 39.6% and 198 is 79.2%. */
+.miss-title {
+  max-width: 30rem;
+  margin: 0 0 32px;
+  font-size: clamp(1.5rem, 1.2rem + 1.2vw, 2.25rem);
+  font-stretch: 110%;
+  line-height: 1.12;
+  letter-spacing: -0.015em;
+}
+.miss-title .num-us { color: var(--us); }
+.miss-title .num-them { color: var(--them); }
+.miss-name {
+  margin: 0 0 6px;
+  font-weight: 700;
+  font-size: 1rem;
+  line-height: 1.2;
+}
+.miss-name-them { margin-top: 18px; font-weight: 400; color: var(--text-muted); }
+.miss-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.miss-bar {
+  flex: none;
+  height: 34px;
+  border-radius: 0 6px 6px 0;
+  transform-origin: left center;
+}
+.miss-us { width: 39.6%; background: var(--us); }
+.miss-them { width: 79.2%; background: var(--them); }
+.miss-val {
+  font-family: var(--font-display);
+  font-weight: 850;
+  font-stretch: 118%;
+  font-size: clamp(1.75rem, 1.3rem + 1.6vw, 2.75rem);
+  letter-spacing: -0.03em;
+  line-height: 1;
+}
+.miss-row-us .miss-val { color: var(--us); }
+
+/* Tick marks every 10 calories, taller ones every 50. Drawn with
+   gradients so they always line up with the bars above. */
+.ruler {
+  position: relative;
+  height: 42px;
+  margin-top: 16px;
+  border-top: 2px solid var(--text);
+  background-image:
+    linear-gradient(to left, var(--text) 0 1.5px, transparent 1.5px),
+    repeating-linear-gradient(to right, var(--text) 0 1.5px, transparent 1.5px 20%),
+    repeating-linear-gradient(to right, var(--text-muted) 0 1px, transparent 1px 4%);
+  background-size: 100% 14px, 100% 14px, 100% 7px;
+  background-repeat: no-repeat;
+}
+.ruler span {
+  position: absolute;
+  top: 18px;
+  translate: -50% 0;
+  color: var(--text-muted);
+  font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+.ruler .r0 { left: 0; translate: 0 0; }
+.ruler .r50 { left: 20%; }
+.ruler .r100 { left: 40%; }
+.ruler .r150 { left: 60%; }
+.ruler .r200 { left: 80%; }
+.ruler .r250 { left: 100%; translate: -100% 0; }
+.miss figcaption { margin-top: 10px; }
+
+/* The label. Heavy black rules, bold names, numbers on the right, like
+   the Nutrition Facts panel on a box of cereal. */
+.facts-wrap {
+  justify-self: start;
+  width: 100%;
+  max-width: 26rem;
+  padding: 14px 18px 16px;
+  border: 2px solid var(--text);
+  background: var(--card);
+}
+.facts {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+.facts caption {
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--text);
+  text-align: left;
+  font-family: var(--font-display);
+  font-weight: 900;
+  font-stretch: 112%;
+  font-size: clamp(1.5rem, 1.25rem + 1vw, 2rem);
+  letter-spacing: -0.02em;
+  line-height: 1.05;
+}
+.facts thead th {
+  padding: 8px 0 6px;
+  border-bottom: 10px solid var(--text);
+  font-size: 0.875rem;
+  font-weight: 700;
+  text-align: right;
+  white-space: nowrap;
+}
+.facts thead th:first-child { text-align: left; }
+.facts tbody th,
+.facts td {
+  padding: 9px 0;
+  border-bottom: 1px solid var(--text);
+  line-height: 1.2;
+}
+.facts tbody th { text-align: left; font-weight: 700; }
+.facts td {
+  padding-left: 16px;
+  text-align: right;
+  font-size: 1.0625rem;
+  color: var(--text-muted);
+}
+.facts td.win { color: var(--text); font-weight: 700; }
+.facts tbody tr:last-child th,
+.facts tbody tr:last-child td { border-bottom: 5px solid var(--text); }
+.facts .facts-lead th,
+.facts .facts-lead td {
+  font-family: var(--font-display);
+  font-weight: 850;
+  font-stretch: 112%;
+  font-size: 1.5rem;
+  letter-spacing: -0.01em;
+}
+.facts .facts-lead td:not(.win) { font-weight: 700; }
+.key {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 6px;
+  vertical-align: 0.02em;
+}
+.key-us { background: var(--us); }
+.key-them { background: var(--them); }
+.facts-note { margin-top: 10px; font-size: 0.9375rem; line-height: 1.45; }
+
+.acc-notes { max-width: 40rem; margin-top: 48px; }
+.acc-notes > p { color: var(--text-muted); font-size: 1rem; }
+
+@media (forced-colors: active) {
+  .miss-us { background: Highlight; forced-color-adjust: none; }
+  .miss-them { background: GrayText; forced-color-adjust: none; }
+  .key { forced-color-adjust: none; }
+}
+
+/* The two bars grow out from zero as they scroll in. Each bar is its own
+   timeline, so jumping straight to #accuracy shows them at full length. */
+@media (prefers-reduced-motion: no-preference) {
+  @supports ((animation-timeline: view()) and (animation-range: entry)) {
+    .miss-bar {
+      animation: grow-x linear both;
+      animation-timeline: view();
+      animation-range: entry 0% entry 100%;
+    }
+    .miss-val {
+      animation: rise-soft linear both;
+      animation-timeline: view();
+      animation-range: entry 0% entry 100%;
+    }
+  }
+}
