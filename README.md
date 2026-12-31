@@ -207,6 +207,34 @@ To run the tests, use this command:
 xcodebuild test -project VizWeight.xcodeproj -scheme VizWeight -destination 'platform=iOS Simulator,name=iPhone 17 Pro'
 ```
 
+## The prompt that estimates weight from a photo
+
+VizWeight guesses each food's weight in two ways.
+One uses the 3D scan. The other uses a photo.
+For the photo, the app sends Gemini the 45-degree picture and this prompt.
+
+The app fills in the parts in `<angle brackets>` for each food on the plate.
+A "bbox" is the box around that food in the photo.
+
+```text
+You are a portion-size estimation expert. The foods in this image have already been identified. Estimate the WEIGHT IN GRAMS of each listed item as served, using visual cues: plate/utensil size, item dimensions relative to the plate, typical serving sizes, and food type. Estimate the TOTAL mass of the item as it sits on the plate, INCLUDING any inedible parts that are present: pits, stones, peel, shells, and bones (e.g. a whole avocado includes its skin and seed; bone-in ribs include the bone). Do not re-identify the foods; use the names given.
+
+Items (bbox is [y1, x1, y2, x2] in 0-1000 image coordinates):
+<number>: <food name>, bbox [<y1, x1, y2, x2>]
+
+For EACH listed item return a JSON object with:
+- "index": integer, the item number from the list above
+- "name": string, the name exactly as given
+- "grams": number, your best single estimate of the item's weight in grams
+- "grams_low" / "grams_high": numbers, a range you are ~90% confident contains the true weight
+
+Return ONLY a valid JSON object: {"portions": [{"index": 0, "name": "...", "grams": 150, "grams_low": 100, "grams_high": 220}, ...]} with exactly one entry per listed item, in the listed order. No markdown, no explanation.
+```
+
+The app uses the `grams` number as the photo's guess.
+The prompt is in [PortionEstimationService.swift](VizWeight/Services/PortionEstimationService.swift).
+[ALGORITHM.md](ALGORITHM.md) shows how the two guesses are combined.
+
 ## Privacy
 
 Your saved meals stay on your iPhone.
